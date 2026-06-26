@@ -1,0 +1,35 @@
+import { vi } from 'vitest';
+import '@testing-library/jest-dom';
+
+vi.stubGlobal('Office', {
+  onReady: (cb: (info: { host: string; platform: string }) => void) =>
+    cb({ host: 'Outlook', platform: 'PC' }),
+  HostType: { Outlook: 'Outlook', Excel: 'Excel', Word: 'Word' },
+  CoercionType: { Text: 'text', Html: 'html' },
+  AsyncResultStatus: { Succeeded: 'succeeded', Failed: 'failed' },
+  context: {
+    mailbox: {
+      item: {
+        body: {
+          getAsync: vi.fn(),
+          setAsync: vi.fn(),
+        },
+        subject: { getAsync: vi.fn() },
+        from: { emailAddress: 'sender@example.com', displayName: 'Sender' },
+        sender: { emailAddress: 'sender@example.com', displayName: 'Sender' },
+        categories: {
+          addAsync: vi.fn(),
+        },
+      },
+      userProfile: { emailAddress: 'user@example.com' },
+    },
+    roamingSettings: {
+      get: vi.fn(),
+      set: vi.fn(),
+      remove: vi.fn(),
+      saveAsync: vi.fn((callback?: (result: { status: string }) => void) => {
+        callback?.({ status: 'succeeded' });
+      }),
+    },
+  },
+});
