@@ -1,0 +1,32 @@
+# Secrets & credentials
+.env
+.env.local
+.env.production
+.env.staging
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.credentials
+id_rsa
+id_rsa.pub
+id_ed25519
+id_ed25519.pub
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editors
+.idea/
+.vscode/settings.json
+*.swp
+
+# Node
+node_modules/
+npm-debug.log*
+
+# Build output
+dist/
+
