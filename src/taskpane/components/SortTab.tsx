@@ -37,9 +37,13 @@ export function SortTab({ onNeedSettings }: SortTabProps) {
 
   const handleCopy = async () => {
     if (!suggestion) return;
-    await navigator.clipboard.writeText(suggestion);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      await navigator.clipboard.writeText(suggestion);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to copy to clipboard');
+    }
   };
 
   return (
