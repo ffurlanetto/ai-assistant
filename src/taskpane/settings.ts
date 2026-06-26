@@ -25,7 +25,7 @@ export async function saveSettings(settings: AddinSettings): Promise<void> {
   rs.set('apiKey', settings.apiKey);
   rs.set('model', settings.model);
   return new Promise((resolve, reject) => {
-    rs.saveAsync((result: { status: string; error?: { message: string } }) => {
+    rs.saveAsync((result: Office.AsyncResult<void>) => {
       if (result.status === Office.AsyncResultStatus.Succeeded) {
         resolve();
       } else {
