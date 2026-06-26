@@ -1,0 +1,48 @@
+import React from 'react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { SettingsPanel } from '../../src/taskpane/components/SettingsPanel';
+
+vi.mock('../../src/taskpane/settings', () => ({
+  loadSettings: vi.fn(() => ({ baseUrl: 'https://api.openai.com/v1', apiKey: '', model: 'gpt-4o-mini' })),
+  saveSettings: vi.fn().mockResolvedValue(undefined),
+}));
+
+import { saveSettings } from '../../src/taskpane/settings';
+
+describe('SettingsPanel', () => {
+  const onSave = vi.fn();
+  const onClose = vi.fn();
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('SettingsPanel_WhenRendered_ShowsAllFields', () => {
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    expect(screen.queryByText(/base url/i)).not.toBeNull();
+    expect(screen.queryByText(/api key/i)).not.toBeNull();
+    expect(screen.queryByText(/model/i)).not.toBeNull();
+  });
+
+  it('SettingsPanel_WhenSaveClicked_CallsSaveSettingsAndOnSave', async () => {
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(saveSettings).toHaveBeenCalled());
+    expect(onSave).toHaveBeenCalled();
+  });
+
+  it('SettingsPanel_WhenSaveAsyncFails_ShowsErrorMessage', async () => {
+    vi.mocked(saveSettings).mockRejectedValue(new Error('Network error'));
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(screen.queryByText('Network error')).not.toBeNull());
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it('SettingsPanel_WhenCancelClicked_CallsOnClose', () => {
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('button', { name: /cancel/i }));
+    expect(onClose).toHaveBeenCalled();
+  });
+});

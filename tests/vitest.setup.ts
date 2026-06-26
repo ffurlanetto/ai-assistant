@@ -1,5 +1,15 @@
 import { vi } from 'vitest';
 
+// jsdom does not implement ResizeObserver; stub it so Fluent UI components can load
+vi.stubGlobal(
+  'ResizeObserver',
+  class ResizeObserver {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+);
+
 vi.stubGlobal('Office', {
   onReady: (cb: (info: { host: string; platform: string }) => void) =>
     cb({ host: 'Outlook', platform: 'PC' }),
