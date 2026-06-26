@@ -175,10 +175,10 @@ Performance anti-patterns checklist: see `/review` grid.
 
 ```
 Project name  : ai-assistant
-Description   : <One sentence describing what this project does>
-Type          : <web app | API | CLI | library | service | monorepo>
-Team / Owner  : <team name or responsible person>
-Ticket prefix : <PROJ>
+Description   : AI-powered Outlook add-in for email summarization, reply drafting, folder sorting, and category labelling via any OpenAI-compatible API
+Type          : Office Add-in (Outlook task pane)
+Team / Owner  : ffurlanetto
+Ticket prefix : AI
 ```
 
 ---
@@ -186,14 +186,14 @@ Ticket prefix : <PROJ>
 ## B2 · TECH STACK
 
 ```
-Backend   : <framework + version>
-Frontend  : <framework + version | N/A>
-Mobile    : <framework | N/A>
-Database  : <engine + version>
-Cache     : <engine | N/A>
-Messaging : <broker | N/A>
-Infra     : <Docker + Kubernetes | cloud provider | on-prem>
-CI/CD     : <GitHub Actions | GitLab CI | ...>
+Backend   : N/A — no server; AI calls made directly from the add-in
+Frontend  : React 18 · Fluent UI v9 (@fluentui/react-components) · Office.js (Outlook)
+Mobile    : N/A
+Database  : N/A — settings stored in Office.context.roamingSettings
+Cache     : N/A
+Messaging : N/A
+Infra     : Static HTTPS hosting required (Office add-ins must be served over HTTPS)
+CI/CD     : GitHub Actions (.github/workflows/quality-gate.yml)
 ```
 
 ---
@@ -555,12 +555,16 @@ asdf plugin add nodejs && asdf install
 ## B4 · DEVELOPMENT COMMANDS
 
 ```bash
-<install_cmd>     # install dependencies
-<test_cmd>        # run tests — required before every commit
-<lint_cmd>        # lint / style check — zero warnings
-<typecheck_cmd>   # type check (if applicable)
-<build_cmd>       # full build
-<dev_cmd>         # run locally
+npm install                                          # install dependencies
+npx office-addin-dev-certs install                   # once per machine — install HTTPS dev certs
+npm run start                                        # dev — sideload in desktop Outlook
+npm run test                                         # Vitest unit tests (required before every commit)
+npm run test:coverage                                # unit tests with branch coverage report (≥80% on boundary modules)
+npm run lint                                         # ESLint — zero warnings allowed
+npx tsc --noEmit                                     # TypeScript type check — zero errors
+npm run validate                                     # validate manifest.xml
+npm run build                                        # production bundle to dist/
+npm run stop                                         # unregister add-in after testing
 ```
 
 ---
@@ -568,34 +572,64 @@ asdf plugin add nodejs && asdf install
 ## B5 · PROJECT ARCHITECTURE
 
 ```
-<project-name>/
+ai-assistant/
 ├── CLAUDE.md
 ├── docs/
-│   ├── adr/        # Architecture Decision Records
-│   ├── specs/      # Functional specifications
-│   └── runbooks/
-├── .claude/
-├── <src>/          # Detail per module
-└── <tests>/
+│   ├── adr/
+│   ├── specs/
+│   └── superpowers/
+│       ├── plans/
+│       └── specs/
+├── src/
+│   ├── taskpane/
+│   │   ├── taskpane.html          HTML shell (Office.js script tag)
+│   │   ├── taskpane.tsx           Entry point — Office.onReady gate
+│   │   ├── App.tsx                Root — FluentProvider + tab routing + settings toggle
+│   │   ├── office-mail.ts         ALL Office.js mailbox API calls (boundary module)
+│   │   ├── ai-client.ts           OpenAI-compatible fetch wrapper (boundary module)
+│   │   ├── settings.ts            roamingSettings R/W + AddinSettings type
+│   │   └── components/
+│   │       ├── TabBar.tsx         Tab nav + settings gear
+│   │       ├── SettingsPanel.tsx  API key / base URL / model config form
+│   │       ├── SummarizeTab.tsx   Email summarization feature
+│   │       ├── DraftTab.tsx       AI reply drafting + insert-into-compose
+│   │       ├── SortTab.tsx        Folder suggestion (manual move — v1)
+│   │       └── CategoriesTab.tsx  Category suggestion + apply via Office.js
+│   └── commands/
+│       └── commands.ts            Ribbon function commands (no task pane)
+├── tests/
+│   ├── vitest.setup.ts            Global Office.js mocks
+│   ├── settings.test.ts
+│   ├── ai-client.test.ts
+│   ├── office-mail.test.ts
+│   └── components/
+│       └── *.test.tsx
+├── manifest.xml                   Outlook add-in manifest
+└── webpack.config.js              Dev (hot reload) + Prod (minified)
 ```
 
 | Component | Responsibility |
 |-----------|---------------|
-| `<module-1>` | <description> |
+| `office-mail.ts` | All Office.js calls — read email, insert reply, apply categories |
+| `ai-client.ts` | POST to OpenAI-compatible `/chat/completions` — reads config from settings |
+| `settings.ts` | Load/save `AddinSettings` via `roamingSettings` |
+| `SummarizeTab` | Summarize button → AI → display result |
+| `DraftTab` | Optional instruction + Generate → AI → editable draft → Insert |
+| `SortTab` | Suggest folder → display + copy to clipboard |
+| `CategoriesTab` | Suggest categories → checkbox select → apply via `office-mail.ts` |
+| `SettingsPanel` | Base URL + API key + model form; opens automatically when key missing |
 
 ---
 
 ## B6 · PROJECT-SPECIFIC CONSTRAINTS
 
-```
-<
-- GDPR / compliance rules
-- SLA targets (P99, P50, error budget)
-- Data sovereignty / retention requirements
-- Multi-tenancy isolation rules
-- Performance budgets (override A10 defaults here)
->
-```
+- HTTPS required — Office add-ins refuse to load from HTTP in production
+- Office.js must be served from `https://appsforoffice.microsoft.com/lib/1/hosted/office.js` (CDN) — never bundle it
+- API keys are never logged, never sent to any server other than the configured AI endpoint
+- `roamingSettings` has a 32KB total limit — suitable for three short string fields
+- Tested surfaces: Outlook on the web (Edge/Chrome), Outlook for Windows (M365), Outlook for Mac
+- Minimum Outlook requirement set: 1.5 (covers `categories.addAsync` and `body.setAsync`)
+- AI responses are user-facing — if the AI returns invalid JSON (CategoriesTab), surface a clear error rather than crashing
 
 ---
 
@@ -603,16 +637,17 @@ asdf plugin add nodejs && asdf install
 
 | System | Role | Protocol | Notes |
 |--------|------|----------|-------|
-| `<system>` | `<role>` | `<REST / gRPC / event>` | `<notes>` |
+| OpenAI-compatible API | AI inference | HTTPS REST (`/chat/completions`) | Base URL + API key configurable by user; default `https://api.openai.com/v1` |
+| Office.js CDN | Outlook JS API | Script tag | Served from `https://appsforoffice.microsoft.com/lib/1/hosted/office.js` |
 
 ---
 
 ## B8 · TEAM CONTEXT & WORKFLOW
 
 ```
-Main branches    : <main | master | develop>
-Merge strategy   : <PR with mandatory review | trunk-based | gitflow>
-Environments     : <dev | staging | prod>
-Code review      : <required approvers, criteria>
-Deploy gate      : <who can deploy to prod>
+Main branches    : main
+Merge strategy   : PR with review
+Environments     : local dev (sideloaded) → production (HTTPS static host)
+Code review      : required before merge to main
+Deploy gate      : manual — copy dist/ to HTTPS host, update manifest SourceLocation URLs
 ```
