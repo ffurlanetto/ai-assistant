@@ -11,7 +11,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "lint": "eslint src --ext .ts,.tsx --max-warnings 0",
+    "lint": "eslint src --max-warnings 0",
     "build": "webpack --mode production",
     "start": "office-addin-debugging start manifest.xml",
     "stop": "office-addin-debugging stop manifest.xml",
@@ -65,6 +65,9 @@
     "webpack": "^5.95.0",
     "webpack-cli": "^5.1.4",
     "webpack-dev-server": "5.1.0"
+  },
+  "overrides": {
+    "strip-bom": "4.0.0"
   },
   "prettier": "office-addin-prettier-config",
   "browserslist": [
