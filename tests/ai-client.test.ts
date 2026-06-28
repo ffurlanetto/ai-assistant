@@ -67,4 +67,22 @@ describe('chatCompletion', () => {
 
     await expect(chatCompletion([{ role: 'user', content: 'test' }])).rejects.toThrow('Failed to fetch');
   });
+
+  it('ChatCompletion_WhenProviderReturnsEmptyChoices_ThrowsAiError', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ choices: [] }),
+    });
+
+    await expect(chatCompletion([{ role: 'user', content: 'test' }])).rejects.toThrow('AI provider returned an empty response');
+  });
+
+  it('ChatCompletion_WhenProviderReturnsMissingContent_ThrowsAiError', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: '' } }] }),
+    });
+
+    await expect(chatCompletion([{ role: 'user', content: 'test' }])).rejects.toThrow('AI provider returned an empty response');
+  });
 });

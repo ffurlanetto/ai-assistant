@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Button, Checkbox, MessageBar, MessageBarBody, Spinner } from '@fluentui/react-components';
 import { applyCategories, readCurrentEmail } from '../office-mail';
-import { chatCompletion } from '../ai-client';
+import { AiError, chatCompletion } from '../ai-client';
 
 export interface CategoriesTabProps {
   onNeedSettings: () => void;
@@ -35,7 +35,7 @@ export function CategoriesTab({ onNeedSettings }: CategoriesTabProps) {
       }
       setSuggestions(parsed);
     } catch (e) {
-      if (e instanceof Error && e.message === 'API key is not configured') {
+      if (e instanceof AiError && e.errorCode === 'NO_API_KEY') {
         onNeedSettings();
         return;
       }

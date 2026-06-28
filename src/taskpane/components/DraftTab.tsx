@@ -8,7 +8,7 @@ import {
   Textarea,
 } from '@fluentui/react-components';
 import { readCurrentEmail, insertReplyBody } from '../office-mail';
-import { chatCompletion } from '../ai-client';
+import { AiError, chatCompletion } from '../ai-client';
 
 export interface DraftTabProps {
   onNeedSettings: () => void;
@@ -39,7 +39,7 @@ export function DraftTab({ onNeedSettings }: DraftTabProps) {
       ]);
       setDraft(result);
     } catch (e) {
-      if (e instanceof Error && e.message === 'API key is not configured') {
+      if (e instanceof AiError && e.errorCode === 'NO_API_KEY') {
         onNeedSettings();
         return;
       }

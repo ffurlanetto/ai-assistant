@@ -22,6 +22,11 @@ export function SettingsPanel({ onSave, onClose }: SettingsPanelProps) {
   const handleSave = async () => {
     setSaving(true);
     setError(null);
+    if (!settings.baseUrl.startsWith('https://')) {
+      setError('Base URL must use HTTPS');
+      setSaving(false);
+      return;
+    }
     try {
       await saveSettings(settings);
       onSave();

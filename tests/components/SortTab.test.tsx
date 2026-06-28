@@ -6,12 +6,13 @@ import { SortTab } from '../../src/taskpane/components/SortTab';
 vi.mock('../../src/taskpane/office-mail', () => ({
   readCurrentEmail: vi.fn(),
 }));
-vi.mock('../../src/taskpane/ai-client', () => ({
-  chatCompletion: vi.fn(),
-}));
+vi.mock('../../src/taskpane/ai-client', async (importActual) => {
+  const mod = await importActual<typeof import('../../src/taskpane/ai-client')>();
+  return { ...mod, chatCompletion: vi.fn() };
+});
 
 import { readCurrentEmail } from '../../src/taskpane/office-mail';
-import { chatCompletion } from '../../src/taskpane/ai-client';
+import { chatCompletion, AiError } from '../../src/taskpane/ai-client';
 
 const MOCK_EMAIL = { subject: 'Invoice #123', body: 'Please pay the attached invoice.', from: 'billing@vendor.com' };
 
@@ -41,7 +42,7 @@ describe('SortTab', () => {
   });
 
   it('SortTab_WhenApiKeyMissing_CallsOnNeedSettings', async () => {
-    vi.mocked(chatCompletion).mockRejectedValue(new Error('API key is not configured'));
+    vi.mocked(chatCompletion).mockRejectedValue(new AiError('API key is not configured', undefined, 'NO_API_KEY'));
     render(<SortTab onNeedSettings={onNeedSettings} />);
     fireEvent.click(screen.getByRole('button', { name: /suggest folder/i }));
     await waitFor(() => expect(onNeedSettings).toHaveBeenCalled());

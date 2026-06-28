@@ -1,36 +1,47 @@
-import { loadSettings } from './settings';
+import { loadSettings } from "./settings";
 
 export interface ChatMessage {
-  role: 'system' | 'user' | 'assistant';
+  role: "system" | "user" | "assistant";
   content: string;
 }
 
-export interface AiError extends Error {
-  status?: number;
+export class AiError extends Error {
+  readonly errorCode?: string;
+  constructor(
+    message: string,
+    public readonly status?: number,
+    errorCode?: string
+  ) {
+    super(message);
+    this.name = "AiError";
+    this.errorCode = errorCode;
+  }
 }
 
 export async function chatCompletion(messages: ChatMessage[]): Promise<string> {
   const { baseUrl, apiKey, model } = loadSettings();
 
   if (!apiKey) {
-    throw Object.assign(new Error('API key is not configured'), { status: undefined } as AiError);
+    throw new AiError("API key is not configured", undefined, "NO_API_KEY");
   }
 
   const response = await fetch(`${baseUrl}/chat/completions`, {
-    method: 'POST',
+    method: "POST",
     headers: {
-      'Content-Type': 'application/json',
+      "Content-Type": "application/json",
       Authorization: `Bearer ${apiKey}`,
     },
     body: JSON.stringify({ model, messages }),
   });
 
   if (!response.ok) {
-    const err: AiError = new Error(`AI provider error: ${response.statusText}`);
-    err.status = response.status;
-    throw err;
+    throw new AiError(`AI provider error: ${response.statusText}`, response.status);
   }
 
   const data = (await response.json()) as { choices: { message: { content: string } }[] };
-  return data.choices[0].message.content;
+  const choice = data.choices?.[0];
+  if (!choice?.message?.content) {
+    throw new AiError("AI provider returned an empty response");
+  }
+  return choice.message.content;
 }

@@ -7,12 +7,13 @@ vi.mock('../../src/taskpane/office-mail', () => ({
   readCurrentEmail: vi.fn(),
   applyCategories: vi.fn(),
 }));
-vi.mock('../../src/taskpane/ai-client', () => ({
-  chatCompletion: vi.fn(),
-}));
+vi.mock('../../src/taskpane/ai-client', async (importActual) => {
+  const mod = await importActual<typeof import('../../src/taskpane/ai-client')>();
+  return { ...mod, chatCompletion: vi.fn() };
+});
 
 import { readCurrentEmail, applyCategories } from '../../src/taskpane/office-mail';
-import { chatCompletion } from '../../src/taskpane/ai-client';
+import { chatCompletion, AiError } from '../../src/taskpane/ai-client';
 
 const MOCK_EMAIL = { subject: 'URGENT: Server down', body: 'Production is down!', from: 'ops@acme.com' };
 
@@ -46,7 +47,7 @@ describe('CategoriesTab', () => {
   });
 
   it('CategoriesTab_WhenApiKeyMissing_CallsOnNeedSettings', async () => {
-    vi.mocked(chatCompletion).mockRejectedValue(new Error('API key is not configured'));
+    vi.mocked(chatCompletion).mockRejectedValue(new AiError('API key is not configured', undefined, 'NO_API_KEY'));
     render(<CategoriesTab onNeedSettings={onNeedSettings} />);
     fireEvent.click(screen.getByRole('button', { name: /suggest categories/i }));
     await waitFor(() => expect(onNeedSettings).toHaveBeenCalled());

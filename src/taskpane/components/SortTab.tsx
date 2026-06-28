@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Button, MessageBar, MessageBarBody, Spinner } from '@fluentui/react-components';
 import { readCurrentEmail } from '../office-mail';
-import { chatCompletion } from '../ai-client';
+import { AiError, chatCompletion } from '../ai-client';
 
 export interface SortTabProps {
   onNeedSettings: () => void;
@@ -25,7 +25,7 @@ export function SortTab({ onNeedSettings }: SortTabProps) {
       ]);
       setSuggestion(result.trim());
     } catch (e) {
-      if (e instanceof Error && e.message === 'API key is not configured') {
+      if (e instanceof AiError && e.errorCode === 'NO_API_KEY') {
         onNeedSettings();
         return;
       }

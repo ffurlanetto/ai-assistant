@@ -8,7 +8,7 @@ vi.mock('../../src/taskpane/settings', () => ({
   saveSettings: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { saveSettings } from '../../src/taskpane/settings';
+import { loadSettings, saveSettings } from '../../src/taskpane/settings';
 
 describe('SettingsPanel', () => {
   const onSave = vi.fn();
@@ -16,6 +16,7 @@ describe('SettingsPanel', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(loadSettings).mockReturnValue({ baseUrl: 'https://api.openai.com/v1', apiKey: '', model: 'gpt-4o-mini' });
   });
 
   it('SettingsPanel_WhenRendered_ShowsAllFields', () => {
@@ -44,5 +45,14 @@ describe('SettingsPanel', () => {
     render(<SettingsPanel onSave={onSave} onClose={onClose} />);
     fireEvent.click(screen.getByRole('button', { name: /cancel/i }));
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('SettingsPanel_WhenBaseUrlIsHttp_ShowsHttpsErrorAndDoesNotSave', async () => {
+    vi.mocked(loadSettings).mockReturnValue({ baseUrl: 'http://api.openai.com/v1', apiKey: 'sk-test', model: 'gpt-4o-mini' });
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(screen.queryByText(/base url must use https/i)).not.toBeNull());
+    expect(saveSettings).not.toHaveBeenCalled();
+    expect(onSave).not.toHaveBeenCalled();
   });
 });

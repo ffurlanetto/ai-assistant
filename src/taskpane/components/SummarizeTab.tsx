@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Button, MessageBar, MessageBarBody, Spinner } from '@fluentui/react-components';
 import { readCurrentEmail } from '../office-mail';
-import { chatCompletion } from '../ai-client';
+import { AiError, chatCompletion } from '../ai-client';
 
 export interface SummarizeTabProps {
   onNeedSettings: () => void;
@@ -23,7 +23,7 @@ export function SummarizeTab({ onNeedSettings }: SummarizeTabProps) {
       ]);
       setSummary(result);
     } catch (e) {
-      if (e instanceof Error && e.message === 'API key is not configured') {
+      if (e instanceof AiError && e.errorCode === 'NO_API_KEY') {
         onNeedSettings();
         return;
       }

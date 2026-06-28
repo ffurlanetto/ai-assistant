@@ -22,7 +22,8 @@
     "typeRoots": [
       "node_modules/@types"
     ],
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "strict": true
   },
   "exclude": [
     "node_modules",
