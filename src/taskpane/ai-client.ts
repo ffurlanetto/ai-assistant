@@ -1,47 +1,75 @@
-import { loadSettings } from "./settings";
+import type { AddinSettings } from "./settings";
 
-export interface ChatMessage {
-  role: "system" | "user" | "assistant";
+export interface Message {
+  role: "system" | "user" | "assistant" | "tool";
   content: string;
+  tool_calls?: Array<{ id: string; type: "function"; function: { name: string; arguments: string } }>;
+  tool_call_id?: string;
+  name?: string;
+}
+
+export interface ToolDefinition {
+  type: "function";
+  function: {
+    name: string;
+    description: string;
+    parameters: {
+      type: "object";
+      properties: Record<string, { type: string; description?: string }>;
+    };
+   };
+}
+
+export interface ChatResponse {
+  content: string | null;
+  tool_calls: Array<{ id: string; type: "function"; function: { name: string; arguments: string } }> | null;
 }
 
 export class AiError extends Error {
   readonly errorCode?: string;
-  constructor(
-    message: string,
-    public readonly status?: number,
-    errorCode?: string
-  ) {
+  constructor(message: string, public readonly status?: number, errorCode?: string) {
     super(message);
     this.name = "AiError";
     this.errorCode = errorCode;
   }
 }
 
-export async function chatCompletion(messages: ChatMessage[]): Promise<string> {
-  const { baseUrl, apiKey, model } = loadSettings();
-
-  if (!apiKey) {
+export async function sendChat(
+  messages: Message[],
+  tools: ToolDefinition[],
+  settings: AddinSettings
+): Promise<ChatResponse> {
+  if (!settings.apiKey) {
     throw new AiError("API key is not configured", undefined, "NO_API_KEY");
   }
 
-  const response = await fetch(`${baseUrl}/chat/completions`, {
+  const body: Record<string, unknown> = { model: settings.model, messages };
+  if (tools.length > 0) {
+    body.tools = tools;
+    body.tool_choice = "auto";
+  }
+
+  const response = await fetch(`${settings.baseUrl}/chat/completions`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
+      Authorization: `Bearer ${settings.apiKey}`,
     },
-    body: JSON.stringify({ model, messages }),
+    body: JSON.stringify(body),
   });
 
   if (!response.ok) {
     throw new AiError(`AI provider error: ${response.statusText}`, response.status);
   }
 
-  const data = (await response.json()) as { choices: { message: { content: string } }[] };
-  const choice = data.choices?.[0];
-  if (!choice?.message?.content) {
+  const data = (await response.json()) as { choices: Array<{ message: { content: string | null; tool_calls?: Array<{ id: string; type: "function"; function: { name: string; arguments: string } }> } }> };
+  const message = data.choices?.[0]?.message;
+  if (!message) {
     throw new AiError("AI provider returned an empty response");
   }
-  return choice.message.content;
+
+  return {
+    content: message.content ?? null,
+    tool_calls: (message.tool_calls as any) ?? null,
+  };
 }

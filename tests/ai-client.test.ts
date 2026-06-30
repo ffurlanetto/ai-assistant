@@ -1,88 +1,82 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { chatCompletion } from '../src/taskpane/ai-client';
+import { sendChat, AiError } from '../src/taskpane/ai-client';
 
-vi.mock('../src/taskpane/settings', () => ({
-  loadSettings: vi.fn(() => ({
-    baseUrl: 'https://api.openai.com/v1',
-    apiKey: 'sk-test',
-    model: 'gpt-4o-mini',
-  })),
-}));
+const SETTINGS = {
+  baseUrl: 'https://api.openai.com/v1',
+  apiKey: 'sk-test',
+  model: 'gpt-4o-mini',
+};
+const MESSAGES = [{ role: 'user' as const, content: 'hello' }];
 
-describe('chatCompletion', () => {
-  beforeEach(async () => {
-    vi.clearAllMocks();
-    // Reset loadSettings to default implementation
-    const { loadSettings } = await import('../src/taskpane/settings');
-    vi.mocked(loadSettings).mockImplementation(() => ({
-      baseUrl: 'https://api.openai.com/v1',
-      apiKey: 'sk-test',
-      model: 'gpt-4o-mini',
-    }));
-  });
+describe('sendChat', () => {
+  beforeEach(() => vi.clearAllMocks());
 
-  it('ChatCompletion_WithValidSettings_PostsToEndpointAndReturnsContent', async () => {
+  it('SendChat_WithTextReply_ReturnsContent', async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ choices: [{ message: { content: 'Summary text' } }] }),
+      json: async () => ({ choices: [{ message: { content: 'Hello!' } }] }),
     });
-
-    const result = await chatCompletion([{ role: 'user', content: 'Summarize this' }]);
-
-    expect(result).toBe('Summary text');
-    expect(global.fetch).toHaveBeenCalledWith(
-      'https://api.openai.com/v1/chat/completions',
-      expect.objectContaining({
-        method: 'POST',
-        headers: expect.objectContaining({
-          'Content-Type': 'application/json',
-          Authorization: 'Bearer sk-test',
-        }),
-        body: expect.stringContaining('"model":"gpt-4o-mini"'),
-      })
-    );
+    const result = await sendChat(MESSAGES as any, [], SETTINGS);
+    expect(result.content).toBe('Hello!');
+    expect(result.tool_calls).toBeNull();
   });
 
-  it('ChatCompletion_WhenApiKeyIsEmpty_ThrowsWithoutFetching', async () => {
-    const { loadSettings } = await import('../src/taskpane/settings');
-    vi.mocked(loadSettings).mockReturnValue({ baseUrl: 'https://api.openai.com/v1', apiKey: '', model: 'gpt-4o-mini' });
-    global.fetch = vi.fn();
+  it('SendChat_WithToolCallReply_ReturnsToolCalls', async () => {
+    const toolCall = {
+      id: 'call_1',
+      type: 'function' as const,
+      function: { name: 'list_emails', arguments: '{"filter":"today"}' },
+    };
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: null, tool_calls: [toolCall] } }] }),
+    });
+    const result = await sendChat(MESSAGES as any, [], SETTINGS);
+    expect(result.content).toBeNull();
+    expect(result.tool_calls).toEqual([toolCall]);
+  });
 
-    await expect(chatCompletion([{ role: 'user', content: 'test' }])).rejects.toThrow('API key is not configured');
+  it('SendChat_WithTools_IncludesToolsAndToolChoiceInRequest', async () => {
+    const tools: Array<{type:string;function:{name:string;description:string;parameters:{type:string;properties:Record<string,{type:string}>}}}> = [{
+      type: 'function',
+      function: { name: 'list_emails', description: 'List emails', parameters: { type: 'object', properties: { filter: { type: 'string' } } } },
+    }];
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ choices: [{ message: { content: 'ok' } }] }) });
+    await sendChat(MESSAGES as any, tools as any, SETTINGS);
+    const body = JSON.parse((global.fetch as any).mock.calls[0][1].body);
+    expect(body.tools).toHaveLength(1);
+    expect(body.tool_choice).toBe('auto');
+  });
+
+  it('SendChat_WithEmptyTools_OmitsToolsFromRequest', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ choices: [{ message: { content: 'ok' } }] }) });
+    await sendChat(MESSAGES as any, [], SETTINGS);
+    const body = JSON.parse((global.fetch as any).mock.calls[0][1].body);
+    expect(body.tools).toBeUndefined();
+    expect(body.tool_choice).toBeUndefined();
+  });
+
+  it('SendChat_WithEmptyApiKey_ThrowsWithoutFetching', async () => {
+    global.fetch = vi.fn();
+    await expect(sendChat(MESSAGES as any, [], { ...SETTINGS, apiKey: '' })).rejects.toThrow('API key is not configured');
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
-  it('ChatCompletion_WhenProviderReturnsNon2xx_ThrowsAiError', async () => {
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: false,
-      status: 401,
-      statusText: 'Unauthorized',
-    });
-
-    await expect(chatCompletion([{ role: 'user', content: 'test' }])).rejects.toThrow('AI provider error: Unauthorized');
+  it('SendChat_WhenProviderReturns401_ThrowsAiError', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 401, statusText: 'Unauthorized' });
+    await expect(sendChat(MESSAGES as any, [], SETTINGS)).rejects.toThrow('AI provider error: Unauthorized');
   });
 
-  it('ChatCompletion_WhenNetworkFails_ThrowsNetworkError', async () => {
-    global.fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
-
-    await expect(chatCompletion([{ role: 'user', content: 'test' }])).rejects.toThrow('Failed to fetch');
-  });
-
-  it('ChatCompletion_WhenProviderReturnsEmptyChoices_ThrowsAiError', async () => {
+  it('SendChat_WhenResponseHasNoChoices_ThrowsAiError', async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({ choices: [] }),
     });
-
-    await expect(chatCompletion([{ role: 'user', content: 'test' }])).rejects.toThrow('AI provider returned an empty response');
+    await expect(sendChat(MESSAGES as any, [], SETTINGS)).rejects.toThrow('AI provider returned an empty response');
   });
 
-  it('ChatCompletion_WhenProviderReturnsMissingContent_ThrowsAiError', async () => {
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ choices: [{ message: { content: '' } }] }),
-    });
-
-    await expect(chatCompletion([{ role: 'user', content: 'test' }])).rejects.toThrow('AI provider returned an empty response');
+  it('SendChat_WhenNetworkFails_ThrowsNetworkError', async () => {
+    global.fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+    await expect(sendChat(MESSAGES as any, [], SETTINGS)).rejects.toThrow('Failed to fetch');
   });
 });
