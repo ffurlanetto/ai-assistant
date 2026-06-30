@@ -65,5 +65,13 @@ export async function applyCategories(categories: string[]): Promise<void> {
       }
       resolve();
     });
-  });
+   });
+}
+
+export async function getEmailContext(): Promise<EmailContext | null> {
+  try {
+    return await readCurrentEmail();
+   } catch {
+    return null;
+   }
 }

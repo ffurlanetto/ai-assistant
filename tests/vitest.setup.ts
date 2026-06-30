@@ -2,12 +2,12 @@ import { vi } from 'vitest';
 
 // jsdom does not implement ResizeObserver; stub it so Fluent UI components can load
 vi.stubGlobal(
-  'ResizeObserver',
+   'ResizeObserver',
   class ResizeObserver {
     observe() {}
     unobserve() {}
     disconnect() {}
-  }
+   }
 );
 
 vi.stubGlobal('Office', {
@@ -22,23 +22,27 @@ vi.stubGlobal('Office', {
         body: {
           getAsync: vi.fn(),
           setAsync: vi.fn(),
-        },
+         },
         subject: { getAsync: vi.fn() },
         from: { emailAddress: 'sender@example.com', displayName: 'Sender' },
         sender: { emailAddress: 'sender@example.com', displayName: 'Sender' },
         categories: {
           addAsync: vi.fn(),
-        },
-      },
+         },
+       },
       userProfile: { emailAddress: 'user@example.com' },
-    },
+      makeEWSRequestAsync: vi.fn(),
+      getCallbackTokenAsync: vi.fn(),
+      displayNewMessageForm: vi.fn(),
+      displayReplyForm: vi.fn(),
+     },
     roamingSettings: {
       get: vi.fn(),
       set: vi.fn(),
       remove: vi.fn(),
       saveAsync: vi.fn((callback?: (result: { status: string }) => void) => {
         callback?.({ status: 'succeeded' });
-      }),
-    },
-  },
+       }),
+     },
+   },
 });
