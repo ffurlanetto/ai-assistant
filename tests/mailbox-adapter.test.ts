@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { OfficeJsAdapter, detectAdapter } from '../src/taskpane/mailbox-adapter';
+import { OfficeJsAdapter, GraphAdapter, detectAdapter } from '../src/taskpane/mailbox-adapter';
 
 const SOAP = "http://schemas.xmlsoap.org/soap/envelope/";
 const TNS = "http://schemas.microsoft.com/exchange/services/2006/types";
@@ -158,4 +158,116 @@ describe('detectAdapter', () => {
     const adapter = await detectAdapter();
     expect(adapter.type).toBe('officejs');
        });
+});
+
+function makeGraphMessagesResponse(items: Array<{ id: string; subject: string; fromAddress: string; received: string; isRead: boolean; body: string }>) {
+  return {
+    value: items.map(item => ({
+      id: item.id,
+      subject: item.subject,
+      from: { emailAddress: { name: 'Sender', address: item.fromAddress } },
+      receivedDateTime: item.received,
+      isRead: item.isRead,
+      body: { contentType: 'Text', content: item.body },
+    })),
+  };
+}
+
+describe('GraphAdapter', () => {
+  const TOKEN = 'Bearer graph-token-123';
+  let adapter: GraphAdapter;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    adapter = new GraphAdapter(TOKEN);
+  });
+
+  it('GraphAdapter_Type_IsGraph', () => {
+    expect(adapter.type).toBe('graph');
+  });
+
+  it('ListEmails_WithTodayFilter_CallsGraphWithDateFilter', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => makeGraphMessagesResponse([{
+        id: 'gm1',
+        subject: 'Graph email',
+        fromAddress: 'carol@example.com',
+        received: '2026-06-30T08:00:00Z',
+        isRead: true,
+        body: 'Graph body text',
+      }]),
+    });
+
+    const results = await adapter.listEmails('today');
+
+    expect(results).toHaveLength(1);
+    expect(results[0].id).toBe('gm1');
+    expect(results[0].subject).toBe('Graph email');
+    expect(results[0].from).toBe('carol@example.com');
+    const url = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
+    expect(url).toContain('graph.microsoft.com');
+    expect(url).toContain('receivedDateTime');
+  });
+
+  it('SearchEmails_WithQuery_CallsGraphSearchEndpoint', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => makeGraphMessagesResponse([]),
+    });
+
+    await adapter.searchEmails({ query: 'budget' });
+
+    const url = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
+    expect(url).toContain('search=');
+  });
+
+  it('GetEmailBody_WithItemId_CallsGraphMessageEndpoint', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ body: { contentType: 'Text', content: 'Full email body' } }),
+    });
+
+    const body = await adapter.getEmailBody('gm1');
+
+    expect(body).toBe('Full email body');
+    const url = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
+    expect(url).toContain('/me/messages/gm1');
+  });
+
+  it('ListEmails_WhenGraphReturnsError_ThrowsError', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 401, statusText: 'Unauthorized' });
+    await expect(adapter.listEmails('today')).rejects.toThrow('Graph API error: Unauthorized');
+  });
+});
+
+describe('detectAdapter (with Graph)', () => {
+  it('DetectAdapter_WhenGetCallbackTokenSucceeds_AndGraphResponds_ReturnsGraphAdapter', async () => {
+    vi.mocked(Office.context.mailbox.getCallbackTokenAsync).mockImplementation(
+      (_: unknown, cb: (r: { status: string; value: string }) => void) => {
+        cb({ status: 'succeeded', value: 'token-abc' });
+      }
+    );
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ '@odata.context': 'https://graph.microsoft.com/v1.0/$metadata#users' }),
+    });
+
+    const adapter = await detectAdapter();
+
+    expect(adapter.type).toBe('graph');
+  });
+
+  it('DetectAdapter_WhenGraphProbeFails_ReturnsOfficeJsAdapter', async () => {
+    vi.mocked(Office.context.mailbox.getCallbackTokenAsync).mockImplementation(
+      (_: unknown, cb: (r: { status: string; value: string }) => void) => {
+        cb({ status: 'succeeded', value: 'token-abc' });
+      }
+    );
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 403, statusText: 'Forbidden' });
+
+    const adapter = await detectAdapter();
+
+    expect(adapter.type).toBe('officejs');
+  });
 });
