@@ -1,0 +1,216 @@
+import { sendChat } from "./ai-client";
+import type { Message, ToolDefinition } from "./ai-client";
+import type { MailboxAdapter, ListFilter, SearchOptions } from "./mailbox-adapter";
+import type { AddinSettings } from "./settings";
+import type { EmailContext } from "./office-mail";
+
+export const EMAIL_TOOLS: ToolDefinition[] = [
+  {
+    type: "function",
+    function: {
+      name: "list_emails",
+      description:
+        "List emails by filter. Use 'today' for today's emails, 'unread' for unread emails, 'needs_reply' for recent unread emails that may need a response.",
+      parameters: {
+        type: "object",
+        properties: {
+          filter: {
+            type: "string",
+            enum: ["today", "unread", "needs_reply"],
+            description: "Filter type",
+          },
+          folder: {
+            type: "string",
+            description: "Folder name. Defaults to Inbox.",
+          },
+        },
+        required: ["filter"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "search_emails",
+      description:
+        "Search emails by keyword, date range, or sender. At least one parameter required.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Full-text search query" },
+          date_from: {
+            type: "string",
+            description: "Start date in ISO 8601 format (e.g. 2026-06-01)",
+          },
+          date_to: { type: "string", description: "End date in ISO 8601 format" },
+          from: { type: "string", description: "Sender email address or name" },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_email_body",
+      description:
+        "Fetch the full body text of a specific email. Use the id from list_emails or search_emails results. Call this before summarizing an email's content.",
+      parameters: {
+        type: "object",
+        properties: {
+          item_id: {
+            type: "string",
+            description: "Email item ID from list_emails or search_emails",
+          },
+        },
+        required: ["item_id"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "draft_new_email",
+      description: "Open a compose window pre-filled with recipient, subject, and body.",
+      parameters: {
+        type: "object",
+        properties: {
+          to: { type: "string", description: "Recipient email address" },
+          subject: { type: "string", description: "Email subject" },
+          body: { type: "string", description: "Email body text" },
+        },
+        required: ["to", "subject", "body"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "reply_to_email",
+      description: "Open a reply compose window for an email, pre-filled with body text.",
+      parameters: {
+        type: "object",
+        properties: {
+          item_id: { type: "string", description: "Email item ID to reply to" },
+          body: { type: "string", description: "Reply body text" },
+        },
+        required: ["item_id", "body"],
+      },
+    },
+  },
+];
+
+const TOOL_STATUS_LABELS: Record<string, string> = {
+  list_emails: "Listing emails…",
+  search_emails: "Searching emails…",
+  get_email_body: "Fetching email content…",
+  draft_new_email: "Opening compose window…",
+  reply_to_email: "Opening reply window…",
+};
+
+const MAX_ITERATIONS = 6;
+
+export function buildSystemPrompt(
+  adapter: MailboxAdapter,
+  emailContext: EmailContext | null
+): string {
+  const today = new Date().toISOString().split("T")[0];
+  const accessDescription =
+    adapter.type === "graph"
+      ? "Full (Graph API — full mailbox access, cross-folder search, unlimited history)"
+      : "Limited (Office.js/EWS — inbox only, max 50 items, basic search). Inform the user when a request exceeds this scope.";
+
+  const emailBlock = emailContext
+    ? `\n\n[CURRENT EMAIL]\nSubject: ${emailContext.subject}\nFrom: ${emailContext.from}\n---\n${emailContext.body}\n[/CURRENT EMAIL]`
+    : "";
+
+  return `You are an AI email assistant running inside Microsoft Outlook.
+Use tools to retrieve information before answering — do not guess or fabricate email content or names.
+When summarizing multiple emails, call get_email_body for each one before summarizing.
+
+Mailbox access level: ${accessDescription}
+
+Today's date: ${today}.${emailBlock}`;
+}
+
+async function executeTool(
+  name: string,
+  args: Record<string, unknown>,
+  adapter: MailboxAdapter
+): Promise<string> {
+  try {
+    switch (name) {
+      case "list_emails": {
+        const items = await adapter.listEmails(
+          args.filter as ListFilter,
+          args.folder as string | undefined
+        );
+        return JSON.stringify(items);
+      }
+      case "search_emails": {
+        const items = await adapter.searchEmails({
+          query: args.query as string | undefined,
+          dateFrom: args.date_from as string | undefined,
+          dateTo: args.date_to as string | undefined,
+          from: args.from as string | undefined,
+        } as SearchOptions);
+        return JSON.stringify(items);
+      }
+      case "get_email_body":
+        return await adapter.getEmailBody(args.item_id as string);
+      case "draft_new_email":
+        await adapter.draftNewEmail(
+          args.to as string,
+          args.subject as string,
+          args.body as string
+        );
+        return "Compose window opened successfully.";
+      case "reply_to_email":
+        await adapter.replyToEmail(args.item_id as string, args.body as string);
+        return "Reply compose window opened successfully.";
+      default:
+        return `Unknown tool: ${name}`;
+    }
+  } catch (error) {
+    return `Tool error: ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
+export async function runAgentLoop(
+  messages: Message[],
+  adapter: MailboxAdapter,
+  settings: AddinSettings,
+  onToolStatus: (label: string) => void
+): Promise<string> {
+  const loopMessages = [...messages];
+
+  for (let i = 0; i < MAX_ITERATIONS; i++) {
+    const response = await sendChat(loopMessages, EMAIL_TOOLS, settings);
+
+    if (!response.tool_calls || response.tool_calls.length === 0) {
+      return response.content ?? "No response received.";
+    }
+
+    loopMessages.push({
+      role: "assistant",
+      content: response.content ?? "",
+      tool_calls: response.tool_calls,
+    });
+
+    for (const toolCall of response.tool_calls) {
+      const toolName = toolCall.function.name;
+      onToolStatus(TOOL_STATUS_LABELS[toolName] ?? `Running ${toolName}…`);
+
+      const args = JSON.parse(toolCall.function.arguments) as Record<string, unknown>;
+      const result = await executeTool(toolName, args, adapter);
+
+      loopMessages.push({
+        role: "tool",
+        content: result,
+        tool_call_id: toolCall.id,
+        name: toolName,
+      });
+    }
+  }
+
+  return "I wasn't able to complete that request within the allowed steps. Please try a more specific prompt.";
+}
