@@ -37,15 +37,6 @@
       }
     },
     "validDomains": ["localhost"],
-    "staticTabs": [
-      {
-        "entityId": "aiAssistantChat",
-        "name": "AI Assistant",
-        "contentUrl": "https://localhost:3000/taskpane.html",
-        "websiteUrl": "https://localhost:3000/taskpane.html",
-        "scopes": ["personal"]
-      }
-    ],
     "extensions": [
       {
         "requirements": {
