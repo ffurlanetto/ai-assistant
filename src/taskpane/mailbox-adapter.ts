@@ -39,6 +39,16 @@ function isIsoDate(value: string | undefined): value is string {
   return !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
 }
 
+// OData string literals: escape ' by doubling it, per OData V4 spec.
+function escapeODataLiteral(value: string): string {
+  return value.replace(/'/g, "''");
+}
+
+// OData $search phrase: also strip " since it terminates the quoted phrase.
+function escapeODataQuoted(value: string): string {
+  return escapeODataLiteral(value).replace(/"/g, "");
+}
+
 function xmlEscape(value: string): string {
   return value
     .replace(/&/g, "&amp;")
@@ -288,10 +298,10 @@ export class GraphAdapter implements MailboxAdapter {
     params.set("$top", "50");
     params.set("$orderby", "receivedDateTime desc");
 
-    if (options.query) params.set("$search", `"${options.query}"`);
+    if (options.query) params.set("$search", `"${escapeODataQuoted(options.query)}"`);
 
     const filters: string[] = [];
-    if (options.from) filters.push(`from/emailAddress/address eq '${options.from}'`);
+    if (options.from) filters.push(`from/emailAddress/address eq '${escapeODataLiteral(options.from)}'`);
     if (isIsoDate(options.dateFrom)) filters.push(`receivedDateTime ge ${options.dateFrom}T00:00:00Z`);
     if (isIsoDate(options.dateTo)) filters.push(`receivedDateTime le ${options.dateTo}T23:59:59Z`);
     if (filters.length > 0) params.set("$filter", filters.join(" and "));
