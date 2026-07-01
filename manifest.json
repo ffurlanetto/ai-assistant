@@ -49,7 +49,7 @@
           {
             "requirements": {
               "capabilities": [
-                { "name": "Mailbox", "minVersion": "1.3" }
+                { "name": "Mailbox", "minVersion": "1.13" }
               ]
             },
             "id": "TaskPaneRuntime",
@@ -60,10 +60,18 @@
             "lifetime": "short",
             "actions": [
               {
-                "id": "TaskPaneRuntimeShow",
-                "type":"openPage",
-                "pinnable": false,
-                "view": "dashboard"
+                "id": "TaskPaneRuntimeShowRead",
+                "type": "openPage",
+                "view": "dashboard",
+                "pinnable": true,
+                "supportsNoItemContext": true,
+                "multiselect": true
+              },
+              {
+                "id": "TaskPaneRuntimeShowCompose",
+                "type": "openPage",
+                "view": "dashboard",
+                "pinnable": true
               }
             ]
           },
@@ -86,8 +94,45 @@
         "ribbons": [
           {
             "contexts": [
-              "mailCompose",
               "mailRead"
+            ],
+            "tabs": [
+              {
+                "builtInTabId": "TabDefault",
+                "groups": [
+                  {
+                    "id": "msgReadGroup",
+                    "label": "AI Assistant",
+                    "icons": [
+                      { "size": 16, "url": "https://localhost:3000/assets/icon-16.png" },
+                      { "size": 32, "url": "https://localhost:3000/assets/icon-32.png" },
+                      { "size": 80, "url": "https://localhost:3000/assets/icon-80.png" }
+                    ],
+                    "controls": [
+                      {
+                        "id": "msgReadOpenPaneButton",
+                        "type": "button",
+                        "label": "Open AI Assistant",
+                        "icons": [
+                          { "size": 16, "url": "https://localhost:3000/assets/icon-16.png" },
+                          { "size": 32, "url": "https://localhost:3000/assets/icon-32.png" },
+                          { "size": 80, "url": "https://localhost:3000/assets/icon-80.png" }
+                        ],
+                        "supertip": {
+                          "title": "Open AI Assistant",
+                          "description": "Opens the AI Assistant chat panel. Pin it to keep it open while you browse your inbox."
+                        },
+                        "actionId": "TaskPaneRuntimeShowRead"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "contexts": [
+              "mailCompose"
             ],
             "tabs": [
               {
@@ -115,22 +160,7 @@
                           "title": "Open AI Assistant",
                           "description": "Opens the AI Assistant chat panel."
                         },
-                        "actionId": "TaskPaneRuntimeShow"
-                      },
-                      {
-                        "id": "ActionButton",
-                        "type": "button",
-                        "label": "Perform an action",
-                        "icons": [
-                          { "size": 16, "url": "https://localhost:3000/assets/icon-16.png" },
-                          { "size": 32, "url": "https://localhost:3000/assets/icon-32.png" },
-                          { "size": 80, "url": "https://localhost:3000/assets/icon-80.png" }
-                        ],
-                        "supertip": {
-                          "title": "Perform an action",
-                          "description": "Perform an action when clicked."
-                        },
-                        "actionId": "action"
+                        "actionId": "TaskPaneRuntimeShowCompose"
                       }
                     ]
                   }
