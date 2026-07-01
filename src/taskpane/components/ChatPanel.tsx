@@ -1,0 +1,236 @@
+import React, { useState, useEffect, useRef } from "react";
+import { Button, Text, Tooltip, Badge } from "@fluentui/react-components";
+import { Settings24Regular } from "@fluentui/react-icons";
+import { ChatMessage } from "./ChatMessage";
+import { QuickActions } from "./QuickActions";
+import { getEmailContext } from "../office-mail";
+import { detectAdapter } from "../mailbox-adapter";
+import { runAgentLoop, buildSystemPrompt } from "../agent-loop";
+import { loadSettings } from "../settings";
+import { AiError } from "../ai-client";
+import type { EmailContext } from "../office-mail";
+import type { MailboxAdapter } from "../mailbox-adapter";
+import type { Message } from "../ai-client";
+
+interface ChatPanelProps {
+  onSettings: () => void;
+}
+
+interface DisplayMessage {
+  role: "user" | "assistant";
+  content: string;
+  isToolStatus?: boolean;
+  isTyping?: boolean;
+}
+
+export function ChatPanel({ onSettings }: ChatPanelProps) {
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [displayMessages, setDisplayMessages] = useState<DisplayMessage[]>([]);
+  const [input, setInput] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
+  const [emailContext, setEmailContext] = useState<EmailContext | null>(null);
+  const [adapter, setAdapter] = useState<MailboxAdapter | null>(null);
+  const [toolStatus, setToolStatus] = useState<string | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    void Promise.all([detectAdapter(), getEmailContext()]).then(([det, ctx]) => {
+      setAdapter(det);
+      setEmailContext(ctx);
+    });
+  }, []);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [displayMessages, isLoading]);
+
+  async function handleSend(userText: string) {
+    if (!userText.trim() || isLoading || !adapter) return;
+
+    const settings = loadSettings();
+    if (!settings.apiKey) {
+      onSettings();
+      return;
+    }
+
+    const userMessage: Message = { role: "user", content: userText };
+    const systemMessage: Message = {
+      role: "system",
+      content: buildSystemPrompt(adapter, emailContext),
+    };
+
+    setMessages(prev => [...prev, userMessage]);
+    setDisplayMessages(prev => [...prev, { role: "user", content: userText }]);
+    setInput("");
+    setIsLoading(true);
+    setToolStatus(null);
+
+    try {
+      const history: Message[] = [systemMessage, ...messages, userMessage];
+      const reply = await runAgentLoop(history, adapter, settings, label => {
+        setToolStatus(label);
+      });
+      setMessages(prev => [...prev, { role: "assistant", content: reply }]);
+      setDisplayMessages(prev => [...prev, { role: "assistant", content: reply }]);
+    } catch (error) {
+      const errorText =
+        error instanceof AiError
+          ? `Something went wrong: ${error.message}`
+          : "Something went wrong. Please try again.";
+      setMessages(prev => [...prev, { role: "assistant", content: errorText }]);
+      setDisplayMessages(prev => [...prev, { role: "assistant", content: errorText }]);
+    } finally {
+      setIsLoading(false);
+      setToolStatus(null);
+    }
+  }
+
+  function clearChat() {
+    setMessages([]);
+    setDisplayMessages([]);
+    setToolStatus(null);
+  }
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100vh", fontFamily: "Segoe UI, sans-serif" }}>
+      {/* Header */}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          padding: "8px 12px",
+          borderBottom: "1px solid #e0e0e0",
+          flexShrink: 0,
+        }}
+      >
+        <Text weight="semibold" size={400}>
+          AI Assistant
+        </Text>
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          {adapter && (
+            <Badge color={adapter.type === "graph" ? "success" : "warning"} size="small">
+              {adapter.type === "graph" ? "Full access" : "Limited access"}
+            </Badge>
+          )}
+          <Tooltip content="Settings" relationship="label">
+            <Button
+              appearance="subtle"
+              icon={<Settings24Regular />}
+              onClick={onSettings}
+              aria-label="Settings"
+            />
+          </Tooltip>
+          <Tooltip content="Clear chat" relationship="label">
+            <Button
+              appearance="subtle"
+              onClick={clearChat}
+              aria-label="Clear chat"
+            >
+              ✕
+            </Button>
+          </Tooltip>
+        </div>
+      </div>
+
+      {/* Context pill */}
+      {emailContext && (
+        <div
+          style={{
+            padding: "4px 12px",
+            background: "#f3f2f1",
+            borderBottom: "1px solid #e0e0e0",
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            flexShrink: 0,
+          }}
+        >
+          <Text size={100} style={{ opacity: 0.7 }}>📧</Text>
+          <Text size={100} truncate style={{ opacity: 0.7 }}>
+            {emailContext.subject}
+          </Text>
+        </div>
+      )}
+
+      {/* Message list */}
+      <div
+        style={{
+          flex: 1,
+          overflow: "auto",
+          padding: "12px",
+          display: "flex",
+          flexDirection: "column",
+          gap: 8,
+        }}
+      >
+        {displayMessages.map((m, i) => (
+          <ChatMessage
+            key={i}
+            role={m.role}
+            content={m.content}
+            isToolStatus={m.isToolStatus}
+          />
+        ))}
+        {toolStatus && (
+          <ChatMessage role="assistant" content={toolStatus} isToolStatus />
+        )}
+        {isLoading && !toolStatus && (
+          <ChatMessage role="assistant" content="" isTyping />
+        )}
+        <div ref={messagesEndRef} />
+      </div>
+
+      {/* Input area */}
+      <div
+        style={{
+          padding: "8px 12px",
+          borderTop: "1px solid #e0e0e0",
+          flexShrink: 0,
+          display: "flex",
+          flexDirection: "column",
+          gap: 8,
+        }}
+      >
+        <QuickActions
+          emailContext={emailContext}
+          onAction={prompt => void handleSend(prompt)}
+          disabled={isLoading || !adapter}
+        />
+        <div style={{ display: "flex", gap: 8 }}>
+          <textarea
+            role="textbox"
+            value={input}
+            onChange={e => setInput(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void handleSend(input);
+              }
+            }}
+            placeholder="Ask anything about your emails…"
+            disabled={isLoading || !adapter}
+            rows={2}
+            style={{
+              flex: 1,
+              resize: "none",
+              padding: "6px 8px",
+              borderRadius: 4,
+              border: "1px solid #d0d0d0",
+              fontFamily: "inherit",
+              fontSize: 14,
+            }}
+          />
+          <Button
+            appearance="primary"
+            onClick={() => void handleSend(input)}
+            disabled={isLoading || !adapter || !input.trim()}
+            aria-label="Send"
+          >
+            Send
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}

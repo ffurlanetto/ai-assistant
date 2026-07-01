@@ -11,6 +11,9 @@ vi.stubGlobal(
    }
 );
 
+// jsdom does not implement scrollIntoView; stub it for components that auto-scroll
+Element.prototype.scrollIntoView = vi.fn();
+
 vi.stubGlobal('Office', {
   onReady: (cb: (info: { host: string; platform: string }) => void) =>
     cb({ host: 'Outlook', platform: 'PC' }),
