@@ -8,6 +8,46 @@
 
 **Tech Stack:** TypeScript 5, React 18, Fluent UI v9 (`@fluentui/react-components`), Office.js (Outlook), Vitest + React Testing Library.
 
+## Implementation Status
+
+> Last reconciled: 2026-07-01 (against commit `2f05bf5` + uncommitted working tree). Legend: ✅ done & committed · 🟡 in progress · ❌ not started.
+
+| Task | Status | Notes |
+|------|--------|-------|
+| 1 · `ai-client.ts` multi-turn `sendChat` | ✅ done | Committed `5fb53fc`. 8 tests green. |
+| 2 · `getEmailContext()` + test-setup mocks | ✅ done | Committed `2f05bf5`. Tests green. |
+| 3 · `mailbox-adapter.ts` interface + `OfficeJsAdapter` | ✅ done | Committed `38ffe71`. Fixed EWS namespace-lookup bug, `makeEwsRequestAsync` casing, and moved `displayReplyForm` to item-level per real Office.js types (see "Task 3 blocker" note below, kept for history). 47/47 tests green. `detectAdapter()` is still the stub — completed in Task 4. |
+| 4 · `GraphAdapter` + real `detectAdapter()` | ✅ done | Committed `8b82ca4`. Also fixed a SOAP-injection gap (unescaped search query/from/itemId in EWS XML) found by automated security review. 54/54 tests green. |
+| 5 · `agent-loop.ts` | ✅ done | Committed `c9071ff`. Also extended `ToolDefinition` (ai-client.ts) with `enum`/`required`, missing from Task 1's type but needed by the tool schemas. 66/66 tests green. |
+| 6 · `ChatMessage` component | ✅ done | Committed `310bb10`. Fixed `fontStyle:"inherit"` bug (jsdom reads literal inline style, not computed) and an ambiguous `queryByText('')` assertion. Also wired up `@testing-library/jest-dom` matchers in `vitest.setup.ts`, which were installed but never registered. |
+| 7 · `QuickActions` component | ✅ done | Committed `ffd1b21`. 5/5 tests green. |
+| 8 · `ChatPanel` component | ✅ done | Committed `4dd6ee6`. Stubbed `Element.scrollIntoView` in vitest.setup.ts (jsdom gap). 6/6 tests green. |
+| 9 · `App.tsx` rewire + delete old tabs | ✅ done | Committed `7cc96d0`. Also deleted `SummarizeTab.test.tsx`/`SortTab.test.tsx`, which existed but were missing from the plan's own delete list. 68/68 tests green, zero tsc errors. |
+| 10 · `manifest.json` app-bar + `mailRead` | ✅ done | Committed `061d773`. Added `staticTabs` (personal scope) + `mailRead` ribbon context + relabeled button. `npm run validate` still fails on a pre-existing schema error (`builtInGroupId`) confirmed present at HEAD before this change — unrelated to this task, left for follow-up. |
+
+**Overall: all 10 tasks complete.** 68/68 tests green, zero `tsc` errors. Two known pre-existing gaps outside any task's scope: (1) `npm run validate` fails on a manifest-schema issue unrelated to staticTabs/mailRead (see Task 10 note); (2) `npm run lint` reports 87 errors because the working-tree `package.json` swapped `eslint` for `office-addin-lint`, whose config lacks `Office`/`fetch`/`URLSearchParams` globals — affects all Office.js-touching files project-wide, not something introduced by this plan's tasks.
+
+### 🚨 Task 3 blocker — EWS XML parsing (namespace mismatch)
+
+`parseEwsItems()` and `getEmailBody()` in `src/taskpane/mailbox-adapter.ts` mix namespaced and
+un-namespaced tag lookups. `getElementsByTagName("t:Message")` uses the `t:` prefix, but the inner
+field lookups (`"Subject"`, `"EmailAddress"`, `"DateTimeReceived"`, `"IsRead"`, `"Body"`, `"ItemId"`)
+and `getEmailBody()`'s `getElementsByTagName("Body")` omit it. In jsdom's XML parser
+`getElementsByTagName` matches the **qualified** (prefixed) name literally, so these inner lookups
+never resolve → item ids come back empty and get skipped (`ListEmails`/`SearchEmails` return 0 rows),
+and `getEmailBody` returns `""`.
+
+Failing tests (all in `tests/mailbox-adapter.test.ts`):
+- `ListEmails_WithTodayFilter_SendsEwsRequestAndReturnsEmailSummaries`
+- `SearchEmails_WithQuery_SendsQueryStringAndReturnsResults`
+- `GetEmailBody_WithItemId_SendsGetItemAndReturnsBody`
+
+**Fix direction:** make tag lookups namespace-agnostic. Prefer
+`doc.getElementsByTagNameNS(EWS_NS.T, "Subject")` (works in both real Outlook and jsdom), or match on
+`el.localName`. Do **not** just prefix every lookup with `t:` — that is brittle against servers that
+emit a different prefix. This defect is also latent in the plan's Task 3 reference code (Step 3 below)
+and Task 4's EWS helpers; apply the same fix there.
+
 ## Global Constraints
 
 - Office.js must be served from CDN — never bundled.
@@ -53,7 +93,7 @@
 
 ---
 
-## Task 1: Extend ai-client.ts for multi-turn tool calling
+## Task 1: Extend ai-client.ts for multi-turn tool calling  ✅ DONE (commit 5fb53fc)
 
 **Files:**
 - Modify: `src/taskpane/ai-client.ts`
@@ -294,7 +334,7 @@ git commit -m "feat: replace chatCompletion with multi-turn sendChat supporting 
 
 ---
 
-## Task 2: Add getEmailContext() to office-mail.ts + update test setup
+## Task 2: Add getEmailContext() to office-mail.ts + update test setup  ✅ DONE (commit 2f05bf5)
 
 **Files:**
 - Modify: `src/taskpane/office-mail.ts`
@@ -454,7 +494,7 @@ git commit -m "feat: add getEmailContext() returning null when no item active; e
 
 ---
 
-## Task 3: Create mailbox-adapter.ts — interface + OfficeJsAdapter
+## Task 3: Create mailbox-adapter.ts — interface + OfficeJsAdapter  ✅ DONE (commit 38ffe71)
 
 **Files:**
 - Create: `src/taskpane/mailbox-adapter.ts`
@@ -869,7 +909,7 @@ git commit -m "feat: add MailboxAdapter interface and OfficeJsAdapter with EWS-b
 
 ---
 
-## Task 4: Add GraphAdapter + complete detectAdapter()
+## Task 4: Add GraphAdapter + complete detectAdapter()  ✅ DONE (commit 8b82ca4)
 
 **Files:**
 - Modify: `src/taskpane/mailbox-adapter.ts`
@@ -1170,7 +1210,7 @@ git commit -m "feat: add GraphAdapter and auto-detect Graph vs EWS capability in
 
 ---
 
-## Task 5: Create agent-loop.ts
+## Task 5: Create agent-loop.ts  ✅ DONE (commit c9071ff)
 
 **Files:**
 - Create: `src/taskpane/agent-loop.ts`
@@ -1644,7 +1684,7 @@ git commit -m "feat: add agent loop with tool execution, system prompt builder, 
 
 ---
 
-## Task 6: Create ChatMessage component
+## Task 6: Create ChatMessage component  ✅ DONE (commit 310bb10)
 
 **Files:**
 - Create: `src/taskpane/components/ChatMessage.tsx`
@@ -1782,7 +1822,7 @@ git commit -m "feat: add ChatMessage component with user/assistant/typing/tool-s
 
 ---
 
-## Task 7: Create QuickActions component
+## Task 7: Create QuickActions component  ✅ DONE (commit ffd1b21)
 
 **Files:**
 - Create: `src/taskpane/components/QuickActions.tsx`
@@ -1934,7 +1974,7 @@ git commit -m "feat: add QuickActions component with 4 chips disabled when no em
 
 ---
 
-## Task 8: Create ChatPanel component
+## Task 8: Create ChatPanel component  ✅ DONE (commit 4dd6ee6)
 
 **Files:**
 - Create: `src/taskpane/components/ChatPanel.tsx`
@@ -2337,7 +2377,7 @@ git commit -m "feat: add ChatPanel with agentic loop integration, context pill, 
 
 ---
 
-## Task 9: Update App.tsx + delete old tab components and their tests
+## Task 9: Update App.tsx + delete old tab components and their tests  ✅ DONE (commit 7cc96d0)
 
 **Files:**
 - Modify: `src/taskpane/App.tsx`
@@ -2408,7 +2448,7 @@ git commit -m "feat: simplify App.tsx to ChatPanel + settings toggle; remove leg
 
 ---
 
-## Task 10: Update manifest.json — app bar + mail read context
+## Task 10: Update manifest.json — app bar + mail read context  ✅ DONE (commit 061d773)
 
 **Files:**
 - Modify: `manifest.json`
