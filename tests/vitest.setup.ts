@@ -29,12 +29,12 @@ vi.stubGlobal('Office', {
         categories: {
           addAsync: vi.fn(),
          },
+        displayReplyForm: vi.fn(),
        },
       userProfile: { emailAddress: 'user@example.com' },
-      makeEWSRequestAsync: vi.fn(),
+      makeEwsRequestAsync: vi.fn(),
       getCallbackTokenAsync: vi.fn(),
       displayNewMessageForm: vi.fn(),
-      displayReplyForm: vi.fn(),
      },
     roamingSettings: {
       get: vi.fn(),

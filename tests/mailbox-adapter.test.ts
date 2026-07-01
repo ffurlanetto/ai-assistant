@@ -1,0 +1,161 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { OfficeJsAdapter, detectAdapter } from '../src/taskpane/mailbox-adapter';
+
+const SOAP = "http://schemas.xmlsoap.org/soap/envelope/";
+const TNS = "http://schemas.microsoft.com/exchange/services/2006/types";
+const MNS = "http://schemas.microsoft.com/exchange/services/2006/messages";
+
+// Helper: build XML matching real EWS server response
+function makeFindItemResponse(items: Array<{ id: string; subject: string; from: string; received: string; isRead: boolean; body: string }>): string {
+  const itemsXml = items.map(item => `
+        <t:Message>
+          <t:ItemId Id="${item.id}" ChangeKey="CK1"/>
+          <t:Subject>${item.subject}</t:Subject>
+          <t:DateTimeReceived>${item.received}</t:DateTimeReceived>
+          <t:From><t:Mailbox><t:EmailAddress>${item.from}</t:EmailAddress></t:Mailbox></t:From>
+          <t:IsRead>${item.isRead}</t:IsRead>
+          <t:Body BodyType="Text">${item.body}</t:Body>
+        </t:Message>`).join('');
+  return `<?xml version="1.0" encoding="utf-8"?>
+<soap:Envelope xmlns:soap="${SOAP}" xmlns:t="${TNS}" xmlns:m="${MNS}">
+   <soap:Header><t:RequestServerVersion Version="Exchange2013"/></soap:Header>
+   <soap:Body>
+      <m:FindItemResponse>
+         <m:ResponseMessages>
+            <m:FindItemResponseMessage ResponseClass="Success">
+               <m:ResponseCode>NoError</m:ResponseCode>
+               <m:RootFolder>
+                  <t:Items>${itemsXml}</t:Items>
+               </m:RootFolder>
+            </m:FindItemResponseMessage>
+         </m:ResponseMessages>
+      </m:FindItemResponse>
+   </soap:Body>
+</soap:Envelope>`;
+}
+
+function makeGetItemResponse(body: string): string {
+  return `<?xml version="1.0" encoding="utf-8"?>
+<soap:Envelope xmlns:soap="${SOAP}" xmlns:t="${TNS}" xmlns:m="${MNS}">
+   <soap:Header><t:RequestServerVersion Version="Exchange2013"/></soap:Header>
+   <soap:Body>
+      <m:GetItemResponse>
+         <m:ResponseMessages>
+            <m:GetItemResponseMessage ResponseClass="Success">
+               <m:ResponseCode>NoError</m:ResponseCode>
+               <m:Items>
+                  <t:Message><t:Body BodyType="Text">${body}</t:Body></t:Message>
+               </m:Items>
+            </m:GetItemResponseMessage>
+         </m:ResponseMessages>
+      </m:GetItemResponse>
+   </soap:Body>
+</soap:Envelope>`;
+}
+
+describe('OfficeJsAdapter', () => {
+  let adapter: OfficeJsAdapter;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    adapter = new OfficeJsAdapter();
+     });
+
+  it('OfficeJsAdapter_Type_IsOfficejs', () => {
+    expect(adapter.type).toBe('officejs');
+     });
+
+  it('ListEmails_WithTodayFilter_SendsEwsRequestAndReturnsEmailSummaries', async () => {
+    const xml = makeFindItemResponse([{
+      id: 'msg1',
+      subject: 'Hello',
+      from: 'alice@example.com',
+      received: '2026-06-30T09:00:00Z',
+      isRead: false,
+      body: 'Body text here',
+         }]);
+    vi.mocked(Office.context.mailbox.makeEwsRequestAsync).mockImplementation(
+        (_: unknown, cb: (r: { status: string; value: string }) => void) => {
+        cb({ status: 'succeeded', value: xml });
+           }
+          );
+
+    const results = await adapter.listEmails('today');
+
+    expect(results).toHaveLength(1);
+    expect(results[0].id).toBe('msg1');
+    expect(results[0].subject).toBe('Hello');
+    expect(results[0].from).toBe('alice@example.com');
+    expect(results[0].isRead).toBe(false);
+    expect(results[0].preview).toBe('Body text here');
+     });
+
+  it('ListEmails_WhenEwsFails_ThrowsError', async () => {
+    vi.mocked(Office.context.mailbox.makeEwsRequestAsync).mockImplementation(
+        (_: unknown, cb: (r: { status: string; error: { message: string } }) => void) => {
+        cb({ status: 'failed', error: { message: 'EWS error' } });
+           }
+          );
+    await expect(adapter.listEmails('today')).rejects.toThrow('EWS error');
+     });
+
+  it('SearchEmails_WithQuery_SendsQueryStringAndReturnsResults', async () => {
+    const xml = makeFindItemResponse([{
+      id: 'msg2',
+      subject: 'Budget Q3',
+      from: 'bob@example.com',
+      received: '2026-06-29T14:00:00Z',
+      isRead: true,
+      body: 'Please review the budget',
+         }]);
+    vi.mocked(Office.context.mailbox.makeEwsRequestAsync).mockImplementation(
+        (_: unknown, cb: (r: { status: string; value: string }) => void) => {
+        cb({ status: 'succeeded', value: xml });
+           }
+          );
+
+    const results = await adapter.searchEmails({ query: 'budget' });
+
+    expect(results).toHaveLength(1);
+    expect(results[0].subject).toBe('Budget Q3');
+     });
+
+  it('GetEmailBody_WithItemId_SendsGetItemAndReturnsBody', async () => {
+    const xml = makeGetItemResponse('Full body text of the email');
+    vi.mocked(Office.context.mailbox.makeEwsRequestAsync).mockImplementation(
+        (_: unknown, cb: (r: { status: string; value: string }) => void) => {
+        cb({ status: 'succeeded', value: xml });
+           }
+          );
+
+    const body = await adapter.getEmailBody('msg1');
+
+    expect(body).toBe('Full body text of the email');
+     });
+
+  it('DraftNewEmail_CallsDisplayNewMessageForm', async () => {
+    await adapter.draftNewEmail('to@example.com', 'Subject', 'Body');
+    expect(Office.context.mailbox.displayNewMessageForm).toHaveBeenCalledWith(
+        expect.objectContaining({ toRecipients: ['to@example.com'], subject: 'Subject' })
+          );
+     });
+
+  it('ReplyToEmail_CallsDisplayReplyForm', async () => {
+    await adapter.replyToEmail('msg1', 'My reply text');
+    expect(Office.context.mailbox.item.displayReplyForm).toHaveBeenCalledWith(
+        expect.objectContaining({ htmlBody: expect.stringContaining('My reply text') })
+          );
+       });
+});
+
+describe('detectAdapter', () => {
+  it('DetectAdapter_WhenGetCallbackTokenFails_ReturnsOfficeJsAdapter', async () => {
+    vi.mocked(Office.context.mailbox.getCallbackTokenAsync).mockImplementation(
+        (_: unknown, cb: (r: { status: string; error: { message: string } }) => void) => {
+        cb({ status: 'failed', error: { message: 'Not available' } });
+           }
+          );
+    const adapter = await detectAdapter();
+    expect(adapter.type).toBe('officejs');
+       });
+});
