@@ -4,18 +4,18 @@
     "manifestVersion": "1.17",
     "version": "1.0.0",
     "name": {
-      "short": "Contoso Task Pane Add-in",
-      "full": "Contoso Task Pane Add-in"
+      "short": "AI Assistant",
+      "full": "AI Assistant for Outlook"
     },
     "description": {
-      "short": "A template to get started.",
-      "full": "This is the template to get started."
+      "short": "AI-powered email assistant",
+      "full": "AI Assistant for Outlook — summarize, draft, sort, and categorize emails."
     },
     "developer": {
-      "name": "Contoso",
-      "websiteUrl": "https://www.contoso.com",
-      "privacyUrl": "https://www.contoso.com/privacy",
-      "termsOfUseUrl": "https://www.contoso.com/servicesagreement"
+      "name": "ffurlanetto",
+      "websiteUrl": "https://github.com/ffurlanetto/ai-assistant",
+      "privacyUrl": "https://github.com/ffurlanetto/ai-assistant",
+      "termsOfUseUrl": "https://github.com/ffurlanetto/ai-assistant"
     },
     "icons": {
       "outline": "assets/outline.png",
@@ -36,7 +36,16 @@
         ]
       }
     },
-    "validDomains": ["contoso.com"],
+    "validDomains": ["localhost"],
+    "staticTabs": [
+      {
+        "entityId": "aiAssistantChat",
+        "name": "AI Assistant",
+        "contentUrl": "https://localhost:3000/taskpane.html",
+        "websiteUrl": "https://localhost:3000/taskpane.html",
+        "scopes": ["personal"]
+      }
+    ],
     "extensions": [
       {
         "requirements": {
@@ -86,7 +95,8 @@
         "ribbons": [
           {
             "contexts": [
-              "mailCompose"
+              "mailCompose",
+              "mailRead"
             ],
             "tabs": [
               {
@@ -94,7 +104,7 @@
                 "groups": [
                   {
                     "id": "msgComposeGroup",
-                    "label": "Contoso Add-in",
+                    "label": "AI Assistant",
                     "icons": [
                       { "size": 16, "url": "https://localhost:3000/assets/icon-16.png" },
                       { "size": 32, "url": "https://localhost:3000/assets/icon-32.png" },
@@ -104,15 +114,15 @@
                       {
                         "id": "msgComposeOpenPaneButton",
                         "type": "button",
-                        "label": "Show Task Pane",
+                        "label": "Open AI Assistant",
                         "icons": [
                           { "size": 16, "url": "https://localhost:3000/assets/icon-16.png" },
                           { "size": 32, "url": "https://localhost:3000/assets/icon-32.png" },
                           { "size": 80, "url": "https://localhost:3000/assets/icon-80.png" }
                         ],
                         "supertip": {
-                          "title": "Show Task Pane",
-                          "description": "Opens a task pane."
+                          "title": "Open AI Assistant",
+                          "description": "Opens the AI Assistant chat panel."
                         },
                         "actionId": "TaskPaneRuntimeShow"
                       },
