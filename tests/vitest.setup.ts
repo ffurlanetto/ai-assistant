@@ -1,4 +1,5 @@
 import { vi } from 'vitest';
+import '@testing-library/jest-dom/vitest';
 
 // jsdom does not implement ResizeObserver; stub it so Fluent UI components can load
 vi.stubGlobal(
