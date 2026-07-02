@@ -1,0 +1,81 @@
+// Organization policy layer — boundary module.
+//
+// An organization can impose AI provider settings (base URL, API key, model)
+// and lock/hide the corresponding fields in Settings by hosting a `config.json`
+// alongside the task pane bundle (same origin as the add-in, no CORS/manifest
+// channel needed — see docs/superpowers/plans/2026-07-02-gap-5-governance-policy-config.md).
+//
+// Resolution order: imposed policy > user override (roamingSettings) > build-time
+// default (config.ts). A field listed in `hidden` is implicitly locked too.
+//
+// Security note: a value imposed here is still visible client-side (e.g. in
+// network requests) — this is a deployment convenience, not a protected secret.
+// A genuinely protected secret requires proxying through an organization backend.
+
+import { AddinSettings } from "./settings";
+
+export type PolicyField = "baseUrl" | "apiKey" | "model";
+
+export interface OrgPolicy {
+  baseUrl?: string;
+  apiKey?: string;
+  model?: string;
+  locked?: PolicyField[];
+  hidden?: PolicyField[];
+}
+
+const POLICY_URL = "/config.json";
+
+/**
+ * Fetches the optional org policy from `/config.json` (same origin as the
+ * add-in bundle). Degrades to an empty policy on any failure — missing file,
+ * network error, or invalid JSON — so a misconfigured or absent deployment
+ * never breaks the add-in.
+ */
+export async function loadPolicy(): Promise<OrgPolicy> {
+  try {
+    const response = await fetch(POLICY_URL);
+    if (!response.ok) {
+      return {};
+    }
+    const data = (await response.json()) as OrgPolicy;
+    return data ?? {};
+  } catch {
+    return {};
+  }
+}
+
+/** Overwrites settings fields imposed by the org policy; leaves the rest untouched. */
+export function applyPolicy(settings: AddinSettings, policy: OrgPolicy): AddinSettings {
+  return {
+    ...settings,
+    ...(policy.baseUrl !== undefined ? { baseUrl: policy.baseUrl } : {}),
+    ...(policy.apiKey !== undefined ? { apiKey: policy.apiKey } : {}),
+    ...(policy.model !== undefined ? { model: policy.model } : {}),
+  };
+}
+
+/** Effective locked fields: explicit `locked` plus anything in `hidden` (hidden implies locked). */
+export function getLockedFields(policy: OrgPolicy): PolicyField[] {
+  const locked = new Set<PolicyField>(policy.locked ?? []);
+  for (const field of policy.hidden ?? []) {
+    locked.add(field);
+  }
+  return Array.from(locked);
+}
+
+/** Fields that must not be rendered in Settings. */
+export function getHiddenFields(policy: OrgPolicy): PolicyField[] {
+  return policy.hidden ?? [];
+}
+
+/** True when the policy imposes, locks, or hides at least one field. */
+export function isPolicyActive(policy: OrgPolicy): boolean {
+  return (
+    policy.baseUrl !== undefined ||
+    policy.apiKey !== undefined ||
+    policy.model !== undefined ||
+    (policy.locked?.length ?? 0) > 0 ||
+    (policy.hidden?.length ?? 0) > 0
+  );
+}
