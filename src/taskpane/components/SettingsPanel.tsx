@@ -7,7 +7,7 @@ import {
   MessageBarBody,
   Spinner,
 } from '@fluentui/react-components';
-import { AddinSettings, loadSettings, saveSettings } from '../settings';
+import { AddinSettings, isValidBaseUrl, loadSettings, saveSettings } from '../settings';
 
 export interface SettingsPanelProps {
   onSave: () => void;
@@ -22,8 +22,8 @@ export function SettingsPanel({ onSave, onClose }: SettingsPanelProps) {
   const handleSave = async () => {
     setSaving(true);
     setError(null);
-    if (!settings.baseUrl.startsWith('https://')) {
-      setError('Base URL must use HTTPS');
+    if (!isValidBaseUrl(settings.baseUrl)) {
+      setError('Base URL must use HTTPS (HTTP allowed only for localhost)');
       setSaving(false);
       return;
     }
@@ -62,6 +62,15 @@ export function SettingsPanel({ onSave, onClose }: SettingsPanelProps) {
         <Input
           value={settings.model}
           onChange={(_, d) => setSettings((s) => ({ ...s, model: d.value }))}
+        />
+      </Field>
+      <Field
+        label="Graph client ID (optional)"
+        hint="Overrides the built-in Entra app registration. Leave empty to use the default."
+      >
+        <Input
+          value={settings.graphClientId}
+          onChange={(_, d) => setSettings((s) => ({ ...s, graphClientId: d.value }))}
         />
       </Field>
       <div style={{ marginTop: '12px', display: 'flex', gap: '8px' }}>

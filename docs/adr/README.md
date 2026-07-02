@@ -21,7 +21,7 @@ Every architectural change must have an ADR **before** implementation.
 
 | No. | Title | Status | Date | Component |
 |-----|-------|--------|------|-----------|
-| — | — | — | — | First ADR to create |
+| [ADR-001](ADR-001-naa-graph-replaces-ews-callback-tokens.md) | NAA + Graph replaces deprecated EWS/callback-token path; EWS kept as on-prem fallback | Accepted | 2026-07-01 | mailbox-adapter, office-auth, settings, manifest |
 
 ## Statuses
 

@@ -3,6 +3,7 @@ import type { Message, ToolDefinition } from "./ai-client";
 import type { MailboxAdapter, ListFilter, SearchOptions } from "./mailbox-adapter";
 import type { AddinSettings } from "./settings";
 import type { EmailContext } from "./office-mail";
+import { debugLog } from "./debug";
 
 export const EMAIL_TOOLS: ToolDefinition[] = [
   {
@@ -137,6 +138,7 @@ async function executeTool(
   args: Record<string, unknown>,
   adapter: MailboxAdapter
 ): Promise<string> {
+  debugLog("tool:call", { name, args });
   try {
     switch (name) {
       case "list_emails": {
@@ -158,11 +160,7 @@ async function executeTool(
       case "get_email_body":
         return await adapter.getEmailBody(args.item_id as string);
       case "draft_new_email":
-        await adapter.draftNewEmail(
-          args.to as string,
-          args.subject as string,
-          args.body as string
-        );
+        await adapter.draftNewEmail(args.to as string, args.subject as string, args.body as string);
         return "Compose window opened successfully.";
       case "reply_to_email":
         await adapter.replyToEmail(args.item_id as string, args.body as string);
@@ -171,6 +169,7 @@ async function executeTool(
         return `Unknown tool: ${name}`;
     }
   } catch (error) {
+    debugLog("tool:error", { name, error: error instanceof Error ? error.message : String(error) });
     return `Tool error: ${error instanceof Error ? error.message : String(error)}`;
   }
 }

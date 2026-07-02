@@ -56,10 +56,19 @@ describe('sendChat', () => {
     expect(body.tool_choice).toBeUndefined();
   });
 
-  it('SendChat_WithEmptyApiKey_ThrowsWithoutFetching', async () => {
+  it('SendChat_WithEmptyApiKeyAndRemoteHost_ThrowsWithoutFetching', async () => {
     global.fetch = vi.fn();
     await expect(sendChat(MESSAGES as any, [], { ...SETTINGS, apiKey: '' })).rejects.toThrow('API key is not configured');
     expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('SendChat_WithEmptyApiKeyAndLoopbackHost_FetchesWithoutAuthHeader', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ choices: [{ message: { content: 'ok' } }] }) });
+    await sendChat(MESSAGES as any, [], { baseUrl: 'http://localhost:11434/v1', apiKey: '', model: 'llama3' });
+    expect(global.fetch).toHaveBeenCalledWith('http://localhost:11434/v1/chat/completions', expect.anything());
+    const headers = (global.fetch as any).mock.calls[0][1].headers;
+    expect(headers.Authorization).toBeUndefined();
+    expect(headers['Content-Type']).toBe('application/json');
   });
 
   it('SendChat_WhenProviderReturns401_ThrowsAiError', async () => {

@@ -1,9 +1,21 @@
-import type { AddinSettings } from "./settings";
+import { isLoopbackHost, type AddinSettings } from "./settings";
+
+function isLoopbackBaseUrl(url: string): boolean {
+  try {
+    return isLoopbackHost(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
 
 export interface Message {
   role: "system" | "user" | "assistant" | "tool";
   content: string;
-  tool_calls?: Array<{ id: string; type: "function"; function: { name: string; arguments: string } }>;
+  tool_calls?: Array<{
+    id: string;
+    type: "function";
+    function: { name: string; arguments: string };
+  }>;
   tool_call_id?: string;
   name?: string;
 }
@@ -18,17 +30,25 @@ export interface ToolDefinition {
       properties: Record<string, { type: string; description?: string; enum?: string[] }>;
       required?: string[];
     };
-   };
+  };
 }
 
 export interface ChatResponse {
   content: string | null;
-  tool_calls: Array<{ id: string; type: "function"; function: { name: string; arguments: string } }> | null;
+  tool_calls: Array<{
+    id: string;
+    type: "function";
+    function: { name: string; arguments: string };
+  }> | null;
 }
 
 export class AiError extends Error {
   readonly errorCode?: string;
-  constructor(message: string, public readonly status?: number, errorCode?: string) {
+  constructor(
+    message: string,
+    public readonly status?: number,
+    errorCode?: string
+  ) {
     super(message);
     this.name = "AiError";
     this.errorCode = errorCode;
@@ -40,7 +60,8 @@ export async function sendChat(
   tools: ToolDefinition[],
   settings: AddinSettings
 ): Promise<ChatResponse> {
-  if (!settings.apiKey) {
+  // Loopback endpoints (e.g. a local Ollama) accept requests without an API key.
+  if (!settings.apiKey && !isLoopbackBaseUrl(settings.baseUrl)) {
     throw new AiError("API key is not configured", undefined, "NO_API_KEY");
   }
 
@@ -50,12 +71,14 @@ export async function sendChat(
     body.tool_choice = "auto";
   }
 
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (settings.apiKey) {
+    headers.Authorization = `Bearer ${settings.apiKey}`;
+  }
+
   const response = await fetch(`${settings.baseUrl}/chat/completions`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${settings.apiKey}`,
-    },
+    headers,
     body: JSON.stringify(body),
   });
 
@@ -63,7 +86,18 @@ export async function sendChat(
     throw new AiError(`AI provider error: ${response.statusText}`, response.status);
   }
 
-  const data = (await response.json()) as { choices: Array<{ message: { content: string | null; tool_calls?: Array<{ id: string; type: "function"; function: { name: string; arguments: string } }> } }> };
+  const data = (await response.json()) as {
+    choices: Array<{
+      message: {
+        content: string | null;
+        tool_calls?: Array<{
+          id: string;
+          type: "function";
+          function: { name: string; arguments: string };
+        }>;
+      };
+    }>;
+  };
   const message = data.choices?.[0]?.message;
   if (!message) {
     throw new AiError("AI provider returned an empty response");

@@ -1,5 +1,27 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { loadSettings, saveSettings } from '../src/taskpane/settings';
+import { isValidBaseUrl, loadSettings, saveSettings } from '../src/taskpane/settings';
+
+describe('isValidBaseUrl', () => {
+  it('IsValidBaseUrl_WithHttpsRemote_ReturnsTrue', () => {
+    expect(isValidBaseUrl('https://api.openai.com/v1')).toBe(true);
+  });
+
+  it('IsValidBaseUrl_WithHttpLocalhost_ReturnsTrue', () => {
+    expect(isValidBaseUrl('http://localhost:11434/v1')).toBe(true);
+  });
+
+  it('IsValidBaseUrl_WithHttpLoopbackIp_ReturnsTrue', () => {
+    expect(isValidBaseUrl('http://127.0.0.1:11434/v1')).toBe(true);
+  });
+
+  it('IsValidBaseUrl_WithHttpRemote_ReturnsFalse', () => {
+    expect(isValidBaseUrl('http://api.openai.com/v1')).toBe(false);
+  });
+
+  it('IsValidBaseUrl_WithMalformedUrl_ReturnsFalse', () => {
+    expect(isValidBaseUrl('not a url')).toBe(false);
+  });
+});
 
 describe('loadSettings', () => {
   beforeEach(() => {
@@ -12,6 +34,7 @@ describe('loadSettings', () => {
     expect(settings.baseUrl).toBe('https://api.openai.com/v1');
     expect(settings.apiKey).toBe('');
     expect(settings.model).toBe('gpt-4o-mini');
+    expect(settings.graphClientId).toBe('');
   });
 
   it('LoadSettings_WithStoredValues_ReturnsStoredValues', () => {
@@ -32,10 +55,11 @@ describe('loadSettings', () => {
 
 describe('saveSettings', () => {
   it('SaveSettings_WithValidSettings_CallsSetForEachKeyAndSavesAsync', async () => {
-    await saveSettings({ baseUrl: 'https://api.openai.com/v1', apiKey: 'sk-test', model: 'gpt-4' });
+    await saveSettings({ baseUrl: 'https://api.openai.com/v1', apiKey: 'sk-test', model: 'gpt-4', graphClientId: 'client-123' });
     expect(Office.context.roamingSettings.set).toHaveBeenCalledWith('baseUrl', 'https://api.openai.com/v1');
     expect(Office.context.roamingSettings.set).toHaveBeenCalledWith('apiKey', 'sk-test');
     expect(Office.context.roamingSettings.set).toHaveBeenCalledWith('model', 'gpt-4');
+    expect(Office.context.roamingSettings.set).toHaveBeenCalledWith('graphClientId', 'client-123');
     expect(Office.context.roamingSettings.saveAsync).toHaveBeenCalled();
   });
 
@@ -46,7 +70,7 @@ describe('saveSettings', () => {
       }
     );
     await expect(
-      saveSettings({ baseUrl: 'https://api.openai.com/v1', apiKey: 'sk', model: 'gpt-4' })
+      saveSettings({ baseUrl: 'https://api.openai.com/v1', apiKey: 'sk', model: 'gpt-4', graphClientId: '' })
     ).rejects.toThrow('Failed to save settings: Network error');
   });
 });

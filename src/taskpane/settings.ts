@@ -2,13 +2,50 @@ export interface AddinSettings {
   baseUrl: string;
   apiKey: string;
   model: string;
+  /**
+   * Entra (Azure AD) application (client) ID used for NAA/Graph mailbox access.
+   * Empty = fall back to EWS (on-premises Exchange) with limited access.
+   * Not a secret — it's a public identifier — so storing it in roamingSettings is fine.
+   */
+  graphClientId: string;
 }
 
 const DEFAULTS: AddinSettings = {
   baseUrl: "https://api.openai.com/v1",
   apiKey: "",
   model: "gpt-4o-mini",
+  graphClientId: "",
 };
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+
+/**
+ * Returns true when the host is a loopback address. Loopback hosts are treated
+ * as a secure context by browsers, so plaintext HTTP is acceptable there.
+ */
+export function isLoopbackHost(hostname: string): boolean {
+  return LOOPBACK_HOSTS.has(hostname.toLowerCase());
+}
+
+/**
+ * Validates an AI provider base URL. HTTPS is always allowed; plaintext HTTP is
+ * allowed only for loopback hosts (e.g. a local Ollama at http://localhost:11434/v1).
+ */
+export function isValidBaseUrl(url: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol === "https:") {
+    return true;
+  }
+  if (parsed.protocol === "http:") {
+    return isLoopbackHost(parsed.hostname);
+  }
+  return false;
+}
 
 export function loadSettings(): AddinSettings {
   const rs = Office.context.roamingSettings;
@@ -16,6 +53,7 @@ export function loadSettings(): AddinSettings {
     baseUrl: (rs.get("baseUrl") as string | undefined) ?? DEFAULTS.baseUrl,
     apiKey: (rs.get("apiKey") as string | undefined) ?? DEFAULTS.apiKey,
     model: (rs.get("model") as string | undefined) ?? DEFAULTS.model,
+    graphClientId: (rs.get("graphClientId") as string | undefined) ?? DEFAULTS.graphClientId,
   };
 }
 
@@ -24,6 +62,7 @@ export async function saveSettings(settings: AddinSettings): Promise<void> {
   rs.set("baseUrl", settings.baseUrl);
   rs.set("apiKey", settings.apiKey);
   rs.set("model", settings.model);
+  rs.set("graphClientId", settings.graphClientId);
   return new Promise((resolve, reject) => {
     rs.saveAsync((result: Office.AsyncResult<void>) => {
       if (result.status === Office.AsyncResultStatus.Succeeded) {

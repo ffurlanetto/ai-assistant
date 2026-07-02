@@ -65,15 +65,15 @@ export async function applyCategories(categories: string[]): Promise<void> {
       }
       resolve();
     });
-   });
+  });
 }
 
 export async function getEmailContext(): Promise<EmailContext | null> {
   try {
     return await readCurrentEmail();
-   } catch {
+  } catch {
     return null;
-   }
+  }
 }
 
 /** Register a handler fired when the selected/opened mail item changes. */

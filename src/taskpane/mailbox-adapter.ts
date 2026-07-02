@@ -1,4 +1,27 @@
 import type { AddinSettings } from "./settings";
+import { getGraphToken } from "./office-auth";
+import { GRAPH_CLIENT_ID } from "./config";
+import { debugLog } from "./debug";
+
+// User-facing message when mailbox-wide access needs an account connection.
+const CONNECT_ACCOUNT_MESSAGE =
+  "Mailbox search is unavailable because your Microsoft account isn't connected. " +
+  "Open Settings and sign in (enter the Graph client ID) to search your inbox. " +
+  "Summarizing, drafting, and replying to the currently open email still work.";
+
+function openComposeWindow(to: string, subject: string, body: string): void {
+  Office.context.mailbox.displayNewMessageForm({
+    toRecipients: [to],
+    subject,
+    htmlBody: `<p>${body.replace(/\n/g, "<br>")}</p>`,
+  });
+}
+
+function openReplyWindow(body: string): void {
+  const item = Office.context.mailbox.item;
+  if (!item) throw new Error("No active mail item");
+  item.displayReplyForm({ htmlBody: `<p>${body.replace(/\n/g, "<br>")}</p>` });
+}
 
 export interface EmailSummary {
   id: string;
@@ -19,7 +42,7 @@ export interface SearchOptions {
 export type ListFilter = "today" | "unread" | "needs_reply";
 
 export interface MailboxAdapter {
-  readonly type: "graph" | "officejs";
+  readonly type: "graph" | "officejs" | "unavailable";
   listEmails(filter: ListFilter, folder?: string): Promise<EmailSummary[]>;
   searchEmails(options: SearchOptions): Promise<EmailSummary[]>;
   getEmailBody(itemId: string): Promise<string>;
@@ -93,23 +116,26 @@ export class OfficeJsAdapter implements MailboxAdapter {
   readonly type = "officejs" as const;
 
   private makeEwsRequest(xml: string): Promise<Document> {
+    debugLog("ews:request", xml);
     return new Promise((resolve, reject) => {
       Office.context.mailbox.makeEwsRequestAsync(xml, (result: Office.AsyncResult<string>) => {
         if (result.status === Office.AsyncResultStatus.Failed) {
+          debugLog("ews:failed", { code: result.error?.code, message: result.error?.message });
           reject(new Error(result.error?.message ?? "EWS request failed"));
           return;
-          }
+        }
+        debugLog("ews:response", result.value);
         resolve(new DOMParser().parseFromString(result.value, "text/xml"));
-          });
-        });
-      }
+      });
+    });
+  }
 
   private findItemXml(restriction: string, queryString?: string): string {
     const restrictionBlock = queryString
-         ? `<m:QueryString>${queryString}</m:QueryString>`
-         : restriction
-         ? `<m:Restriction>${restriction}</m:Restriction>`
-         : "";
+      ? `<m:QueryString>${queryString}</m:QueryString>`
+      : restriction
+        ? `<m:Restriction>${restriction}</m:Restriction>`
+        : "";
     return ewsEnvelope(`
         <m:FindItem Traversal="Shallow">
             <m:ItemShape>
@@ -134,7 +160,7 @@ export class OfficeJsAdapter implements MailboxAdapter {
                 <t:DistinguishedFolderId Id="inbox"/>
             </m:ParentFolderIds>
         </m:FindItem>`);
-    }
+  }
 
   async listEmails(filter: ListFilter): Promise<EmailSummary[]> {
     const today = new Date().toISOString().split("T")[0];
@@ -147,7 +173,7 @@ export class OfficeJsAdapter implements MailboxAdapter {
                 <t:FieldURI FieldURI="item:DateTimeReceived"/>
                 <t:FieldURIOrConstant><t:Constant Value="${today}T00:00:00Z"/></t:FieldURIOrConstant>
             </t:IsGreaterThanOrEqualTo>`;
-      } else if (filter === "unread" || filter === "needs_reply") {
+    } else if (filter === "unread" || filter === "needs_reply") {
       const dateFilter = `
             <t:IsGreaterThanOrEqualTo>
                 <t:FieldURI FieldURI="item:DateTimeReceived"/>
@@ -159,11 +185,11 @@ export class OfficeJsAdapter implements MailboxAdapter {
                 <t:FieldURIOrConstant><t:Constant Value="false"/></t:FieldURIOrConstant>
             </t:IsEqualTo>`;
       restriction = `<t:And>${dateFilter}${unreadFilter}</t:And>`;
-      }
+    }
 
     const doc = await this.makeEwsRequest(this.findItemXml(restriction));
     return parseEwsItems(doc);
-    }
+  }
 
   async searchEmails(options: SearchOptions): Promise<EmailSummary[]> {
     const queryParts: string[] = [];
@@ -173,23 +199,33 @@ export class OfficeJsAdapter implements MailboxAdapter {
     const dateFrom = isIsoDate(options.dateFrom) ? options.dateFrom : undefined;
     const dateTo = isIsoDate(options.dateTo) ? options.dateTo : undefined;
 
-    const dateRestriction = (dateFrom || dateTo) ? `
+    const dateRestriction =
+      dateFrom || dateTo
+        ? `
             <t:And>
-                ${dateFrom ? `<t:IsGreaterThanOrEqualTo>
+                ${
+                  dateFrom
+                    ? `<t:IsGreaterThanOrEqualTo>
                     <t:FieldURI FieldURI="item:DateTimeReceived"/>
                     <t:FieldURIOrConstant><t:Constant Value="${dateFrom}T00:00:00Z"/></t:FieldURIOrConstant>
-                </t:IsGreaterThanOrEqualTo>` : ""}
-                ${dateTo ? `<t:IsLessThanOrEqualTo>
+                </t:IsGreaterThanOrEqualTo>`
+                    : ""
+                }
+                ${
+                  dateTo
+                    ? `<t:IsLessThanOrEqualTo>
                     <t:FieldURI FieldURI="item:DateTimeReceived"/>
                     <t:FieldURIOrConstant><t:Constant Value="${dateTo}T23:59:59Z"/></t:FieldURIOrConstant>
-                </t:IsLessThanOrEqualTo>` : ""}
-            </t:And>` : "";
+                </t:IsLessThanOrEqualTo>`
+                    : ""
+                }
+            </t:And>`
+        : "";
 
-    const queryString =
-      queryParts.length > 0 ? xmlEscape(queryParts.join(" ")) : undefined;
+    const queryString = queryParts.length > 0 ? xmlEscape(queryParts.join(" ")) : undefined;
     const doc = await this.makeEwsRequest(this.findItemXml(dateRestriction, queryString));
     return parseEwsItems(doc);
-    }
+  }
 
   async getEmailBody(itemId: string): Promise<string> {
     const xml = ewsEnvelope(`
@@ -207,15 +243,15 @@ export class OfficeJsAdapter implements MailboxAdapter {
             </m:GetItem>`);
     const doc = await this.makeEwsRequest(xml);
     return tag(doc, "Body")?.textContent ?? "";
-    }
+  }
 
   async draftNewEmail(to: string, subject: string, body: string): Promise<void> {
     Office.context.mailbox.displayNewMessageForm({
-        toRecipients: [to],
-        subject,
-        htmlBody: `<p>${body.replace(/\n/g, "<br>")}</p>`,
-        });
-      }
+      toRecipients: [to],
+      subject,
+      htmlBody: `<p>${body.replace(/\n/g, "<br>")}</p>`,
+    });
+  }
 
   async replyToEmail(_itemId: string, body: string): Promise<void> {
     // displayReplyForm is on the current item, not on Mailbox — Office.js reply
@@ -224,9 +260,9 @@ export class OfficeJsAdapter implements MailboxAdapter {
     const item = Office.context.mailbox.item;
     if (!item) throw new Error("No active mail item");
     item.displayReplyForm({
-        htmlBody: `<p>${body.replace(/\n/g, "<br>")}</p>`,
-        });
-      }
+      htmlBody: `<p>${body.replace(/\n/g, "<br>")}</p>`,
+    });
+  }
 }
 
 // ─── GraphAdapter ─────────────────────────────────────────────────────────────
@@ -289,7 +325,7 @@ export class GraphAdapter implements MailboxAdapter {
       `&$top=50`;
 
     const data = await this.graphGet<{ value: GraphMessage[] }>(url);
-    return data.value.map(m => this.toSummary(m));
+    return data.value.map((m) => this.toSummary(m));
   }
 
   async searchEmails(options: SearchOptions): Promise<EmailSummary[]> {
@@ -301,14 +337,16 @@ export class GraphAdapter implements MailboxAdapter {
     if (options.query) params.set("$search", `"${escapeODataQuoted(options.query)}"`);
 
     const filters: string[] = [];
-    if (options.from) filters.push(`from/emailAddress/address eq '${escapeODataLiteral(options.from)}'`);
-    if (isIsoDate(options.dateFrom)) filters.push(`receivedDateTime ge ${options.dateFrom}T00:00:00Z`);
+    if (options.from)
+      filters.push(`from/emailAddress/address eq '${escapeODataLiteral(options.from)}'`);
+    if (isIsoDate(options.dateFrom))
+      filters.push(`receivedDateTime ge ${options.dateFrom}T00:00:00Z`);
     if (isIsoDate(options.dateTo)) filters.push(`receivedDateTime le ${options.dateTo}T23:59:59Z`);
     if (filters.length > 0) params.set("$filter", filters.join(" and "));
 
     const url = `${GRAPH_BASE}/me/messages?${params.toString()}`;
     const data = await this.graphGet<{ value: GraphMessage[] }>(url);
-    return data.value.map(m => this.toSummary(m));
+    return data.value.map((m) => this.toSummary(m));
   }
 
   async getEmailBody(itemId: string): Promise<string> {
@@ -334,31 +372,55 @@ export class GraphAdapter implements MailboxAdapter {
   }
 }
 
+// ─── UnavailableMailboxAdapter ────────────────────────────────────────────────
+// Graceful degradation: a Graph client ID is configured but no token could be
+// acquired (consent declined, sign-in cancelled). Mailbox-wide reads return a
+// clear "connect your account" message; compose actions still work via Office.js.
+
+export class UnavailableMailboxAdapter implements MailboxAdapter {
+  readonly type = "unavailable" as const;
+
+  async listEmails(): Promise<EmailSummary[]> {
+    throw new Error(CONNECT_ACCOUNT_MESSAGE);
+  }
+
+  async searchEmails(): Promise<EmailSummary[]> {
+    throw new Error(CONNECT_ACCOUNT_MESSAGE);
+  }
+
+  async getEmailBody(): Promise<string> {
+    throw new Error(CONNECT_ACCOUNT_MESSAGE);
+  }
+
+  async draftNewEmail(to: string, subject: string, body: string): Promise<void> {
+    openComposeWindow(to, subject, body);
+  }
+
+  async replyToEmail(_itemId: string, body: string): Promise<void> {
+    openReplyWindow(body);
+  }
+}
+
 // ─── Capability detection ─────────────────────────────────────────────────────
 
-export async function detectAdapter(): Promise<MailboxAdapter> {
-  const token = await new Promise<string | null>(resolve => {
-    Office.context.mailbox.getCallbackTokenAsync(
-      { isRest: true },
-      (result: Office.AsyncResult<string>) => {
-        if (result.status === Office.AsyncResultStatus.Failed || !result.value) {
-          resolve(null);
-        } else {
-          resolve(result.value);
-        }
-      }
-    );
-  });
-
-  if (!token) return new OfficeJsAdapter();
-
-  try {
-    const response = await fetch(`${GRAPH_BASE}/me/mailboxSettings`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (!response.ok) return new OfficeJsAdapter();
-    return new GraphAdapter(`Bearer ${token}`);
-  } catch {
-    return new OfficeJsAdapter();
+/**
+ * Selects the mailbox adapter. The client ID resolves from the Settings override
+ * first, then the hardcoded {@link GRAPH_CLIENT_ID} default:
+ *  - A client ID resolves and a delegated token is acquired → GraphAdapter (Exchange Online).
+ *  - A client ID resolves but no token → UnavailableMailboxAdapter (graceful degrade).
+ *  - No client ID → OfficeJsAdapter (EWS; supports on-premises Exchange).
+ */
+export async function detectAdapter(settings: AddinSettings): Promise<MailboxAdapter> {
+  const clientId = settings.graphClientId || GRAPH_CLIENT_ID;
+  if (clientId) {
+    const token = await getGraphToken(clientId);
+    if (token) {
+      debugLog("adapter", "graph");
+      return new GraphAdapter(`Bearer ${token}`);
+    }
+    debugLog("adapter", "unavailable (client id set but no token)");
+    return new UnavailableMailboxAdapter();
   }
+  debugLog("adapter", "officejs (no client id)");
+  return new OfficeJsAdapter();
 }

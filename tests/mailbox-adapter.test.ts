@@ -1,5 +1,22 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { OfficeJsAdapter, GraphAdapter, detectAdapter } from '../src/taskpane/mailbox-adapter';
+import { getGraphToken } from '../src/taskpane/office-auth';
+import type { AddinSettings } from '../src/taskpane/settings';
+
+vi.mock('../src/taskpane/office-auth', () => ({
+  getGraphToken: vi.fn(),
+}));
+
+// Mutable mock so tests can simulate a hardcoded GRAPH_CLIENT_ID default.
+const configMock = vi.hoisted(() => ({ GRAPH_CLIENT_ID: '' }));
+vi.mock('../src/taskpane/config', () => configMock);
+
+const BASE_SETTINGS: AddinSettings = {
+  baseUrl: 'https://api.openai.com/v1',
+  apiKey: 'sk-test',
+  model: 'gpt-4o-mini',
+  graphClientId: '',
+};
 
 const SOAP = "http://schemas.xmlsoap.org/soap/envelope/";
 const TNS = "http://schemas.microsoft.com/exchange/services/2006/types";
@@ -149,15 +166,44 @@ describe('OfficeJsAdapter', () => {
 });
 
 describe('detectAdapter', () => {
-  it('DetectAdapter_WhenGetCallbackTokenFails_ReturnsOfficeJsAdapter', async () => {
-    vi.mocked(Office.context.mailbox.getCallbackTokenAsync).mockImplementation(
-        (_: unknown, cb: (r: { status: string; error: { message: string } }) => void) => {
-        cb({ status: 'failed', error: { message: 'Not available' } });
-           }
-          );
-    const adapter = await detectAdapter();
+  beforeEach(() => {
+    vi.clearAllMocks();
+    configMock.GRAPH_CLIENT_ID = '';
+  });
+
+  it('DetectAdapter_WhenNoClientIdAnywhere_ReturnsOfficeJsAdapter', async () => {
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: '' });
     expect(adapter.type).toBe('officejs');
-       });
+    expect(getGraphToken).not.toHaveBeenCalled();
+  });
+
+  it('DetectAdapter_WhenHardcodedClientIdSet_UsesGraphWithoutSettingsOverride', async () => {
+    configMock.GRAPH_CLIENT_ID = 'hardcoded-app-id';
+    vi.mocked(getGraphToken).mockResolvedValue('graph-token-xyz');
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: '' });
+    expect(adapter.type).toBe('graph');
+    expect(getGraphToken).toHaveBeenCalledWith('hardcoded-app-id');
+  });
+
+  it('DetectAdapter_WhenSettingsOverridePresent_TakesPrecedenceOverHardcoded', async () => {
+    configMock.GRAPH_CLIENT_ID = 'hardcoded-app-id';
+    vi.mocked(getGraphToken).mockResolvedValue('graph-token-xyz');
+    await detectAdapter({ ...BASE_SETTINGS, graphClientId: 'override-id' });
+    expect(getGraphToken).toHaveBeenCalledWith('override-id');
+  });
+
+  it('DetectAdapter_WhenGraphClientIdAndTokenAcquired_ReturnsGraphAdapter', async () => {
+    vi.mocked(getGraphToken).mockResolvedValue('graph-token-xyz');
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: 'client-123' });
+    expect(adapter.type).toBe('graph');
+    expect(getGraphToken).toHaveBeenCalledWith('client-123');
+  });
+
+  it('DetectAdapter_WhenGraphClientIdButNoToken_ReturnsUnavailableAdapter', async () => {
+    vi.mocked(getGraphToken).mockResolvedValue(null);
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: 'client-123' });
+    expect(adapter.type).toBe('unavailable');
+  });
 });
 
 function makeGraphMessagesResponse(items: Array<{ id: string; subject: string; fromAddress: string; received: string; isRead: boolean; body: string }>) {
@@ -241,33 +287,17 @@ describe('GraphAdapter', () => {
   });
 });
 
-describe('detectAdapter (with Graph)', () => {
-  it('DetectAdapter_WhenGetCallbackTokenSucceeds_AndGraphResponds_ReturnsGraphAdapter', async () => {
-    vi.mocked(Office.context.mailbox.getCallbackTokenAsync).mockImplementation(
-      (_: unknown, cb: (r: { status: string; value: string }) => void) => {
-        cb({ status: 'succeeded', value: 'token-abc' });
-      }
-    );
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ '@odata.context': 'https://graph.microsoft.com/v1.0/$metadata#users' }),
-    });
-
-    const adapter = await detectAdapter();
-
-    expect(adapter.type).toBe('graph');
+describe('UnavailableMailboxAdapter', () => {
+  it('ListEmails_WhenAccountNotConnected_ThrowsConnectMessage', async () => {
+    vi.mocked(getGraphToken).mockResolvedValue(null);
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: 'client-123' });
+    await expect(adapter.listEmails('unread')).rejects.toThrow(/connect/i);
   });
 
-  it('DetectAdapter_WhenGraphProbeFails_ReturnsOfficeJsAdapter', async () => {
-    vi.mocked(Office.context.mailbox.getCallbackTokenAsync).mockImplementation(
-      (_: unknown, cb: (r: { status: string; value: string }) => void) => {
-        cb({ status: 'succeeded', value: 'token-abc' });
-      }
-    );
-    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 403, statusText: 'Forbidden' });
-
-    const adapter = await detectAdapter();
-
-    expect(adapter.type).toBe('officejs');
+  it('DraftNewEmail_WhenAccountNotConnected_StillOpensComposeViaOfficeJs', async () => {
+    vi.mocked(getGraphToken).mockResolvedValue(null);
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: 'client-123' });
+    await adapter.draftNewEmail('to@example.com', 'Subject', 'Body');
+    expect(Office.context.mailbox.displayNewMessageForm).toHaveBeenCalled();
   });
 });
