@@ -1,75 +1,74 @@
-# Design — Refonte du flux d'auth Graph/NAA
+# Design — Graph/NAA auth flow rework
 
-**Date** : 2026-07-02
-**Statut** : approuvé (design)
+**Date**: 2026-07-02
+**Status**: approved (design)
 
-## Problème
+## Problem
 
-La revue pré-PR du chantier Graph/NAA (commit `3d9a17b`) a remonté quatre
-défauts imbriqués dans le flux d'authentification :
+The pre-PR review of the Graph/NAA workstream (commit `3d9a17b`) surfaced four
+nested defects in the authentication flow:
 
-- **#1** — `detectAdapter` calcule `settings.graphClientId || GRAPH_CLIENT_ID`.
-  Comme `config.ts` livre un GUID non vide, l'expression est toujours vraie :
-  la branche « pas de client ID → EWS » est injoignable en build livré. Un
-  utilisateur Exchange **on-premises** (sans Entra/NAA) tombe alors sur
-  `UnavailableMailboxAdapter` et perd la recherche mailbox qu'EWS offrait —
-  exactement la régression qu'ADR-001 dit éviter.
-- **#3** — `getGraphToken` enchaîne `acquireTokenSilent` puis, sur échec,
-  `acquireTokenPopup`. Comme `detectAdapter` est appelé au montage du
-  `ChatPanel` (hors geste utilisateur), la popup est bloquée par le navigateur ;
-  l'utilisateur voit « Not connected » sans comprendre pourquoi.
-- **#2** — Le message d'indisponibilité dit « Open Settings and sign in », mais
-  `SettingsPanel` n'a aucun bouton de connexion — impasse.
-- **#6** — Toute erreur silencieuse (y compris réseau/transitoire) déclenche la
-  popup interactive.
+- **#1** — `detectAdapter` computes `settings.graphClientId || GRAPH_CLIENT_ID`.
+  Since `config.ts` ships a non-empty GUID, the expression is always true:
+  the "no client ID → EWS" branch is unreachable in the shipped build. An
+  **on-premises** Exchange user (without Entra/NAA) then falls into
+  `UnavailableMailboxAdapter` and loses the mailbox search that EWS offered —
+  exactly the regression ADR-001 says to avoid.
+- **#3** — `getGraphToken` chains `acquireTokenSilent` then, on failure,
+  `acquireTokenPopup`. Since `detectAdapter` is called on `ChatPanel` mount
+  (outside a user gesture), the popup gets blocked by the browser;
+  the user sees "Not connected" without understanding why.
+- **#2** — The unavailability message says "Open Settings and sign in", but
+  `SettingsPanel` has no sign-in button — a dead end.
+- **#6** — Any silent error (including network/transient) triggers the
+  interactive popup.
 
-ADR-001 pose le cadre : le callback-token EWS est **déprécié sur Exchange
-Online** (Graph obligatoire là-bas) mais reste la seule voie pour **Exchange
-on-premises**, où NAA n'est pas disponible.
+ADR-001 sets the framework: the EWS callback-token is **deprecated on Exchange
+Online** (Graph mandatory there) but remains the only path for **Exchange
+on-premises**, where NAA isn't available.
 
-## Décision
+## Decision
 
-Modèle de sélection **gaté sur le support NAA**. Au montage : tentative
-**silencieuse uniquement**, jamais de popup. L'authentification interactive
-(popup) n'a lieu que depuis un **geste utilisateur** — un bouton « Connecter le
-compte » inline dans le chat.
+Selection model **gated on NAA support**. On mount: **silent-only**
+attempt, never a popup. Interactive authentication (popup) only happens from a
+**user gesture** — an inline "Connect account" button in the chat.
 
 ## Architecture
 
-Séparation des couches conservée : tout appel Office.js / MSAL reste dans
-`office-auth.ts` et `mailbox-adapter.ts` ; les composants n'appellent que des
-fonctions frontière.
+Layer separation preserved: all Office.js / MSAL calls stay in
+`office-auth.ts` and `mailbox-adapter.ts`; components only call boundary
+functions.
 
 ### `office-auth.ts`
 
-Scinder `getGraphToken` et ajouter la détection NAA :
+Split `getGraphToken` and add NAA detection:
 
 - `getGraphTokenSilent(clientId: string): Promise<string | null>`
-  `acquireTokenSilent` **uniquement**. Renvoie `null` sur tout échec (pas de
-  popup). `null` aussi si `clientId` vide.
+  `acquireTokenSilent` **only**. Returns `null` on any failure (no
+  popup). Also `null` if `clientId` is empty.
 - `getGraphTokenInteractive(clientId: string): Promise<string | null>`
-  `acquireTokenPopup`, destiné à être appelé depuis un geste utilisateur.
-  Renvoie `null` sur popup bloquée / annulée / consentement refusé. `null` si
-  `clientId` vide.
+  `acquireTokenPopup`, meant to be called from a user gesture.
+  Returns `null` on blocked/canceled popup / refused consent. `null` if
+  `clientId` is empty.
 - `isNaaSupported(): boolean`
-  Enveloppe `Office.context.requirements.isSetSupported("NestedAppAuth", "1.1")`.
+  Wraps `Office.context.requirements.isSetSupported("NestedAppAuth", "1.1")`.
 
-`__resetMsalForTests` conservé. Aucune erreur d'auth loguée en clair (déjà
-corrigé au commit `bb01253` : `debugLog` avec nom d'erreur seulement).
+`__resetMsalForTests` kept. No auth error logged in the clear (already
+fixed in commit `bb01253`: `debugLog` with error name only).
 
 ### `mailbox-adapter.ts`
 
-`detectAdapter` (montage, jamais de popup) :
+`detectAdapter` (mount, never a popup):
 
 ```
 clientId = settings.graphClientId || GRAPH_CLIENT_ID
 if (!clientId || !isNaaSupported())  → new OfficeJsAdapter()          // on-prem / EWS  (#1)
 token = await getGraphTokenSilent(clientId)
-if (token)                           → new GraphAdapter(`Bearer ${token}`)  // ExO connecté
-else                                 → new UnavailableMailboxAdapter()      // déconnecté (#3/#6)
+if (token)                           → new GraphAdapter(`Bearer ${token}`)  // ExO connected
+else                                 → new UnavailableMailboxAdapter()      // disconnected (#3/#6)
 ```
 
-Nouvelle fonction pour le bouton (geste utilisateur) :
+New function for the button (user gesture):
 
 ```
 connectGraphAdapter(settings: AddinSettings): Promise<MailboxAdapter>
@@ -79,71 +78,71 @@ connectGraphAdapter(settings: AddinSettings): Promise<MailboxAdapter>
   else       → new UnavailableMailboxAdapter()
 ```
 
-`CONNECT_ACCOUNT_MESSAGE` reformulé : « Connect your account to search your
-mailbox. » (le bouton inline gère l'action ; plus de renvoi vers Settings/client
+`CONNECT_ACCOUNT_MESSAGE` reworded: "Connect your account to search your
+mailbox." (the inline button handles the action; no more pointing to Settings/client
 ID).
 
 ### `ChatPanel.tsx`
 
-- Nouveaux états locaux : `connecting: boolean`, `connectError: string | null`.
-- Quand `adapter.type === "unavailable"` : afficher une `MessageBar`
-  (intent `warning`) contenant un bouton **« Connecter le compte »**. Pendant la
-  connexion, afficher un `<Spinner>`. Le badge « Not connected » déclenche le
-  même handler.
-- `handleConnect()` : `connecting = true` → `connectGraphAdapter(loadSettings())`
-  → `setAdapter(result)`. Si le résultat est encore `unavailable`,
-  `connectError = "Connexion échouée. Réessayez."`. `finally` : `connecting = false`.
-- Aucun appel Office.js direct : tout passe par `connectGraphAdapter` /
+- New local state: `connecting: boolean`, `connectError: string | null`.
+- When `adapter.type === "unavailable"`: show a `MessageBar`
+  (intent `warning`) containing a **"Connect account"** button. While
+  connecting, show a `<Spinner>`. The "Not connected" badge triggers the
+  same handler.
+- `handleConnect()`: `connecting = true` → `connectGraphAdapter(loadSettings())`
+  → `setAdapter(result)`. If the result is still `unavailable`,
+  `connectError = "Connection failed. Please try again."`. `finally`: `connecting = false`.
+- No direct Office.js call: everything goes through `connectGraphAdapter` /
   `detectAdapter`.
 
-## Flux
+## Flow
 
-1. Montage → `detectAdapter(loadSettings())`.
-2. NAA non supporté (ou pas de clientId) → `OfficeJsAdapter` (EWS, on-prem).
-3. NAA supporté + token silencieux → `GraphAdapter` (ExO connecté).
-4. NAA supporté sans token → `UnavailableMailboxAdapter` → le `ChatPanel`
-   affiche la MessageBar « Connecter le compte ».
-5. Clic « Connecter » → `connectGraphAdapter` → `getGraphTokenInteractive`
-   (popup, geste utilisateur) → succès : `GraphAdapter` ; échec : reste
-   `Unavailable` + message d'erreur.
+1. Mount → `detectAdapter(loadSettings())`.
+2. NAA unsupported (or no clientId) → `OfficeJsAdapter` (EWS, on-prem).
+3. NAA supported + silent token → `GraphAdapter` (ExO connected).
+4. NAA supported without token → `UnavailableMailboxAdapter` → `ChatPanel`
+   shows the "Connect account" MessageBar.
+5. Click "Connect" → `connectGraphAdapter` → `getGraphTokenInteractive`
+   (popup, user gesture) → success: `GraphAdapter`; failure: stays
+   `Unavailable` + error message.
 
-## Gestion d'erreur
+## Error handling
 
-`getGraphTokenInteractive` renvoie `null` sur popup bloquée/annulée/refus →
-`connectGraphAdapter` renvoie `UnavailableMailboxAdapter` → `ChatPanel` affiche
-`connectError` dans la MessageBar. Jamais d'exception non gérée. Les erreurs
-d'auth ne sont pas loguées en clair.
+`getGraphTokenInteractive` returns `null` on blocked/canceled popup/refusal →
+`connectGraphAdapter` returns `UnavailableMailboxAdapter` → `ChatPanel` shows
+`connectError` in the MessageBar. Never an unhandled exception. Auth errors
+are not logged in the clear.
 
 ## Tests
 
-- `tests/vitest.setup.ts` : ajouter `Office.context.requirements.isSetSupported`
-  au mock global.
-- `tests/office-auth.test.ts` :
+- `tests/vitest.setup.ts`: add `Office.context.requirements.isSetSupported`
+  to the global mock.
+- `tests/office-auth.test.ts`:
   - `GetGraphTokenSilent_WhenAcquireSucceeds_ReturnsToken`
   - `GetGraphTokenSilent_WhenAcquireFails_ReturnsNullWithoutPopup` (assert
-    `acquireTokenPopup` jamais appelé)
+    `acquireTokenPopup` never called)
   - `GetGraphTokenSilent_WhenNoClientId_ReturnsNull`
   - `GetGraphTokenInteractive_WhenPopupSucceeds_ReturnsToken`
   - `GetGraphTokenInteractive_WhenPopupFails_ReturnsNull`
   - `IsNaaSupported_DelegatesToIsSetSupported`
-- `tests/mailbox-adapter.test.ts` :
+- `tests/mailbox-adapter.test.ts`:
   - `DetectAdapter_WhenNaaUnsupported_ReturnsOfficeJsAdapter`
   - `DetectAdapter_WhenNaaSupportedAndSilentToken_ReturnsGraphAdapter`
   - `DetectAdapter_WhenNaaSupportedAndNoToken_ReturnsUnavailableAdapter`
   - `DetectAdapter_WhenNoClientId_ReturnsOfficeJsAdapter`
   - `DetectAdapter_WithRealGraphClientIdAndNaaUnsupported_ReturnsOfficeJsAdapter`
-    (config **non mockée** — garde la joignabilité EWS, ferme #8)
+    (config **not mocked** — protects EWS reachability, closes #8)
   - `ConnectGraphAdapter_WhenInteractiveToken_ReturnsGraphAdapter`
   - `ConnectGraphAdapter_WhenInteractiveFails_ReturnsUnavailableAdapter`
-- `tests/components/ChatPanel.test.tsx` :
+- `tests/components/ChatPanel.test.tsx`:
   - `ChatPanel_WhenAdapterUnavailable_ShowsConnectButton`
   - `ChatPanel_WhenConnectSucceeds_ShowsFullAccessBadge`
   - `ChatPanel_WhenConnectFails_ShowsError`
 
-## Hors périmètre (YAGNI)
+## Out of scope (YAGNI)
 
-- Bouton de déconnexion.
-- Bouton « Connecter » dans `SettingsPanel`.
-- Distinction fine erreurs réseau vs auth au-delà du `null`.
-- Manifeste : le faux positif `builtInGroupId` du validateur est un problème
-  d'outillage pré-existant, traité séparément.
+- Sign-out button.
+- "Connect" button in `SettingsPanel`.
+- Fine-grained distinction between network vs auth errors beyond `null`.
+- Manifest: the validator's `builtInGroupId` false positive is a pre-existing
+  tooling issue, handled separately.

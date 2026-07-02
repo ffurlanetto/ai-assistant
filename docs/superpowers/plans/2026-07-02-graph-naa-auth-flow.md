@@ -2,41 +2,41 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Réparer le flux d'auth Graph/NAA — jamais de popup au montage, EWS joignable en on-premises, et une action « Connecter le compte » depuis un geste utilisateur.
+**Goal:** Fix the Graph/NAA auth flow — never a popup on mount, EWS reachable on-premises, and a "Connect account" action from a user gesture.
 
-**Architecture:** `office-auth.ts` sépare l'acquisition de token en silencieuse vs interactive et expose `isNaaSupported()`. `detectAdapter` (au montage) est gaté sur le support NAA et n'utilise que le chemin silencieux ; `connectGraphAdapter` fait l'acquisition interactive depuis un clic. `ChatPanel` affiche une MessageBar « Connecter le compte » quand l'adaptateur est `unavailable`.
+**Architecture:** `office-auth.ts` splits token acquisition into silent vs. interactive and exposes `isNaaSupported()`. `detectAdapter` (on mount) is gated on NAA support and only uses the silent path; `connectGraphAdapter` does the interactive acquisition from a click. `ChatPanel` shows a "Connect account" MessageBar when the adapter is `unavailable`.
 
 **Tech Stack:** TypeScript · React 18 · Fluent UI v9 (`@fluentui/react-components`) · `@azure/msal-browser` (NAA) · Office.js · Vitest + React Testing Library.
 
 ## Global Constraints
 
-- Tout appel Office.js / MSAL reste dans `office-auth.ts` / `mailbox-adapter.ts` (frontière) ; aucun composant n'importe Office ou MSAL directement.
-- Jamais de popup interactive hors d'un geste utilisateur.
-- Ne jamais loguer tokens ni PII ; erreurs d'auth loguées via `debugLog` avec le **nom** d'erreur seulement, jamais le message.
-- Fluent UI v9 uniquement.
-- `clientId` résolu partout par `settings.graphClientId || GRAPH_CLIENT_ID`.
-- Requirement set NAA vérifié via `Office.context.requirements.isSetSupported("NestedAppAuth", "1.1")`.
-- Nommage des tests : `[Subject]_[Scenario]_[ExpectedResult]`.
-- `npm run test`, `npx tsc --noEmit`, `npm run lint` verts avant tout commit.
+- All Office.js / MSAL calls stay in `office-auth.ts` / `mailbox-adapter.ts` (boundary); no component imports Office or MSAL directly.
+- Never an interactive popup outside a user gesture.
+- Never log tokens or PII; auth errors logged via `debugLog` with the error **name** only, never the message.
+- Fluent UI v9 only.
+- `clientId` resolved everywhere via `settings.graphClientId || GRAPH_CLIENT_ID`.
+- NAA requirement set checked via `Office.context.requirements.isSetSupported("NestedAppAuth", "1.1")`.
+- Test naming: `[Subject]_[Scenario]_[ExpectedResult]`.
+- `npm run test`, `npx tsc --noEmit`, `npm run lint` green before every commit.
 
-## Fichiers touchés
+## Files touched
 
-- `src/taskpane/office-auth.ts` — remplace `getGraphToken` par `getGraphTokenSilent` + `getGraphTokenInteractive` ; ajoute `isNaaSupported`.
-- `src/taskpane/mailbox-adapter.ts` — `detectAdapter` gaté NAA ; ajoute `connectGraphAdapter` ; reformule `CONNECT_ACCOUNT_MESSAGE` ; met à jour l'import.
-- `src/taskpane/components/ChatPanel.tsx` — bouton « Connecter le compte » inline.
+- `src/taskpane/office-auth.ts` — replaces `getGraphToken` with `getGraphTokenSilent` + `getGraphTokenInteractive`; adds `isNaaSupported`.
+- `src/taskpane/mailbox-adapter.ts` — `detectAdapter` gated on NAA; adds `connectGraphAdapter`; rewords `CONNECT_ACCOUNT_MESSAGE`; updates the import.
+- `src/taskpane/components/ChatPanel.tsx` — inline "Connect account" button.
 - `tests/vitest.setup.ts` — mock `Office.context.requirements.isSetSupported`.
-- `tests/office-auth.test.ts` — réécrit pour la nouvelle API.
-- `tests/mailbox-adapter.test.ts` — met à jour les tests `detectAdapter` + ajoute `connectGraphAdapter`.
-- `tests/mailbox-adapter.real-config.test.ts` — **nouveau**, test-garde #8 avec config réelle.
-- `tests/components/ChatPanel.test.tsx` — tests du bouton Connecter.
+- `tests/office-auth.test.ts` — rewritten for the new API.
+- `tests/mailbox-adapter.test.ts` — updates the `detectAdapter` tests + adds `connectGraphAdapter`.
+- `tests/mailbox-adapter.real-config.test.ts` — **new**, guard test #8 with real config.
+- `tests/components/ChatPanel.test.tsx` — Connect button tests.
 
 ---
 
-### Task 1: Cœur du flux d'auth (office-auth + detectAdapter)
+### Task 1: Core of the auth flow (office-auth + detectAdapter)
 
 **Files:**
 - Modify: `src/taskpane/office-auth.ts`
-- Modify: `src/taskpane/mailbox-adapter.ts:2` (import) et le bloc `detectAdapter`
+- Modify: `src/taskpane/mailbox-adapter.ts:2` (import) and the `detectAdapter` block
 - Modify: `tests/vitest.setup.ts`
 - Modify: `tests/office-auth.test.ts`
 - Modify: `tests/mailbox-adapter.test.ts`
@@ -48,12 +48,12 @@
   - `getGraphTokenSilent(clientId: string): Promise<string | null>`
   - `getGraphTokenInteractive(clientId: string): Promise<string | null>`
   - `isNaaSupported(): boolean`
-  - `detectAdapter(settings: AddinSettings): Promise<MailboxAdapter>` (comportement révisé)
+  - `detectAdapter(settings: AddinSettings): Promise<MailboxAdapter>` (revised behavior)
   - `connectGraphAdapter(settings: AddinSettings): Promise<MailboxAdapter>`
 
-- [ ] **Step 1: Ajouter le mock `requirements` au setup Office**
+- [ ] **Step 1: Add the `requirements` mock to the Office setup**
 
-Dans `tests/vitest.setup.ts`, ajouter dans l'objet `context` (au même niveau que `mailbox` et `roamingSettings`) :
+In `tests/vitest.setup.ts`, add inside the `context` object (at the same level as `mailbox` and `roamingSettings`):
 
 ```typescript
     requirements: {
@@ -61,9 +61,9 @@ Dans `tests/vitest.setup.ts`, ajouter dans l'objet `context` (au même niveau qu
     },
 ```
 
-- [ ] **Step 2: Réécrire `tests/office-auth.test.ts` (tests qui échouent)**
+- [ ] **Step 2: Rewrite `tests/office-auth.test.ts` (failing tests)**
 
-Remplacer **tout** le contenu de `tests/office-auth.test.ts` par :
+Replace **all** of `tests/office-auth.test.ts`'s content with:
 
 ```typescript
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -139,14 +139,14 @@ describe('office-auth token acquisition', () => {
 });
 ```
 
-- [ ] **Step 3: Lancer, vérifier l'échec**
+- [ ] **Step 3: Run, verify failure**
 
 Run: `npm run test -- tests/office-auth.test.ts`
-Expected: FAIL — `getGraphTokenSilent is not a function` (exports absents).
+Expected: FAIL — `getGraphTokenSilent is not a function` (exports missing).
 
-- [ ] **Step 4: Implémenter la nouvelle API dans `office-auth.ts`**
+- [ ] **Step 4: Implement the new API in `office-auth.ts`**
 
-Dans `src/taskpane/office-auth.ts`, remplacer **toute** la fonction `getGraphToken` (le bloc `export async function getGraphToken(...) { ... }`) par les trois exports suivants ; laisser `GRAPH_SCOPES`, `AUTHORITY`, `getMsalInstance`, `__resetMsalForTests` inchangés :
+In `src/taskpane/office-auth.ts`, replace **the whole** `getGraphToken` function (the `export async function getGraphToken(...) { ... }` block) with the following three exports; leave `GRAPH_SCOPES`, `AUTHORITY`, `getMsalInstance`, `__resetMsalForTests` unchanged:
 
 ```typescript
 /**
@@ -195,18 +195,18 @@ export function isNaaSupported(): boolean {
 }
 ```
 
-Mettre à jour le doc-comment en tête de fichier si nécessaire (il ne doit plus mentionner `getGraphToken`).
+Update the file-header doc-comment if needed (it must no longer mention `getGraphToken`).
 
-- [ ] **Step 5: Lancer les tests office-auth, vérifier le succès**
+- [ ] **Step 5: Run the office-auth tests, verify success**
 
 Run: `npm run test -- tests/office-auth.test.ts`
 Expected: PASS (6 tests).
 
-- [ ] **Step 6: Mettre à jour `tests/mailbox-adapter.test.ts` (compile-break attendu)**
+- [ ] **Step 6: Update `tests/mailbox-adapter.test.ts` (expected compile-break)**
 
-Dans `tests/mailbox-adapter.test.ts` :
+In `tests/mailbox-adapter.test.ts`:
 
-6a. Remplacer le mock office-auth (lignes ~6-8) et l'import (ligne ~3) :
+6a. Replace the office-auth mock (lines ~6-8) and the import (line ~3):
 
 ```typescript
 import { getGraphTokenSilent, getGraphTokenInteractive, isNaaSupported } from '../src/taskpane/office-auth';
@@ -220,7 +220,7 @@ vi.mock('../src/taskpane/office-auth', () => ({
 }));
 ```
 
-6b. Remplacer **tout** le bloc `describe('detectAdapter', () => { ... })` par :
+6b. Replace **the whole** `describe('detectAdapter', () => { ... })` block with:
 
 ```typescript
 describe('detectAdapter', () => {
@@ -285,28 +285,28 @@ describe('connectGraphAdapter', () => {
 });
 ```
 
-6c. Ajouter `connectGraphAdapter` à l'import depuis mailbox-adapter (ligne ~2) :
+6c. Add `connectGraphAdapter` to the import from mailbox-adapter (line ~2):
 
 ```typescript
 import { OfficeJsAdapter, GraphAdapter, detectAdapter, connectGraphAdapter } from '../src/taskpane/mailbox-adapter';
 ```
 
-6d. Dans le bloc `describe('UnavailableMailboxAdapter', ...)`, remplacer les deux occurrences de :
+6d. In the `describe('UnavailableMailboxAdapter', ...)` block, replace both occurrences of:
 
 ```typescript
     vi.mocked(getGraphToken).mockResolvedValue(null);
 ```
 
-par :
+with:
 
 ```typescript
     vi.mocked(isNaaSupported).mockReturnValue(true);
     vi.mocked(getGraphTokenSilent).mockResolvedValue(null);
 ```
 
-- [ ] **Step 7: Créer le test-garde config réelle `tests/mailbox-adapter.real-config.test.ts`**
+- [ ] **Step 7: Create the real-config guard test `tests/mailbox-adapter.real-config.test.ts`**
 
-Ce test n'appelle **pas** `vi.mock('../src/taskpane/config')`, donc il exerce le vrai `GRAPH_CLIENT_ID`. Créer le fichier :
+This test does **not** call `vi.mock('../src/taskpane/config')`, so it exercises the real `GRAPH_CLIENT_ID`. Create the file:
 
 ```typescript
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -343,20 +343,20 @@ describe('detectAdapter with real config', () => {
 });
 ```
 
-- [ ] **Step 8: Lancer les tests mailbox-adapter, vérifier l'échec de compilation/exécution**
+- [ ] **Step 8: Run the mailbox-adapter tests, verify compile/execution failure**
 
 Run: `npm run test -- tests/mailbox-adapter.test.ts tests/mailbox-adapter.real-config.test.ts`
-Expected: FAIL — `connectGraphAdapter` n'existe pas encore ; `detectAdapter` ne consulte pas `isNaaSupported`.
+Expected: FAIL — `connectGraphAdapter` doesn't exist yet; `detectAdapter` doesn't consult `isNaaSupported`.
 
-- [ ] **Step 9: Implémenter `detectAdapter` + `connectGraphAdapter` + message dans `mailbox-adapter.ts`**
+- [ ] **Step 9: Implement `detectAdapter` + `connectGraphAdapter` + message in `mailbox-adapter.ts`**
 
-9a. Remplacer l'import (ligne 2) :
+9a. Replace the import (line 2):
 
 ```typescript
 import { getGraphTokenSilent, getGraphTokenInteractive, isNaaSupported } from "./office-auth";
 ```
 
-9b. Remplacer la constante `CONNECT_ACCOUNT_MESSAGE` (lignes 7-10) par :
+9b. Replace the `CONNECT_ACCOUNT_MESSAGE` constant (lines 7-10) with:
 
 ```typescript
 const CONNECT_ACCOUNT_MESSAGE =
@@ -364,7 +364,7 @@ const CONNECT_ACCOUNT_MESSAGE =
   "Summarizing, drafting, and replying to the currently open email still work.";
 ```
 
-9c. Remplacer **toute** la fonction `detectAdapter` par :
+9c. Replace **the whole** `detectAdapter` function with:
 
 ```typescript
 export async function detectAdapter(settings: AddinSettings): Promise<MailboxAdapter> {
@@ -400,10 +400,10 @@ export async function connectGraphAdapter(settings: AddinSettings): Promise<Mail
 }
 ```
 
-- [ ] **Step 10: Suite complète + tsc + lint**
+- [ ] **Step 10: Full suite + tsc + lint**
 
 Run: `npm run test && npx tsc --noEmit && npm run lint`
-Expected: tous les tests verts (office-auth 6, mailbox-adapter mis à jour, real-config 1), zéro erreur type, zéro warning lint.
+Expected: all tests green (office-auth 6, mailbox-adapter updated, real-config 1), zero type errors, zero lint warnings.
 
 - [ ] **Step 11: Commit**
 
@@ -416,19 +416,19 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 
 ---
 
-### Task 2: Bouton « Connecter le compte » dans ChatPanel
+### Task 2: "Connect account" button in ChatPanel
 
 **Files:**
 - Modify: `src/taskpane/components/ChatPanel.tsx`
 - Test: `tests/components/ChatPanel.test.tsx`
 
 **Interfaces:**
-- Consumes: `connectGraphAdapter(settings: AddinSettings): Promise<MailboxAdapter>` (Task 1), `detectAdapter` (existant), `loadSettings()` (existant), `MailboxAdapter` avec `type: "graph" | "officejs" | "unavailable"`.
-- Produces: (comportement interne du composant — pas d'API publique.)
+- Consumes: `connectGraphAdapter(settings: AddinSettings): Promise<MailboxAdapter>` (Task 1), `detectAdapter` (existing), `loadSettings()` (existing), `MailboxAdapter` with `type: "graph" | "officejs" | "unavailable"`.
+- Produces: (internal component behavior — no public API.)
 
-- [ ] **Step 1: Étendre le mock mailbox-adapter dans le test**
+- [ ] **Step 1: Extend the mailbox-adapter mock in the test**
 
-Dans `tests/components/ChatPanel.test.tsx`, remplacer le `vi.mock('../../src/taskpane/mailbox-adapter', ...)` par :
+In `tests/components/ChatPanel.test.tsx`, replace the `vi.mock('../../src/taskpane/mailbox-adapter', ...)` with:
 
 ```typescript
 vi.mock('../../src/taskpane/mailbox-adapter', () => ({
@@ -437,22 +437,22 @@ vi.mock('../../src/taskpane/mailbox-adapter', () => ({
 }));
 ```
 
-Et compléter l'import correspondant en tête de fichier :
+And complete the corresponding import at the top of the file:
 
 ```typescript
 import { detectAdapter, connectGraphAdapter } from '../../src/taskpane/mailbox-adapter';
 ```
 
-- [ ] **Step 2: Écrire les tests qui échouent**
+- [ ] **Step 2: Write the failing tests**
 
-Ajouter dans le `describe('ChatPanel', ...)` :
+Add inside `describe('ChatPanel', ...)`:
 
 ```typescript
   it('ChatPanel_WhenAdapterUnavailable_ShowsConnectButton', async () => {
     vi.mocked(detectAdapter).mockResolvedValue({ type: 'unavailable' } as never);
     wrap(<ChatPanel onSettings={onSettings} />);
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: /connecter le compte/i })).not.toBeNull()
+      expect(screen.queryByRole('button', { name: /connect account/i })).not.toBeNull()
     );
   });
 
@@ -461,9 +461,9 @@ Ajouter dans le `describe('ChatPanel', ...)` :
     vi.mocked(connectGraphAdapter).mockResolvedValue({ type: 'graph' } as never);
     wrap(<ChatPanel onSettings={onSettings} />);
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: /connecter le compte/i })).not.toBeNull()
+      expect(screen.queryByRole('button', { name: /connect account/i })).not.toBeNull()
     );
-    fireEvent.click(screen.getByRole('button', { name: /connecter le compte/i }));
+    fireEvent.click(screen.getByRole('button', { name: /connect account/i }));
     await waitFor(() => expect(screen.queryByText(/full access/i)).not.toBeNull());
   });
 
@@ -472,40 +472,40 @@ Ajouter dans le `describe('ChatPanel', ...)` :
     vi.mocked(connectGraphAdapter).mockResolvedValue({ type: 'unavailable' } as never);
     wrap(<ChatPanel onSettings={onSettings} />);
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: /connecter le compte/i })).not.toBeNull()
+      expect(screen.queryByRole('button', { name: /connect account/i })).not.toBeNull()
     );
-    fireEvent.click(screen.getByRole('button', { name: /connecter le compte/i }));
-    await waitFor(() => expect(screen.queryByText(/connexion échouée/i)).not.toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: /connect account/i }));
+    await waitFor(() => expect(screen.queryByText(/connection failed/i)).not.toBeNull());
   });
 ```
 
-- [ ] **Step 3: Lancer, vérifier l'échec**
+- [ ] **Step 3: Run, verify failure**
 
 Run: `npm run test -- tests/components/ChatPanel.test.tsx -t "Connect"`
-Expected: FAIL — aucun bouton « Connecter le compte » rendu.
+Expected: FAIL — no "Connect account" button rendered.
 
-- [ ] **Step 4: Implémenter l'UI de connexion dans `ChatPanel.tsx`**
+- [ ] **Step 4: Implement the sign-in UI in `ChatPanel.tsx`**
 
-4a. Compléter l'import Fluent UI (ligne 2) pour ajouter `MessageBar`, `MessageBarBody`, `Spinner` :
+4a. Complete the Fluent UI import (line 2) to add `MessageBar`, `MessageBarBody`, `Spinner`:
 
 ```typescript
 import { Button, Text, Tooltip, Badge, MessageBar, MessageBarBody, Spinner } from "@fluentui/react-components";
 ```
 
-4b. Compléter l'import mailbox-adapter (ligne 7) :
+4b. Complete the mailbox-adapter import (line 7):
 
 ```typescript
 import { detectAdapter, connectGraphAdapter } from "../mailbox-adapter";
 ```
 
-4c. Ajouter les états locaux après `const [toolStatus, setToolStatus] = useState<string | null>(null);` :
+4c. Add the local state after `const [toolStatus, setToolStatus] = useState<string | null>(null);`:
 
 ```typescript
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
 ```
 
-4d. Ajouter le handler après la fonction `clearChat` :
+4d. Add the handler after the `clearChat` function:
 
 ```typescript
   async function handleConnect() {
@@ -515,7 +515,7 @@ import { detectAdapter, connectGraphAdapter } from "../mailbox-adapter";
       const next = await connectGraphAdapter(loadSettings());
       setAdapter(next);
       if (next.type !== "graph") {
-        setConnectError("Connexion échouée. Réessayez.");
+        setConnectError("Connection failed. Please try again.");
       }
     } finally {
       setConnecting(false);
@@ -523,7 +523,7 @@ import { detectAdapter, connectGraphAdapter } from "../mailbox-adapter";
   }
 ```
 
-4e. Insérer le bandeau de connexion juste après le bloc `{/* Context pill */}` (avant `{/* Message list */}`) :
+4e. Insert the connect banner right after the `{/* Context pill */}` block (before `{/* Message list */}`):
 
 ```tsx
       {/* Connect banner */}
@@ -538,7 +538,7 @@ import { detectAdapter, connectGraphAdapter } from "../mailbox-adapter";
               <Spinner size="tiny" />
             ) : (
               <Button size="small" appearance="primary" onClick={() => void handleConnect()}>
-                Connecter le compte
+                Connect account
               </Button>
             )}
           </MessageBar>
@@ -546,15 +546,15 @@ import { detectAdapter, connectGraphAdapter } from "../mailbox-adapter";
       )}
 ```
 
-- [ ] **Step 5: Lancer les tests ciblés, vérifier le succès**
+- [ ] **Step 5: Run the targeted tests, verify success**
 
 Run: `npm run test -- tests/components/ChatPanel.test.tsx -t "Connect"`
 Expected: PASS (3 tests).
 
-- [ ] **Step 6: Suite complète + tsc + lint**
+- [ ] **Step 6: Full suite + tsc + lint**
 
 Run: `npm run test && npx tsc --noEmit && npm run lint`
-Expected: tous verts, zéro erreur type, zéro warning lint.
+Expected: all green, zero type errors, zero lint warnings.
 
 - [ ] **Step 7: Commit**
 
@@ -569,18 +569,18 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 
 ## Self-Review
 
-**Spec coverage :**
+**Spec coverage:**
 - `getGraphTokenSilent` / `getGraphTokenInteractive` / `isNaaSupported` → Task 1 (Step 4). ✓
-- `detectAdapter` gaté NAA + `connectGraphAdapter` → Task 1 (Step 9). ✓
-- `CONNECT_ACCOUNT_MESSAGE` reformulé → Task 1 (Step 9b). ✓
-- Bouton Connecter inline + états `connecting`/`connectError` → Task 2. ✓
-- Mock `isSetSupported` → Task 1 (Step 1). ✓
-- Tests office-auth / detectAdapter / connectGraphAdapter / test-garde #8 / ChatPanel → Tasks 1-2. ✓
-- Gestion d'erreur (interactif → null → Unavailable → message) → Task 1 (Step 9) + Task 2 (Step 4d). ✓
-- Hors périmètre (déconnexion, bouton Settings, manifeste) : non planifié. ✓
+- `detectAdapter` gated on NAA + `connectGraphAdapter` → Task 1 (Step 9). ✓
+- `CONNECT_ACCOUNT_MESSAGE` reworded → Task 1 (Step 9b). ✓
+- Inline Connect button + `connecting`/`connectError` states → Task 2. ✓
+- `isSetSupported` mock → Task 1 (Step 1). ✓
+- office-auth / detectAdapter / connectGraphAdapter / guard test #8 / ChatPanel tests → Tasks 1-2. ✓
+- Error handling (interactive → null → Unavailable → message) → Task 1 (Step 9) + Task 2 (Step 4d). ✓
+- Out of scope (sign-out, Settings button, manifest): not planned. ✓
 
-**Placeholder scan :** aucun TBD/TODO ; code complet à chaque step.
+**Placeholder scan:** no TBD/TODO; complete code at every step.
 
-**Type consistency :** `getGraphTokenSilent(clientId: string): Promise<string|null>`, `getGraphTokenInteractive(clientId: string): Promise<string|null>`, `isNaaSupported(): boolean`, `detectAdapter(settings): Promise<MailboxAdapter>`, `connectGraphAdapter(settings): Promise<MailboxAdapter>` — identiques entre production (Task 1), consommation (Task 2) et mocks de test. `adapter.type` ∈ `{graph, officejs, unavailable}` cohérent avec le badge existant.
+**Type consistency:** `getGraphTokenSilent(clientId: string): Promise<string|null>`, `getGraphTokenInteractive(clientId: string): Promise<string|null>`, `isNaaSupported(): boolean`, `detectAdapter(settings): Promise<MailboxAdapter>`, `connectGraphAdapter(settings): Promise<MailboxAdapter>` — identical between production (Task 1), consumption (Task 2), and test mocks. `adapter.type` ∈ `{graph, officejs, unavailable}` consistent with the existing badge.
 
-**Note badge-cliquable :** le spec mentionnait le badge « Not connected » cliquable en secondaire ; le bandeau MessageBar porte l'action testée. Rendre le badge cliquable est optionnel et non planifié (YAGNI) — le bandeau suffit et est plus visible.
+**Clickable-badge note:** the spec mentioned the clickable "Not connected" badge as a secondary option; the tested action lives on the MessageBar banner. Making the badge clickable is optional and not planned (YAGNI) — the banner is enough and more visible.
