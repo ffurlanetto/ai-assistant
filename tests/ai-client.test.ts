@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { sendChat, AiError } from '../src/taskpane/ai-client';
+import { sendChat, listModels, AiError } from '../src/taskpane/ai-client';
 
 const SETTINGS = {
   baseUrl: 'https://api.openai.com/v1',
@@ -87,5 +87,43 @@ describe('sendChat', () => {
   it('SendChat_WhenNetworkFails_ThrowsNetworkError', async () => {
     global.fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
     await expect(sendChat(MESSAGES as any, [], SETTINGS)).rejects.toThrow('Failed to fetch');
+  });
+});
+
+describe('listModels', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('ListModels_WithModelsResponse_ReturnsSortedIds', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: [{ id: 'llama3' }, { id: 'gpt-oss-120b' }] }),
+    });
+    const result = await listModels(SETTINGS);
+    expect(result).toEqual(['gpt-oss-120b', 'llama3']);
+  });
+
+  it('ListModels_SendsAuthorizationHeaderWhenApiKeyPresent', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: [] }) });
+    await listModels(SETTINGS);
+    expect(global.fetch).toHaveBeenCalledWith('https://api.openai.com/v1/models', expect.anything());
+    const headers = (global.fetch as any).mock.calls[0][1].headers;
+    expect(headers.Authorization).toBe('Bearer sk-test');
+  });
+
+  it('ListModels_WithLoopbackAndNoApiKey_FetchesWithoutAuthHeader', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: [] }) });
+    await listModels({ baseUrl: 'http://localhost:11434/v1', apiKey: '', model: 'llama3' });
+    const headers = (global.fetch as any).mock.calls[0][1].headers;
+    expect(headers.Authorization).toBeUndefined();
+  });
+
+  it('ListModels_WhenResponseNotOk_ThrowsAiError', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 404, statusText: 'Not Found' });
+    await expect(listModels(SETTINGS)).rejects.toThrow(AiError);
+  });
+
+  it('ListModels_WhenNetworkFails_ThrowsError', async () => {
+    global.fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+    await expect(listModels(SETTINGS)).rejects.toThrow('Failed to fetch');
   });
 });
