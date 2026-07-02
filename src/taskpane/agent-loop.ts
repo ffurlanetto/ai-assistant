@@ -1,6 +1,6 @@
 import { sendChat, sendChatStream } from "./ai-client";
 import type { Message, ToolDefinition } from "./ai-client";
-import type { MailboxAdapter, ListFilter, SearchOptions } from "./mailbox-adapter";
+import type { MailboxAdapter, ListFilter, SearchOptions, EmailSummary } from "./mailbox-adapter";
 import type { AddinSettings, StyleProfile } from "./settings";
 import { MAX_STYLE_PROFILE_BYTES } from "./settings";
 import type { EmailContext } from "./office-mail";
@@ -350,6 +350,61 @@ export async function distillStyleProfile(
   return clampStyleProfile(parsed);
 }
 
+/** A source email cited under an answer — deterministically traced, not model-reported. */
+export interface EmailSource {
+  id: string;
+  subject: string;
+  from: string;
+}
+
+export interface AgentLoopResult {
+  text: string;
+  sources: EmailSource[];
+}
+
+/** Tool names whose JSON result is an `EmailSummary[]` we can use to resolve citations. */
+const EMAIL_LISTING_TOOLS = new Set(["list_emails", "search_emails"]);
+
+/**
+ * Records `{id, subject, from}` for every email whose full body was actually read
+ * (via `get_email_body`) during a turn, resolved from prior `list_emails`/`search_emails`
+ * results in the same run. This is deterministic tracing of tool calls, not something the
+ * model reports — it cannot be omitted or fabricated by the model.
+ */
+class CitationTracker {
+  private readonly knownEmails = new Map<string, { subject: string; from: string }>();
+  private readonly citedIds = new Set<string>();
+  readonly sources: EmailSource[] = [];
+
+  observeToolResult(toolName: string, result: string): void {
+    if (!EMAIL_LISTING_TOOLS.has(toolName)) {
+      return;
+    }
+    try {
+      const items = JSON.parse(result) as EmailSummary[];
+      if (!Array.isArray(items)) {
+        return;
+      }
+      for (const item of items) {
+        if (item && typeof item.id === "string") {
+          this.knownEmails.set(item.id, { subject: item.subject ?? "", from: item.from ?? "" });
+        }
+      }
+    } catch {
+      // Result wasn't a JSON array of emails (e.g. a tool error string) — nothing to record.
+    }
+  }
+
+  recordRead(itemId: string | undefined): void {
+    if (!itemId || this.citedIds.has(itemId)) {
+      return;
+    }
+    this.citedIds.add(itemId);
+    const known = this.knownEmails.get(itemId);
+    this.sources.push({ id: itemId, subject: known?.subject ?? itemId, from: known?.from ?? "" });
+  }
+}
+
 /**
  * Runs the tool-calling agent loop. When `onDelta` is supplied, each turn is sent via
  * `sendChatStream` instead of `sendChat`: turns where the model calls a tool are
@@ -357,6 +412,10 @@ export async function distillStyleProfile(
  * `onDelta`), while the final, content-only turn streams its answer incrementally.
  * This keeps tool turns and the final answer on the same code path without having
  * to predict in advance which iteration will be the last one.
+ *
+ * Also returns `sources`: the emails actually read via `get_email_body` during the run
+ * (see `CitationTracker`), so the UI can show a deterministic "Sources" list under the
+ * answer rather than trusting the model to self-report what it read.
  */
 export async function runAgentLoop(
   messages: Message[],
@@ -364,8 +423,9 @@ export async function runAgentLoop(
   settings: AddinSettings,
   onToolStatus: (label: string) => void,
   onDelta?: (chunk: string) => void
-): Promise<string> {
+): Promise<AgentLoopResult> {
   const loopMessages = [...messages];
+  const citations = new CitationTracker();
 
   for (let i = 0; i < MAX_ITERATIONS; i++) {
     const response = onDelta
@@ -373,7 +433,7 @@ export async function runAgentLoop(
       : await sendChat(loopMessages, EMAIL_TOOLS, settings);
 
     if (!response.tool_calls || response.tool_calls.length === 0) {
-      return response.content ?? "No response received.";
+      return { text: response.content ?? "No response received.", sources: citations.sources };
     }
 
     loopMessages.push({
@@ -389,6 +449,11 @@ export async function runAgentLoop(
       const args = JSON.parse(toolCall.function.arguments) as Record<string, unknown>;
       const result = await executeTool(toolName, args, adapter);
 
+      citations.observeToolResult(toolName, result);
+      if (toolName === "get_email_body") {
+        citations.recordRead(args.item_id as string | undefined);
+      }
+
       loopMessages.push({
         role: "tool",
         content: result,
@@ -398,5 +463,8 @@ export async function runAgentLoop(
     }
   }
 
-  return "I wasn't able to complete that request within the allowed steps. Please try a more specific prompt.";
+  return {
+    text: "I wasn't able to complete that request within the allowed steps. Please try a more specific prompt.",
+    sources: citations.sources,
+  };
 }

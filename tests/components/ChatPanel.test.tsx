@@ -17,7 +17,7 @@ vi.mock('../../src/taskpane/mailbox-adapter', () => ({
 }));
 
 vi.mock('../../src/taskpane/agent-loop', () => ({
-  runAgentLoop: vi.fn().mockResolvedValue('Here is your answer.'),
+  runAgentLoop: vi.fn().mockResolvedValue({ text: 'Here is your answer.', sources: [] }),
   buildSystemPrompt: vi.fn().mockReturnValue('System prompt'),
   distillStyleProfile: vi.fn(),
   EMAIL_TOOLS: [],
@@ -59,7 +59,7 @@ describe('ChatPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(getEmailContext).mockResolvedValue(null);
-    vi.mocked(runAgentLoop).mockResolvedValue('Here is your answer.');
+    vi.mocked(runAgentLoop).mockResolvedValue({ text: 'Here is your answer.', sources: [] });
     vi.mocked(loadSettings).mockReturnValue({
       baseUrl: 'https://api.openai.com/v1',
       apiKey: 'sk-test',
@@ -155,7 +155,7 @@ describe('ChatPanel', () => {
       onDelta?.('Hel');
       await new Promise(resolve => setTimeout(resolve, 0));
       onDelta?.('lo!');
-      return 'Hello!';
+      return { text: 'Hello!', sources: [] };
     });
 
     wrap(<ChatPanel onSettings={onSettings} />);
@@ -166,6 +166,33 @@ describe('ChatPanel', () => {
 
     await waitFor(() => expect(screen.queryByText('Hel')).not.toBeNull());
     await waitFor(() => expect(screen.queryByText('Hello!')).not.toBeNull());
+  });
+
+  it('ChatPanel_WhenRunAgentLoopReturnsSources_RendersSourcesUnderTheAnswer', async () => {
+    vi.mocked(runAgentLoop).mockResolvedValue({
+      text: 'Here is your answer.',
+      sources: [{ id: 'msg1', subject: 'Hello', from: 'alice@example.com' }],
+    });
+    wrap(<ChatPanel onSettings={onSettings} />);
+    await waitFor(() => screen.queryByRole('textbox') !== null);
+
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Summarize my inbox' } });
+    fireEvent.click(screen.getByRole('button', { name: /send/i }));
+
+    await waitFor(() => expect(screen.queryByText('Here is your answer.')).not.toBeNull());
+    expect(screen.queryByText('Sources')).not.toBeNull();
+    expect(screen.queryByText('Hello — alice@example.com')).not.toBeNull();
+  });
+
+  it('ChatPanel_WhenRunAgentLoopReturnsNoSources_RendersNoSourcesBlock', async () => {
+    wrap(<ChatPanel onSettings={onSettings} />);
+    await waitFor(() => screen.queryByRole('textbox') !== null);
+
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Hi' } });
+    fireEvent.click(screen.getByRole('button', { name: /send/i }));
+
+    await waitFor(() => expect(screen.queryByText('Here is your answer.')).not.toBeNull());
+    expect(screen.queryByText('Sources')).toBeNull();
   });
 
   it('ChatPanel_WhenAgentLoopFails_ShowsErrorMessage', async () => {
@@ -291,7 +318,7 @@ describe('ChatPanel', () => {
     it('ChatPanel_WhenToneOptionSelected_SendsRefinementInstructionThroughAgentLoop', async () => {
       wrap(<ChatPanel onSettings={onSettings} />);
       await sendAndAwaitReply();
-      vi.mocked(runAgentLoop).mockResolvedValue('Here is the more formal draft.');
+      vi.mocked(runAgentLoop).mockResolvedValue({ text: 'Here is the more formal draft.', sources: [] });
 
       fireEvent.click(screen.getByRole('combobox', { name: /tone/i }));
       fireEvent.click(await screen.findByRole('option', { name: /more formal/i }));
@@ -307,7 +334,7 @@ describe('ChatPanel', () => {
     it('ChatPanel_WhenLengthOptionSelected_SendsRefinementInstructionThroughAgentLoop', async () => {
       wrap(<ChatPanel onSettings={onSettings} />);
       await sendAndAwaitReply();
-      vi.mocked(runAgentLoop).mockResolvedValue('Here is the shorter draft.');
+      vi.mocked(runAgentLoop).mockResolvedValue({ text: 'Here is the shorter draft.', sources: [] });
 
       fireEvent.click(screen.getByRole('combobox', { name: /length/i }));
       fireEvent.click(await screen.findByRole('option', { name: /^short$/i }));

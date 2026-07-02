@@ -14,6 +14,8 @@ import {
 import type { OptionOnSelectData, SelectionEvents } from "@fluentui/react-components";
 import { Settings24Regular } from "@fluentui/react-icons";
 import { ChatMessage } from "./ChatMessage";
+import { Citations } from "./Citations";
+import type { CitationSource } from "./Citations";
 import { QuickActions } from "./QuickActions";
 import { getEmailContext, addItemChangedHandler, removeItemChangedHandler } from "../office-mail";
 import { detectAdapter, connectGraphAdapter } from "../mailbox-adapter";
@@ -49,6 +51,7 @@ interface DisplayMessage {
   content: string;
   isToolStatus?: boolean;
   isTyping?: boolean;
+  sources?: CitationSource[];
 }
 
 export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME }: ChatPanelProps) {
@@ -125,8 +128,11 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME }: ChatPanelP
           setStreamingContent(prev => (prev ?? "") + chunk);
         }
       );
-      setMessages(prev => [...prev, { role: "assistant", content: reply }]);
-      setDisplayMessages(prev => [...prev, { role: "assistant", content: reply }]);
+      setMessages(prev => [...prev, { role: "assistant", content: reply.text }]);
+      setDisplayMessages(prev => [
+        ...prev,
+        { role: "assistant", content: reply.text, sources: reply.sources },
+      ]);
     } catch (error) {
       const errorText =
         error instanceof AiError
@@ -312,12 +318,10 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME }: ChatPanelP
         }}
       >
         {displayMessages.map((m, i) => (
-          <ChatMessage
-            key={i}
-            role={m.role}
-            content={m.content}
-            isToolStatus={m.isToolStatus}
-          />
+          <React.Fragment key={i}>
+            <ChatMessage role={m.role} content={m.content} isToolStatus={m.isToolStatus} />
+            {m.role === "assistant" && m.sources && <Citations sources={m.sources} />}
+          </React.Fragment>
         ))}
         {toolStatus && (
           <ChatMessage role="assistant" content={toolStatus} isToolStatus />
