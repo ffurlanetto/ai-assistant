@@ -133,6 +133,53 @@ Vérifier le badge d'accès dans le panneau :
 
 ---
 
+## Configuration d'organisation (`config.json`)
+
+Une entreprise peut **imposer** les paramètres AI provider (URL de base, clé API, modèle) et
+**verrouiller/masquer** les champs correspondants dans Settings, sans rebuild du bundle.
+
+### Comment ça marche
+
+Le manifeste n'offre pas de canal standard pour injecter de la configuration runtime dans le JS
+du task pane. Le mécanisme retenu est une **config d'organisation hébergée à la même origine** que
+l'add-in : au démarrage, le task pane tente `fetch("/config.json")` (voir `src/taskpane/policy.ts`).
+Absence de fichier, erreur réseau ou JSON invalide → repli silencieux sur `{}` (aucune policy), puis
+sur les valeurs par défaut de build (`src/taskpane/config.ts`) — jamais de crash.
+
+### Déployer une policy
+
+1. Copier `public/config.json.example` (inclus dans `dist/` par le build) vers `config.json`.
+2. Éditer les champs à imposer :
+
+```json
+{
+  "baseUrl": "https://api.your-org.com/v1",
+  "model": "gpt-4o-mini",
+  "locked": ["baseUrl", "model"],
+  "hidden": ["apiKey"]
+}
+```
+
+3. Déposer ce `config.json` **à la racine** de l'hébergement, à côté de `taskpane.html`.
+
+### Effets `locked` / `hidden`
+
+| Champ | `locked` | `hidden` |
+|---|---|---|
+| Comportement | Champ affiché en lecture seule dans Settings ; valeur imposée conservée à la sauvegarde | Champ non affiché du tout (implique `locked`) |
+| Résolution | policy imposée > override utilisateur (`roamingSettings`) > défaut `config.ts` | idem |
+
+Un bandeau « Some settings are managed by your organization » s'affiche dans Settings dès qu'au
+moins un champ est imposé, verrouillé ou masqué.
+
+### Avertissement sécurité
+
+Un token/clé API imposé via `config.json` reste **visible côté client** (requêtes réseau, DevTools) —
+c'est une commodité de déploiement, pas un secret protégé. Pour un vrai secret, proxifier les appels
+AI via un backend d'entreprise (hors périmètre de cette fonctionnalité).
+
+---
+
 ## Versionnage & rollback
 
 - Incrémenter `version` dans `manifest.json` à **chaque** release.

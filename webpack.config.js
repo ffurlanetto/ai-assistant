@@ -83,6 +83,13 @@ module.exports = async (env, options) => {
               }
             },
           },
+          {
+            // Org policy template — never a real config.json (would impose the
+            // example values on every deployment). Admins copy/edit this into
+            // config.json on their hosting to enable the org policy (gap-5).
+            from: "public/config.json.example",
+            to: "config.json.example",
+          },
         ],
       }),
       new HtmlWebpackPlugin({
