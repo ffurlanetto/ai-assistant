@@ -1,20 +1,28 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { runAgentLoop, buildSystemPrompt, distillStyleProfile, EMAIL_TOOLS } from '../src/taskpane/agent-loop';
-import type { Message, AddinSettings } from '../src/taskpane/ai-client';
-import type { MailboxAdapter, EmailSummary } from '../src/taskpane/mailbox-adapter';
-import type { EmailContext } from '../src/taskpane/office-mail';
-import type { StyleProfile } from '../src/taskpane/settings';
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import {
+  runAgentLoop,
+  buildSystemPrompt,
+  distillStyleProfile,
+  EMAIL_TOOLS,
+} from "../src/taskpane/agent-loop";
+import type { Message, AddinSettings } from "../src/taskpane/ai-client";
+import type { MailboxAdapter, EmailSummary } from "../src/taskpane/mailbox-adapter";
+import type { EmailContext } from "../src/taskpane/office-mail";
+import type { StyleProfile } from "../src/taskpane/settings";
 
-vi.mock('../src/taskpane/ai-client', () => ({
+vi.mock("../src/taskpane/ai-client", () => ({
   sendChat: vi.fn(),
   sendChatStream: vi.fn(),
   AiError: class AiError extends Error {
-    constructor(msg: string) { super(msg); this.name = 'AiError'; }
+    constructor(msg: string) {
+      super(msg);
+      this.name = "AiError";
+    }
   },
 }));
 
-vi.mock('../src/taskpane/office-mail', async () => {
-  const actual = await vi.importActual('../src/taskpane/office-mail');
+vi.mock("../src/taskpane/office-mail", async () => {
+  const actual = await vi.importActual("../src/taskpane/office-mail");
   return {
     ...actual,
     listAttachments: vi.fn(),
@@ -22,280 +30,378 @@ vi.mock('../src/taskpane/office-mail', async () => {
   };
 });
 
-import { sendChat, sendChatStream } from '../src/taskpane/ai-client';
-import { listAttachments, readAttachmentText } from '../src/taskpane/office-mail';
+vi.mock("../src/taskpane/triage-rules", () => ({
+  loadRules: vi.fn(),
+  upsertRule: vi.fn(),
+  deleteRule: vi.fn(),
+  generateRuleId: vi.fn(() => "generated-id"),
+}));
+
+vi.mock("../src/taskpane/triage", () => ({
+  confirmBatchAction: vi.fn(),
+}));
+
+import { sendChat, sendChatStream } from "../src/taskpane/ai-client";
+import { listAttachments, readAttachmentText } from "../src/taskpane/office-mail";
+import { loadRules, upsertRule, deleteRule } from "../src/taskpane/triage-rules";
+import { confirmBatchAction } from "../src/taskpane/triage";
 
 const SETTINGS: AddinSettings = {
-  baseUrl: 'https://api.openai.com/v1',
-  apiKey: 'sk-test',
-  model: 'gpt-4o-mini',
+  baseUrl: "https://api.openai.com/v1",
+  apiKey: "sk-test",
+  model: "gpt-4o-mini",
 };
 
 const MOCK_SUMMARY: EmailSummary = {
-  id: 'msg1',
-  subject: 'Hello',
-  from: 'alice@example.com',
-  receivedAt: '2026-06-30T09:00:00Z',
+  id: "msg1",
+  subject: "Hello",
+  from: "alice@example.com",
+  receivedAt: "2026-06-30T09:00:00Z",
   isRead: false,
-  preview: 'Quick question',
+  preview: "Quick question",
 };
 
 function makeMockAdapter(overrides: Partial<MailboxAdapter> = {}): MailboxAdapter {
   return {
-    type: 'officejs',
+    type: "officejs",
     listEmails: vi.fn().mockResolvedValue([MOCK_SUMMARY]),
     searchEmails: vi.fn().mockResolvedValue([MOCK_SUMMARY]),
-    getEmailBody: vi.fn().mockResolvedValue('Full body of the email'),
+    getEmailBody: vi.fn().mockResolvedValue("Full body of the email"),
     draftNewEmail: vi.fn().mockResolvedValue(undefined),
     replyToEmail: vi.fn().mockResolvedValue(undefined),
     listCalendarEvents: vi.fn().mockResolvedValue([]),
+    listFolders: vi.fn().mockResolvedValue([{ id: "folder1", displayName: "Finance" }]),
+    moveEmail: vi.fn().mockResolvedValue(undefined),
+    applyCategories: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   };
 }
 
-const MESSAGES: Message[] = [{ role: 'user', content: 'What emails did I get today?' }];
+const MESSAGES: Message[] = [{ role: "user", content: "What emails did I get today?" }];
 
-describe('buildSystemPrompt', () => {
-  it('BuildSystemPrompt_WithOfficeJsAdapter_IncludesLimitedAccessText', () => {
-    const adapter = makeMockAdapter({ type: 'officejs' });
+describe("buildSystemPrompt", () => {
+  it("BuildSystemPrompt_WithOfficeJsAdapter_IncludesLimitedAccessText", () => {
+    const adapter = makeMockAdapter({ type: "officejs" });
     const prompt = buildSystemPrompt(adapter, null);
-    expect(prompt).toContain('Limited');
-    expect(prompt).toContain('Today');
+    expect(prompt).toContain("Limited");
+    expect(prompt).toContain("Today");
   });
 
-  it('BuildSystemPrompt_WithGraphAdapter_IncludesFullAccessText', () => {
-    const adapter = makeMockAdapter({ type: 'graph' });
+  it("BuildSystemPrompt_WithGraphAdapter_IncludesFullAccessText", () => {
+    const adapter = makeMockAdapter({ type: "graph" });
     const prompt = buildSystemPrompt(adapter, null);
-    expect(prompt).toContain('Full');
+    expect(prompt).toContain("Full");
   });
 
-  it('BuildSystemPrompt_WithEmailContext_IncludesEmailBlock', () => {
-    const ctx: EmailContext = { subject: 'Q3 Budget', from: 'boss@corp.com', body: 'Review needed' };
+  it("BuildSystemPrompt_WithEmailContext_IncludesEmailBlock", () => {
+    const ctx: EmailContext = {
+      subject: "Q3 Budget",
+      from: "boss@corp.com",
+      body: "Review needed",
+    };
     const adapter = makeMockAdapter();
     const prompt = buildSystemPrompt(adapter, ctx);
-    expect(prompt).toContain('Q3 Budget');
-    expect(prompt).toContain('boss@corp.com');
-    expect(prompt).toContain('Review needed');
+    expect(prompt).toContain("Q3 Budget");
+    expect(prompt).toContain("boss@corp.com");
+    expect(prompt).toContain("Review needed");
   });
 
-  it('BuildSystemPrompt_WithNullContext_OmitsEmailBlock', () => {
+  it("BuildSystemPrompt_WithNullContext_OmitsEmailBlock", () => {
     const prompt = buildSystemPrompt(makeMockAdapter(), null);
-    expect(prompt).not.toContain('[CURRENT EMAIL]');
+    expect(prompt).not.toContain("[CURRENT EMAIL]");
   });
 
-  it('BuildSystemPrompt_WithStyleProfile_IncludesStyleProfileBlock', () => {
+  it("BuildSystemPrompt_WithStyleProfile_IncludesStyleProfileBlock", () => {
     const profile: StyleProfile = {
-      tone: 'formal',
-      length: 'short',
-      greeting: 'Dear',
-      signature: 'Best regards, Alex',
-      dosAndDonts: ['Avoid slang', 'Always thank the recipient'],
-      language: 'en',
+      tone: "formal",
+      length: "short",
+      greeting: "Dear",
+      signature: "Best regards, Alex",
+      dosAndDonts: ["Avoid slang", "Always thank the recipient"],
+      language: "en",
     };
     const prompt = buildSystemPrompt(makeMockAdapter(), null, profile);
-    expect(prompt).toContain('[STYLE PROFILE]');
-    expect(prompt).toContain('[/STYLE PROFILE]');
-    expect(prompt).toContain('formal');
-    expect(prompt).toContain('Avoid slang');
+    expect(prompt).toContain("[STYLE PROFILE]");
+    expect(prompt).toContain("[/STYLE PROFILE]");
+    expect(prompt).toContain("formal");
+    expect(prompt).toContain("Avoid slang");
   });
 
-  it('BuildSystemPrompt_WithoutStyleProfile_OmitsStyleProfileBlock', () => {
+  it("BuildSystemPrompt_WithoutStyleProfile_OmitsStyleProfileBlock", () => {
     const prompt = buildSystemPrompt(makeMockAdapter(), null);
-    expect(prompt).not.toContain('[STYLE PROFILE]');
+    expect(prompt).not.toContain("[STYLE PROFILE]");
   });
 
-  it('BuildSystemPrompt_WithNullStyleProfile_OmitsStyleProfileBlock', () => {
+  it("BuildSystemPrompt_WithNullStyleProfile_OmitsStyleProfileBlock", () => {
     const prompt = buildSystemPrompt(makeMockAdapter(), null, null);
-    expect(prompt).not.toContain('[STYLE PROFILE]');
+    expect(prompt).not.toContain("[STYLE PROFILE]");
   });
 });
 
-describe('EMAIL_TOOLS', () => {
-  it('EmailTools_ContainsEightTools', () => {
-    expect(EMAIL_TOOLS).toHaveLength(8);
-    const names = EMAIL_TOOLS.map(t => t.function.name);
-    expect(names).toContain('list_emails');
-    expect(names).toContain('search_emails');
-    expect(names).toContain('get_email_body');
-    expect(names).toContain('draft_new_email');
-    expect(names).toContain('reply_to_email');
-    expect(names).toContain('list_calendar_events');
-    expect(names).toContain('list_attachments');
-    expect(names).toContain('read_attachment');
+describe("EMAIL_TOOLS", () => {
+  it("EmailTools_ContainsFourteenTools", () => {
+    expect(EMAIL_TOOLS).toHaveLength(14);
+    const names = EMAIL_TOOLS.map((t) => t.function.name);
+    expect(names).toContain("list_emails");
+    expect(names).toContain("search_emails");
+    expect(names).toContain("get_email_body");
+    expect(names).toContain("draft_new_email");
+    expect(names).toContain("reply_to_email");
+    expect(names).toContain("list_calendar_events");
+    expect(names).toContain("list_attachments");
+    expect(names).toContain("read_attachment");
+    expect(names).toContain("list_folders");
+    expect(names).toContain("move_email");
+    expect(names).toContain("apply_categories");
+    expect(names).toContain("list_rules");
+    expect(names).toContain("upsert_rule");
+    expect(names).toContain("delete_rule");
   });
 });
 
-describe('runAgentLoop', () => {
+describe("runAgentLoop", () => {
   const onToolStatus = vi.fn();
 
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it('RunAgentLoop_WhenLlmReturnsTextDirectly_ReturnsText', async () => {
-    vi.mocked(sendChat).mockResolvedValue({ content: 'You have 3 emails today.', tool_calls: null });
+  it("RunAgentLoop_WhenLlmReturnsTextDirectly_ReturnsText", async () => {
+    vi.mocked(sendChat).mockResolvedValue({
+      content: "You have 3 emails today.",
+      tool_calls: null,
+    });
     const adapter = makeMockAdapter();
 
     const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
 
-    expect(result.text).toBe('You have 3 emails today.');
+    expect(result.text).toBe("You have 3 emails today.");
     expect(sendChat).toHaveBeenCalledTimes(1);
   });
 
-  it('RunAgentLoop_WhenLlmCallsListEmails_ExecutesToolAndLoopsBack', async () => {
+  it("RunAgentLoop_WhenLlmCallsListEmails_ExecutesToolAndLoopsBack", async () => {
     vi.mocked(sendChat)
       .mockResolvedValueOnce({
         content: null,
-        tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'list_emails', arguments: '{"filter":"today"}' } }],
+        tool_calls: [
+          {
+            id: "call_1",
+            type: "function",
+            function: { name: "list_emails", arguments: '{"filter":"today"}' },
+          },
+        ],
       })
-      .mockResolvedValueOnce({ content: 'You have 1 email today: Hello from Alice.', tool_calls: null });
+      .mockResolvedValueOnce({
+        content: "You have 1 email today: Hello from Alice.",
+        tool_calls: null,
+      });
     const adapter = makeMockAdapter();
 
     const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
 
-    expect(adapter.listEmails).toHaveBeenCalledWith('today', undefined);
+    expect(adapter.listEmails).toHaveBeenCalledWith("today", undefined);
     expect(sendChat).toHaveBeenCalledTimes(2);
-    expect(result.text).toBe('You have 1 email today: Hello from Alice.');
-    expect(onToolStatus).toHaveBeenCalledWith('Listing emails…');
+    expect(result.text).toBe("You have 1 email today: Hello from Alice.");
+    expect(onToolStatus).toHaveBeenCalledWith("Listing emails…");
   });
 
-  it('RunAgentLoop_WhenLlmCallsSearchEmails_ExecutesToolWithOptions', async () => {
+  it("RunAgentLoop_WhenLlmCallsSearchEmails_ExecutesToolWithOptions", async () => {
     vi.mocked(sendChat)
       .mockResolvedValueOnce({
         content: null,
-        tool_calls: [{
-          id: 'call_2',
-          type: 'function',
-          function: { name: 'search_emails', arguments: '{"query":"budget","date_from":"2026-06-01"}' },
-        }],
+        tool_calls: [
+          {
+            id: "call_2",
+            type: "function",
+            function: {
+              name: "search_emails",
+              arguments: '{"query":"budget","date_from":"2026-06-01"}',
+            },
+          },
+        ],
       })
-      .mockResolvedValueOnce({ content: 'Found 1 budget email.', tool_calls: null });
+      .mockResolvedValueOnce({ content: "Found 1 budget email.", tool_calls: null });
     const adapter = makeMockAdapter();
 
     await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
 
     expect(adapter.searchEmails).toHaveBeenCalledWith({
-      query: 'budget',
-      dateFrom: '2026-06-01',
+      query: "budget",
+      dateFrom: "2026-06-01",
       dateTo: undefined,
       from: undefined,
     });
   });
 
-  it('RunAgentLoop_WhenLlmCallsGetEmailBody_FetchesBody', async () => {
+  it("RunAgentLoop_WhenLlmCallsGetEmailBody_FetchesBody", async () => {
     vi.mocked(sendChat)
       .mockResolvedValueOnce({
         content: null,
-        tool_calls: [{ id: 'call_3', type: 'function', function: { name: 'get_email_body', arguments: '{"item_id":"msg1"}' } }],
+        tool_calls: [
+          {
+            id: "call_3",
+            type: "function",
+            function: { name: "get_email_body", arguments: '{"item_id":"msg1"}' },
+          },
+        ],
       })
-      .mockResolvedValueOnce({ content: 'Here is the email body.', tool_calls: null });
+      .mockResolvedValueOnce({ content: "Here is the email body.", tool_calls: null });
     const adapter = makeMockAdapter();
 
     await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
 
-    expect(adapter.getEmailBody).toHaveBeenCalledWith('msg1');
+    expect(adapter.getEmailBody).toHaveBeenCalledWith("msg1");
   });
 
-  it('RunAgentLoop_WhenLlmCallsDraftNewEmail_OpensDraftAndReturnsConfirmation', async () => {
+  it("RunAgentLoop_WhenLlmCallsDraftNewEmail_OpensDraftAndReturnsConfirmation", async () => {
     vi.mocked(sendChat)
       .mockResolvedValueOnce({
         content: null,
-        tool_calls: [{ id: 'call_4', type: 'function', function: { name: 'draft_new_email', arguments: '{"to":"x@y.com","subject":"Hi","body":"Hello"}' } }],
+        tool_calls: [
+          {
+            id: "call_4",
+            type: "function",
+            function: {
+              name: "draft_new_email",
+              arguments: '{"to":"x@y.com","subject":"Hi","body":"Hello"}',
+            },
+          },
+        ],
       })
-      .mockResolvedValueOnce({ content: 'Draft email opened.', tool_calls: null });
+      .mockResolvedValueOnce({ content: "Draft email opened.", tool_calls: null });
     const adapter = makeMockAdapter();
 
     await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
 
-    expect(adapter.draftNewEmail).toHaveBeenCalledWith('x@y.com', 'Hi', 'Hello');
+    expect(adapter.draftNewEmail).toHaveBeenCalledWith("x@y.com", "Hi", "Hello");
   });
 
-  it('RunAgentLoop_WhenLlmCallsListCalendarEvents_ExecutesToolWithDateRange', async () => {
+  it("RunAgentLoop_WhenLlmCallsListCalendarEvents_ExecutesToolWithDateRange", async () => {
     vi.mocked(sendChat)
       .mockResolvedValueOnce({
         content: null,
-        tool_calls: [{
-          id: 'call_6',
-          type: 'function',
-          function: { name: 'list_calendar_events', arguments: '{"date_from":"2026-07-01T00:00:00Z","date_to":"2026-07-08T00:00:00Z"}' },
-        }],
+        tool_calls: [
+          {
+            id: "call_6",
+            type: "function",
+            function: {
+              name: "list_calendar_events",
+              arguments: '{"date_from":"2026-07-01T00:00:00Z","date_to":"2026-07-08T00:00:00Z"}',
+            },
+          },
+        ],
       })
-      .mockResolvedValueOnce({ content: 'You have 2 events next week.', tool_calls: null });
+      .mockResolvedValueOnce({ content: "You have 2 events next week.", tool_calls: null });
     const adapter = makeMockAdapter({
       listCalendarEvents: vi.fn().mockResolvedValue([
-        { id: 'evt1', subject: 'Sync', start: '2026-07-03T09:00:00Z', end: '2026-07-03T09:30:00Z', organizer: 'alice@example.com', location: 'Room 42' },
+        {
+          id: "evt1",
+          subject: "Sync",
+          start: "2026-07-03T09:00:00Z",
+          end: "2026-07-03T09:30:00Z",
+          organizer: "alice@example.com",
+          location: "Room 42",
+        },
       ]),
     });
 
     const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
 
-    expect(adapter.listCalendarEvents).toHaveBeenCalledWith('2026-07-01T00:00:00Z', '2026-07-08T00:00:00Z');
-    expect(result.text).toBe('You have 2 events next week.');
-    expect(onToolStatus).toHaveBeenCalledWith('Checking calendar…');
+    expect(adapter.listCalendarEvents).toHaveBeenCalledWith(
+      "2026-07-01T00:00:00Z",
+      "2026-07-08T00:00:00Z"
+    );
+    expect(result.text).toBe("You have 2 events next week.");
+    expect(onToolStatus).toHaveBeenCalledWith("Checking calendar…");
   });
 
-  it('RunAgentLoop_WhenListCalendarEventsFails_AppendsErrorAndContinues', async () => {
+  it("RunAgentLoop_WhenListCalendarEventsFails_AppendsErrorAndContinues", async () => {
     vi.mocked(sendChat)
       .mockResolvedValueOnce({
         content: null,
-        tool_calls: [{
-          id: 'call_7',
-          type: 'function',
-          function: { name: 'list_calendar_events', arguments: '{"date_from":"2026-07-01","date_to":"2026-07-08"}' },
-        }],
+        tool_calls: [
+          {
+            id: "call_7",
+            type: "function",
+            function: {
+              name: "list_calendar_events",
+              arguments: '{"date_from":"2026-07-01","date_to":"2026-07-08"}',
+            },
+          },
+        ],
       })
-      .mockResolvedValueOnce({ content: 'Calendar needs a connected account.', tool_calls: null });
+      .mockResolvedValueOnce({ content: "Calendar needs a connected account.", tool_calls: null });
     const adapter = makeMockAdapter({
-      listCalendarEvents: vi.fn().mockRejectedValue(new Error('Calendar requires Graph (Exchange Online).')),
+      listCalendarEvents: vi
+        .fn()
+        .mockRejectedValue(new Error("Calendar requires Graph (Exchange Online).")),
     });
 
     const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
 
-    expect(result.text).toBe('Calendar needs a connected account.');
+    expect(result.text).toBe("Calendar needs a connected account.");
     const secondCallMessages = vi.mocked(sendChat).mock.calls[1][0] as Message[];
-    const toolResult = secondCallMessages.find(m => m.role === 'tool');
-    expect(toolResult?.content).toContain('Calendar requires Graph');
+    const toolResult = secondCallMessages.find((m) => m.role === "tool");
+    expect(toolResult?.content).toContain("Calendar requires Graph");
   });
 
-  it('RunAgentLoop_WhenLlmCallsListAttachments_ExecutesOfficeMailFunction', async () => {
+  it("RunAgentLoop_WhenLlmCallsListAttachments_ExecutesOfficeMailFunction", async () => {
     vi.mocked(sendChat)
       .mockResolvedValueOnce({
         content: null,
-        tool_calls: [{ id: 'call_8', type: 'function', function: { name: 'list_attachments', arguments: '{}' } }],
+        tool_calls: [
+          {
+            id: "call_8",
+            type: "function",
+            function: { name: "list_attachments", arguments: "{}" },
+          },
+        ],
       })
-      .mockResolvedValueOnce({ content: 'You have 1 attachment.', tool_calls: null });
+      .mockResolvedValueOnce({ content: "You have 1 attachment.", tool_calls: null });
     vi.mocked(listAttachments).mockResolvedValue([
-      { id: 'att1', name: 'notes.txt', contentType: 'text/plain', size: 42, isInline: false },
+      { id: "att1", name: "notes.txt", contentType: "text/plain", size: 42, isInline: false },
     ]);
     const adapter = makeMockAdapter();
 
     const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
 
     expect(listAttachments).toHaveBeenCalled();
-    expect(result.text).toBe('You have 1 attachment.');
-    expect(onToolStatus).toHaveBeenCalledWith('Listing attachments…');
+    expect(result.text).toBe("You have 1 attachment.");
+    expect(onToolStatus).toHaveBeenCalledWith("Listing attachments…");
   });
 
-  it('RunAgentLoop_WhenLlmCallsReadAttachment_ExecutesOfficeMailFunctionWithId', async () => {
+  it("RunAgentLoop_WhenLlmCallsReadAttachment_ExecutesOfficeMailFunctionWithId", async () => {
     vi.mocked(sendChat)
       .mockResolvedValueOnce({
         content: null,
-        tool_calls: [{ id: 'call_9', type: 'function', function: { name: 'read_attachment', arguments: '{"attachment_id":"att1"}' } }],
+        tool_calls: [
+          {
+            id: "call_9",
+            type: "function",
+            function: { name: "read_attachment", arguments: '{"attachment_id":"att1"}' },
+          },
+        ],
       })
-      .mockResolvedValueOnce({ content: 'The attachment says hello.', tool_calls: null });
-    vi.mocked(readAttachmentText).mockResolvedValue('Hello world');
+      .mockResolvedValueOnce({ content: "The attachment says hello.", tool_calls: null });
+    vi.mocked(readAttachmentText).mockResolvedValue("Hello world");
     const adapter = makeMockAdapter();
 
     const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
 
-    expect(readAttachmentText).toHaveBeenCalledWith('att1');
-    expect(result.text).toBe('The attachment says hello.');
+    expect(readAttachmentText).toHaveBeenCalledWith("att1");
+    expect(result.text).toBe("The attachment says hello.");
   });
 
-  it('RunAgentLoop_WhenMaxIterationsReached_ReturnsTimeoutMessage', async () => {
+  it("RunAgentLoop_WhenMaxIterationsReached_ReturnsTimeoutMessage", async () => {
     vi.mocked(sendChat).mockResolvedValue({
       content: null,
-      tool_calls: [{ id: 'call_loop', type: 'function', function: { name: 'list_emails', arguments: '{"filter":"today"}' } }],
+      tool_calls: [
+        {
+          id: "call_loop",
+          type: "function",
+          function: { name: "list_emails", arguments: '{"filter":"today"}' },
+        },
+      ],
     });
     const adapter = makeMockAdapter();
 
@@ -305,71 +411,301 @@ describe('runAgentLoop', () => {
     expect(sendChat).toHaveBeenCalledTimes(6);
   });
 
-  it('RunAgentLoop_WhenToolFails_AppendsErrorAndContinues', async () => {
+  it("RunAgentLoop_WhenToolFails_AppendsErrorAndContinues", async () => {
     vi.mocked(sendChat)
       .mockResolvedValueOnce({
         content: null,
-        tool_calls: [{ id: 'call_5', type: 'function', function: { name: 'list_emails', arguments: '{"filter":"today"}' } }],
+        tool_calls: [
+          {
+            id: "call_5",
+            type: "function",
+            function: { name: "list_emails", arguments: '{"filter":"today"}' },
+          },
+        ],
       })
-      .mockResolvedValueOnce({ content: 'Had a problem listing emails.', tool_calls: null });
+      .mockResolvedValueOnce({ content: "Had a problem listing emails.", tool_calls: null });
     const adapter = makeMockAdapter({
-      listEmails: vi.fn().mockRejectedValue(new Error('EWS timeout')),
+      listEmails: vi.fn().mockRejectedValue(new Error("EWS timeout")),
     });
 
     const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
 
-    expect(result.text).toBe('Had a problem listing emails.');
+    expect(result.text).toBe("Had a problem listing emails.");
     // Second sendChat call should include the tool error in messages
     const secondCallMessages = vi.mocked(sendChat).mock.calls[1][0] as Message[];
-    const toolResult = secondCallMessages.find(m => m.role === 'tool');
-    expect(toolResult?.content).toContain('Tool error: EWS timeout');
+    const toolResult = secondCallMessages.find((m) => m.role === "tool");
+    expect(toolResult?.content).toContain("Tool error: EWS timeout");
   });
 
-  describe('streaming (onDelta)', () => {
-    it('RunAgentLoop_WithOnDeltaAndNoToolCalls_UsesSendChatStreamAndReturnsItsText', async () => {
-      vi.mocked(sendChatStream).mockResolvedValue({ content: 'Streamed answer.', tool_calls: null });
-      const adapter = makeMockAdapter();
-      const onDelta = vi.fn();
-
-      const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus, onDelta);
-
-      expect(result.text).toBe('Streamed answer.');
-      expect(sendChatStream).toHaveBeenCalledTimes(1);
-      expect(sendChatStream).toHaveBeenCalledWith(expect.anything(), expect.anything(), SETTINGS, onDelta);
-      expect(sendChat).not.toHaveBeenCalled();
-    });
-
-    it('RunAgentLoop_WithOnDeltaAndToolCalls_StillExecutesToolsBeforeFinalStreamedTurn', async () => {
-      vi.mocked(sendChatStream)
+  describe("triage tools", () => {
+    it("RunAgentLoop_WhenLlmCallsListFolders_ExecutesToolAndReturnsFolders", async () => {
+      vi.mocked(sendChat)
         .mockResolvedValueOnce({
           content: null,
-          tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'list_emails', arguments: '{"filter":"today"}' } }],
+          tool_calls: [
+            {
+              id: "call_f1",
+              type: "function",
+              function: { name: "list_folders", arguments: "{}" },
+            },
+          ],
         })
-        .mockResolvedValueOnce({ content: 'Final streamed answer.', tool_calls: null });
-      const adapter = makeMockAdapter();
-      const onDelta = vi.fn();
-
-      const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus, onDelta);
-
-      expect(adapter.listEmails).toHaveBeenCalledWith('today', undefined);
-      expect(result.text).toBe('Final streamed answer.');
-      expect(sendChatStream).toHaveBeenCalledTimes(2);
-    });
-
-    it('RunAgentLoop_WithoutOnDelta_UsesSendChatNotSendChatStream', async () => {
-      vi.mocked(sendChat).mockResolvedValue({ content: 'Non-streamed answer.', tool_calls: null });
+        .mockResolvedValueOnce({ content: "You have 1 folder.", tool_calls: null });
       const adapter = makeMockAdapter();
 
       const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
 
-      expect(result.text).toBe('Non-streamed answer.');
+      expect(adapter.listFolders).toHaveBeenCalled();
+      expect(result.text).toBe("You have 1 folder.");
+      expect(onToolStatus).toHaveBeenCalledWith("Listing folders…");
+    });
+
+    it("RunAgentLoop_WhenLlmCallsMoveEmailAndUserConfirms_MovesEmail", async () => {
+      vi.mocked(confirmBatchAction).mockResolvedValue(true);
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_m1",
+              type: "function",
+              function: {
+                name: "move_email",
+                arguments: '{"item_id":"msg1","folder_id":"folder1"}',
+              },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Moved.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(confirmBatchAction).toHaveBeenCalledWith(expect.stringContaining("msg1"));
+      expect(adapter.moveEmail).toHaveBeenCalledWith("msg1", "folder1");
+    });
+
+    it("RunAgentLoop_WhenLlmCallsMoveEmailAndUserDeclines_DoesNotMoveEmail", async () => {
+      vi.mocked(confirmBatchAction).mockResolvedValue(false);
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_m2",
+              type: "function",
+              function: {
+                name: "move_email",
+                arguments: '{"item_id":"msg1","folder_id":"folder1"}',
+              },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Cancelled.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(adapter.moveEmail).not.toHaveBeenCalled();
+      const secondCallMessages = vi.mocked(sendChat).mock.calls[1][0] as Message[];
+      const toolResult = secondCallMessages.find((m) => m.role === "tool");
+      expect(toolResult?.content).toContain("cancelled");
+    });
+
+    it("RunAgentLoop_WhenLlmCallsApplyCategoriesAndUserConfirms_AppliesParsedCategories", async () => {
+      vi.mocked(confirmBatchAction).mockResolvedValue(true);
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_c1",
+              type: "function",
+              function: {
+                name: "apply_categories",
+                arguments: '{"item_id":"msg1","categories":"Invoice, Finance"}',
+              },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Applied.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(adapter.applyCategories).toHaveBeenCalledWith("msg1", ["Invoice", "Finance"]);
+    });
+
+    it("RunAgentLoop_WhenLlmCallsListRules_ReturnsStoredRules", async () => {
+      vi.mocked(loadRules).mockReturnValue([
+        { id: "rule-1", name: "Vendor invoices", when: "Invoices", action: { folder: "Finance" } },
+      ]);
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            { id: "call_r1", type: "function", function: { name: "list_rules", arguments: "{}" } },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "You have 1 rule.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(loadRules).toHaveBeenCalled();
+      const secondCallMessages = vi.mocked(sendChat).mock.calls[1][0] as Message[];
+      const toolResult = secondCallMessages.find((m) => m.role === "tool");
+      expect(toolResult?.content).toContain("Vendor invoices");
+    });
+
+    it("RunAgentLoop_WhenLlmCallsUpsertRule_BuildsRuleFromArgsAndPersists", async () => {
+      vi.mocked(upsertRule).mockResolvedValue([]);
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_u1",
+              type: "function",
+              function: {
+                name: "upsert_rule",
+                arguments: JSON.stringify({
+                  name: "Vendor invoices",
+                  when: "Email is a vendor invoice",
+                  folder: "Finance",
+                  categories: "Invoice, Billing",
+                }),
+              },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Rule saved.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(upsertRule).toHaveBeenCalledWith({
+        id: "generated-id",
+        name: "Vendor invoices",
+        when: "Email is a vendor invoice",
+        action: { folder: "Finance", categories: ["Invoice", "Billing"] },
+      });
+    });
+
+    it("RunAgentLoop_WhenLlmCallsUpsertRuleWithExistingId_ReusesThatId", async () => {
+      vi.mocked(upsertRule).mockResolvedValue([]);
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_u2",
+              type: "function",
+              function: {
+                name: "upsert_rule",
+                arguments: JSON.stringify({
+                  id: "rule-1",
+                  name: "Updated",
+                  when: "Updated condition",
+                }),
+              },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Rule updated.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(upsertRule).toHaveBeenCalledWith({
+        id: "rule-1",
+        name: "Updated",
+        when: "Updated condition",
+        action: { folder: undefined, categories: undefined },
+      });
+    });
+
+    it("RunAgentLoop_WhenLlmCallsDeleteRule_DeletesById", async () => {
+      vi.mocked(deleteRule).mockResolvedValue([]);
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_d1",
+              type: "function",
+              function: { name: "delete_rule", arguments: '{"id":"rule-1"}' },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Rule deleted.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(deleteRule).toHaveBeenCalledWith("rule-1");
+    });
+  });
+
+  describe("streaming (onDelta)", () => {
+    it("RunAgentLoop_WithOnDeltaAndNoToolCalls_UsesSendChatStreamAndReturnsItsText", async () => {
+      vi.mocked(sendChatStream).mockResolvedValue({
+        content: "Streamed answer.",
+        tool_calls: null,
+      });
+      const adapter = makeMockAdapter();
+      const onDelta = vi.fn();
+
+      const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus, onDelta);
+
+      expect(result.text).toBe("Streamed answer.");
+      expect(sendChatStream).toHaveBeenCalledTimes(1);
+      expect(sendChatStream).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        SETTINGS,
+        onDelta
+      );
+      expect(sendChat).not.toHaveBeenCalled();
+    });
+
+    it("RunAgentLoop_WithOnDeltaAndToolCalls_StillExecutesToolsBeforeFinalStreamedTurn", async () => {
+      vi.mocked(sendChatStream)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_1",
+              type: "function",
+              function: { name: "list_emails", arguments: '{"filter":"today"}' },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Final streamed answer.", tool_calls: null });
+      const adapter = makeMockAdapter();
+      const onDelta = vi.fn();
+
+      const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus, onDelta);
+
+      expect(adapter.listEmails).toHaveBeenCalledWith("today", undefined);
+      expect(result.text).toBe("Final streamed answer.");
+      expect(sendChatStream).toHaveBeenCalledTimes(2);
+    });
+
+    it("RunAgentLoop_WithoutOnDelta_UsesSendChatNotSendChatStream", async () => {
+      vi.mocked(sendChat).mockResolvedValue({ content: "Non-streamed answer.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(result.text).toBe("Non-streamed answer.");
       expect(sendChatStream).not.toHaveBeenCalled();
     });
   });
 
-  describe('citations (sources)', () => {
-    it('RunAgentLoop_WhenNoEmailIsRead_ReturnsEmptySources', async () => {
-      vi.mocked(sendChat).mockResolvedValue({ content: 'Hi there.', tool_calls: null });
+  describe("citations (sources)", () => {
+    it("RunAgentLoop_WhenNoEmailIsRead_ReturnsEmptySources", async () => {
+      vi.mocked(sendChat).mockResolvedValue({ content: "Hi there.", tool_calls: null });
       const adapter = makeMockAdapter();
 
       const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
@@ -377,98 +713,140 @@ describe('runAgentLoop', () => {
       expect(result.sources).toEqual([]);
     });
 
-    it('RunAgentLoop_WhenTwoEmailsAreRead_ReturnsTwoSourcesWithSubjectAndSender', async () => {
+    it("RunAgentLoop_WhenTwoEmailsAreRead_ReturnsTwoSourcesWithSubjectAndSender", async () => {
       const SECOND_SUMMARY = {
-        id: 'msg2',
-        subject: 'Budget',
-        from: 'bob@example.com',
-        receivedAt: '2026-06-30T10:00:00Z',
+        id: "msg2",
+        subject: "Budget",
+        from: "bob@example.com",
+        receivedAt: "2026-06-30T10:00:00Z",
         isRead: false,
-        preview: 'Numbers',
+        preview: "Numbers",
       };
       vi.mocked(sendChat)
         .mockResolvedValueOnce({
           content: null,
-          tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'list_emails', arguments: '{"filter":"today"}' } }],
+          tool_calls: [
+            {
+              id: "call_1",
+              type: "function",
+              function: { name: "list_emails", arguments: '{"filter":"today"}' },
+            },
+          ],
         })
         .mockResolvedValueOnce({
           content: null,
-          tool_calls: [{ id: 'call_2', type: 'function', function: { name: 'get_email_body', arguments: '{"item_id":"msg1"}' } }],
+          tool_calls: [
+            {
+              id: "call_2",
+              type: "function",
+              function: { name: "get_email_body", arguments: '{"item_id":"msg1"}' },
+            },
+          ],
         })
         .mockResolvedValueOnce({
           content: null,
-          tool_calls: [{ id: 'call_3', type: 'function', function: { name: 'get_email_body', arguments: '{"item_id":"msg2"}' } }],
+          tool_calls: [
+            {
+              id: "call_3",
+              type: "function",
+              function: { name: "get_email_body", arguments: '{"item_id":"msg2"}' },
+            },
+          ],
         })
-        .mockResolvedValueOnce({ content: 'Summarized both emails.', tool_calls: null });
+        .mockResolvedValueOnce({ content: "Summarized both emails.", tool_calls: null });
       const adapter = makeMockAdapter({
         listEmails: vi.fn().mockResolvedValue([MOCK_SUMMARY, SECOND_SUMMARY]),
       });
 
       const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
 
-      expect(result.text).toBe('Summarized both emails.');
+      expect(result.text).toBe("Summarized both emails.");
       expect(result.sources).toEqual([
-        { id: 'msg1', subject: 'Hello', from: 'alice@example.com' },
-        { id: 'msg2', subject: 'Budget', from: 'bob@example.com' },
+        { id: "msg1", subject: "Hello", from: "alice@example.com" },
+        { id: "msg2", subject: "Budget", from: "bob@example.com" },
       ]);
     });
 
-    it('RunAgentLoop_WhenSameEmailIsReadTwice_DedupesSources', async () => {
+    it("RunAgentLoop_WhenSameEmailIsReadTwice_DedupesSources", async () => {
       vi.mocked(sendChat)
         .mockResolvedValueOnce({
           content: null,
-          tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'list_emails', arguments: '{"filter":"today"}' } }],
+          tool_calls: [
+            {
+              id: "call_1",
+              type: "function",
+              function: { name: "list_emails", arguments: '{"filter":"today"}' },
+            },
+          ],
         })
         .mockResolvedValueOnce({
           content: null,
-          tool_calls: [{ id: 'call_2', type: 'function', function: { name: 'get_email_body', arguments: '{"item_id":"msg1"}' } }],
+          tool_calls: [
+            {
+              id: "call_2",
+              type: "function",
+              function: { name: "get_email_body", arguments: '{"item_id":"msg1"}' },
+            },
+          ],
         })
         .mockResolvedValueOnce({
           content: null,
-          tool_calls: [{ id: 'call_3', type: 'function', function: { name: 'get_email_body', arguments: '{"item_id":"msg1"}' } }],
+          tool_calls: [
+            {
+              id: "call_3",
+              type: "function",
+              function: { name: "get_email_body", arguments: '{"item_id":"msg1"}' },
+            },
+          ],
         })
-        .mockResolvedValueOnce({ content: 'Summarized the email.', tool_calls: null });
+        .mockResolvedValueOnce({ content: "Summarized the email.", tool_calls: null });
       const adapter = makeMockAdapter();
 
       const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
 
-      expect(result.sources).toEqual([{ id: 'msg1', subject: 'Hello', from: 'alice@example.com' }]);
+      expect(result.sources).toEqual([{ id: "msg1", subject: "Hello", from: "alice@example.com" }]);
     });
 
-    it('RunAgentLoop_WhenReadEmailIdIsUnknown_FallsBackToIdAsSubject', async () => {
+    it("RunAgentLoop_WhenReadEmailIdIsUnknown_FallsBackToIdAsSubject", async () => {
       vi.mocked(sendChat)
         .mockResolvedValueOnce({
           content: null,
-          tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'get_email_body', arguments: '{"item_id":"msg_untracked"}' } }],
+          tool_calls: [
+            {
+              id: "call_1",
+              type: "function",
+              function: { name: "get_email_body", arguments: '{"item_id":"msg_untracked"}' },
+            },
+          ],
         })
-        .mockResolvedValueOnce({ content: 'Here is the content.', tool_calls: null });
+        .mockResolvedValueOnce({ content: "Here is the content.", tool_calls: null });
       const adapter = makeMockAdapter();
 
       const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
 
-      expect(result.sources).toEqual([{ id: 'msg_untracked', subject: 'msg_untracked', from: '' }]);
+      expect(result.sources).toEqual([{ id: "msg_untracked", subject: "msg_untracked", from: "" }]);
     });
   });
 });
 
-describe('distillStyleProfile', () => {
+describe("distillStyleProfile", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
   const HISTORY: Message[] = [
-    { role: 'user', content: 'Make it shorter and more formal.' },
-    { role: 'assistant', content: 'Dear team, ...' },
+    { role: "user", content: "Make it shorter and more formal." },
+    { role: "assistant", content: "Dear team, ..." },
   ];
 
-  it('DistillStyleProfile_WithValidJsonResponse_ReturnsParsedProfile', async () => {
+  it("DistillStyleProfile_WithValidJsonResponse_ReturnsParsedProfile", async () => {
     const profile: StyleProfile = {
-      tone: 'formal',
-      length: 'short',
-      greeting: 'Dear',
-      signature: 'Best regards',
-      dosAndDonts: ['Avoid slang'],
-      language: 'en',
+      tone: "formal",
+      length: "short",
+      greeting: "Dear",
+      signature: "Best regards",
+      dosAndDonts: ["Avoid slang"],
+      language: "en",
     };
     vi.mocked(sendChat).mockResolvedValue({ content: JSON.stringify(profile), tool_calls: null });
 
@@ -478,17 +856,17 @@ describe('distillStyleProfile', () => {
     expect(sendChat).toHaveBeenCalledTimes(1);
   });
 
-  it('DistillStyleProfile_WithJsonWrappedInCodeFence_ReturnsParsedProfile', async () => {
+  it("DistillStyleProfile_WithJsonWrappedInCodeFence_ReturnsParsedProfile", async () => {
     const profile: StyleProfile = {
-      tone: 'friendly',
-      length: 'medium',
-      greeting: 'Hi',
-      signature: 'Thanks',
+      tone: "friendly",
+      length: "medium",
+      greeting: "Hi",
+      signature: "Thanks",
       dosAndDonts: [],
-      language: 'en',
+      language: "en",
     };
     vi.mocked(sendChat).mockResolvedValue({
-      content: '```json\n' + JSON.stringify(profile) + '\n```',
+      content: "```json\n" + JSON.stringify(profile) + "\n```",
       tool_calls: null,
     });
 
@@ -497,30 +875,39 @@ describe('distillStyleProfile', () => {
     expect(result).toEqual(profile);
   });
 
-  it('DistillStyleProfile_WithInvalidJson_ThrowsExplicitError', async () => {
-    vi.mocked(sendChat).mockResolvedValue({ content: 'Sorry, I cannot do that.', tool_calls: null });
+  it("DistillStyleProfile_WithInvalidJson_ThrowsExplicitError", async () => {
+    vi.mocked(sendChat).mockResolvedValue({
+      content: "Sorry, I cannot do that.",
+      tool_calls: null,
+    });
 
     await expect(distillStyleProfile(HISTORY, SETTINGS)).rejects.toThrow(
       /could not (extract|parse) a? ?style profile/i
     );
   });
 
-  it('DistillStyleProfile_WithMissingFields_ThrowsExplicitError', async () => {
-    vi.mocked(sendChat).mockResolvedValue({ content: JSON.stringify({ tone: 'formal' }), tool_calls: null });
+  it("DistillStyleProfile_WithMissingFields_ThrowsExplicitError", async () => {
+    vi.mocked(sendChat).mockResolvedValue({
+      content: JSON.stringify({ tone: "formal" }),
+      tool_calls: null,
+    });
 
     await expect(distillStyleProfile(HISTORY, SETTINGS)).rejects.toThrow(
       /could not (extract|parse) a? ?style profile/i
     );
   });
 
-  it('DistillStyleProfile_WithOversizedDosAndDonts_ClampsToSizeBudget', async () => {
+  it("DistillStyleProfile_WithOversizedDosAndDonts_ClampsToSizeBudget", async () => {
     const bloated = {
-      tone: 'formal',
-      length: 'short',
-      greeting: 'Dear',
-      signature: 'Best regards',
-      dosAndDonts: Array.from({ length: 500 }, (_, i) => `Do not repeat rule number ${i} ever again`),
-      language: 'en',
+      tone: "formal",
+      length: "short",
+      greeting: "Dear",
+      signature: "Best regards",
+      dosAndDonts: Array.from(
+        { length: 500 },
+        (_, i) => `Do not repeat rule number ${i} ever again`
+      ),
+      language: "en",
     };
     vi.mocked(sendChat).mockResolvedValue({ content: JSON.stringify(bloated), tool_calls: null });
 

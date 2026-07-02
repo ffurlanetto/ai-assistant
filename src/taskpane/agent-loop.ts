@@ -5,7 +5,23 @@ import type { AddinSettings, StyleProfile } from "./settings";
 import { MAX_STYLE_PROFILE_BYTES } from "./settings";
 import type { EmailContext } from "./office-mail";
 import { listAttachments, readAttachmentText } from "./office-mail";
+import type { Rule } from "./triage-rules";
+import { loadRules, upsertRule, deleteRule, generateRuleId } from "./triage-rules";
+import { confirmBatchAction } from "./triage";
 import { debugLog } from "./debug";
+
+/** Parses a comma-separated categories string into a trimmed, non-empty list.
+ * Tool schemas here use plain strings rather than JSON array parameters —
+ * `ToolDefinition` (see ai-client.ts) doesn't model array-typed properties. */
+function parseCategoriesArg(value: unknown): string[] {
+  if (typeof value !== "string" || value.trim() === "") {
+    return [];
+  }
+  return value
+    .split(",")
+    .map((c) => c.trim())
+    .filter((c) => c.length > 0);
+}
 
 export const EMAIL_TOOLS: ToolDefinition[] = [
   {
@@ -156,6 +172,113 @@ export const EMAIL_TOOLS: ToolDefinition[] = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "list_folders",
+      description:
+        "List mail folders (id and display name) available as move destinations for triage. " +
+        "Requires Graph (Exchange Online) mailbox access.",
+      parameters: {
+        type: "object",
+        properties: {},
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "move_email",
+      description:
+        "Move an email to a folder by folder ID (from list_folders). DESTRUCTIVE: the user " +
+        "must explicitly confirm via a dialog before the move is applied — this tool always " +
+        "prompts for confirmation itself, and returns a cancellation message if declined.",
+      parameters: {
+        type: "object",
+        properties: {
+          item_id: { type: "string", description: "Email item ID to move" },
+          folder_id: { type: "string", description: "Destination folder ID from list_folders" },
+        },
+        required: ["item_id", "folder_id"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "apply_categories",
+      description:
+        "Apply one or more categories to an email. DESTRUCTIVE: the user must explicitly " +
+        "confirm via a dialog before the write is applied — this tool always prompts for " +
+        "confirmation itself, and returns a cancellation message if declined.",
+      parameters: {
+        type: "object",
+        properties: {
+          item_id: { type: "string", description: "Email item ID to categorize" },
+          categories: {
+            type: "string",
+            description: "Comma-separated list of category names, e.g. 'Invoice, Finance'",
+          },
+        },
+        required: ["item_id", "categories"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "list_rules",
+      description: "List the user's triage assignment rules (id, name, when condition, action).",
+      parameters: {
+        type: "object",
+        properties: {},
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "upsert_rule",
+      description:
+        "Create a new triage rule, or update an existing one when 'id' matches an existing rule.",
+      parameters: {
+        type: "object",
+        properties: {
+          id: {
+            type: "string",
+            description: "Existing rule ID to update. Omit to create a new rule.",
+          },
+          name: { type: "string", description: "Short human-readable rule name" },
+          when: {
+            type: "string",
+            description:
+              "Natural-language condition describing which emails this rule matches, e.g. " +
+              "'Email is a vendor invoice or billing statement'",
+          },
+          folder: { type: "string", description: "Destination folder name for matching emails" },
+          categories: {
+            type: "string",
+            description: "Comma-separated category names to apply to matching emails",
+          },
+        },
+        required: ["name", "when"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "delete_rule",
+      description: "Delete a triage rule by ID.",
+      parameters: {
+        type: "object",
+        properties: {
+          id: { type: "string", description: "Rule ID to delete" },
+        },
+        required: ["id"],
+      },
+    },
+  },
 ];
 
 const TOOL_STATUS_LABELS: Record<string, string> = {
@@ -167,6 +290,12 @@ const TOOL_STATUS_LABELS: Record<string, string> = {
   list_calendar_events: "Checking calendar…",
   list_attachments: "Listing attachments…",
   read_attachment: "Reading attachment…",
+  list_folders: "Listing folders…",
+  move_email: "Moving email…",
+  apply_categories: "Applying categories…",
+  list_rules: "Listing triage rules…",
+  upsert_rule: "Saving triage rule…",
+  delete_rule: "Deleting triage rule…",
 };
 
 const MAX_ITERATIONS = 6;
@@ -216,6 +345,13 @@ Use list_attachments and read_attachment when reasoning about files attached to 
 call list_attachments first to discover IDs, then read_attachment for text-based attachments.
 When a style profile block is provided below, follow its tone, length, greeting, signature, language,
 and do's/don'ts when drafting or rewriting email text.
+
+Triage capabilities: use list_rules/upsert_rule/delete_rule to manage the user's assignment rules
+(natural-language "when" condition plus a folder and/or categories action). Use list_folders to
+discover valid move destinations, then move_email and apply_categories to act on a specific email.
+move_email and apply_categories are DESTRUCTIVE and always require the user to confirm in a dialog
+before anything is written — call them only when the user has clearly asked for the action, and tell
+the user plainly if the tool result says the action was cancelled.
 
 Mailbox access level: ${accessDescription}
 
@@ -270,6 +406,54 @@ async function executeTool(
       case "read_attachment": {
         const text = await readAttachmentText(args.attachment_id as string);
         return text;
+      }
+      case "list_folders": {
+        const folders = await adapter.listFolders();
+        return JSON.stringify(folders);
+      }
+      case "move_email": {
+        const itemId = args.item_id as string;
+        const folderId = args.folder_id as string;
+        const confirmed = await confirmBatchAction(`Move email ${itemId} to the selected folder?`);
+        if (!confirmed) {
+          return "Move cancelled: the user did not confirm the dialog.";
+        }
+        await adapter.moveEmail(itemId, folderId);
+        return "Email moved successfully.";
+      }
+      case "apply_categories": {
+        const itemId = args.item_id as string;
+        const categories = parseCategoriesArg(args.categories);
+        const confirmed = await confirmBatchAction(
+          `Apply categories (${categories.join(", ")}) to email ${itemId}?`
+        );
+        if (!confirmed) {
+          return "Apply categories cancelled: the user did not confirm the dialog.";
+        }
+        await adapter.applyCategories(itemId, categories);
+        return "Categories applied successfully.";
+      }
+      case "list_rules":
+        return JSON.stringify(loadRules());
+      case "upsert_rule": {
+        const rule: Rule = {
+          id: (args.id as string | undefined) || generateRuleId(),
+          name: args.name as string,
+          when: args.when as string,
+          action: {
+            folder: (args.folder as string | undefined) || undefined,
+            categories:
+              parseCategoriesArg(args.categories).length > 0
+                ? parseCategoriesArg(args.categories)
+                : undefined,
+          },
+        };
+        const rules = await upsertRule(rule);
+        return JSON.stringify(rules);
+      }
+      case "delete_rule": {
+        const rules = await deleteRule(args.id as string);
+        return JSON.stringify(rules);
       }
       default:
         return `Unknown tool: ${name}`;
