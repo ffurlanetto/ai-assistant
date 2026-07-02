@@ -59,6 +59,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME }: ChatPanelP
   const [emailContext, setEmailContext] = useState<EmailContext | null>(null);
   const [adapter, setAdapter] = useState<MailboxAdapter | null>(null);
   const [toolStatus, setToolStatus] = useState<string | null>(null);
+  const [streamingContent, setStreamingContent] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
   const [styleProfile, setStyleProfile] = useState<StyleProfile | null>(() => loadStyleProfile());
@@ -106,12 +107,24 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME }: ChatPanelP
     setInput("");
     setIsLoading(true);
     setToolStatus(null);
+    setStreamingContent(null);
 
     try {
       const history: Message[] = [systemMessage, ...messages, userMessage];
-      const reply = await runAgentLoop(history, adapter, settings, label => {
-        setToolStatus(label);
-      });
+      const reply = await runAgentLoop(
+        history,
+        adapter,
+        settings,
+        label => {
+          setToolStatus(label);
+        },
+        chunk => {
+          // The final answer is streaming in — clear any stale tool status so the
+          // incremental text (not the tool label) is what the user sees updating.
+          setToolStatus(null);
+          setStreamingContent(prev => (prev ?? "") + chunk);
+        }
+      );
       setMessages(prev => [...prev, { role: "assistant", content: reply }]);
       setDisplayMessages(prev => [...prev, { role: "assistant", content: reply }]);
     } catch (error) {
@@ -124,6 +137,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME }: ChatPanelP
     } finally {
       setIsLoading(false);
       setToolStatus(null);
+      setStreamingContent(null);
     }
   }
 
@@ -308,7 +322,10 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME }: ChatPanelP
         {toolStatus && (
           <ChatMessage role="assistant" content={toolStatus} isToolStatus />
         )}
-        {isLoading && !toolStatus && (
+        {isLoading && !toolStatus && streamingContent !== null && (
+          <ChatMessage role="assistant" content={streamingContent} />
+        )}
+        {isLoading && !toolStatus && streamingContent === null && (
           <ChatMessage role="assistant" content="" isTyping />
         )}
         <div ref={messagesEndRef} />

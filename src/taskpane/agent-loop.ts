@@ -1,4 +1,4 @@
-import { sendChat } from "./ai-client";
+import { sendChat, sendChatStream } from "./ai-client";
 import type { Message, ToolDefinition } from "./ai-client";
 import type { MailboxAdapter, ListFilter, SearchOptions } from "./mailbox-adapter";
 import type { AddinSettings, StyleProfile } from "./settings";
@@ -350,16 +350,27 @@ export async function distillStyleProfile(
   return clampStyleProfile(parsed);
 }
 
+/**
+ * Runs the tool-calling agent loop. When `onDelta` is supplied, each turn is sent via
+ * `sendChatStream` instead of `sendChat`: turns where the model calls a tool are
+ * unaffected (the SSE tool-call deltas are accumulated internally, not streamed to
+ * `onDelta`), while the final, content-only turn streams its answer incrementally.
+ * This keeps tool turns and the final answer on the same code path without having
+ * to predict in advance which iteration will be the last one.
+ */
 export async function runAgentLoop(
   messages: Message[],
   adapter: MailboxAdapter,
   settings: AddinSettings,
-  onToolStatus: (label: string) => void
+  onToolStatus: (label: string) => void,
+  onDelta?: (chunk: string) => void
 ): Promise<string> {
   const loopMessages = [...messages];
 
   for (let i = 0; i < MAX_ITERATIONS; i++) {
-    const response = await sendChat(loopMessages, EMAIL_TOOLS, settings);
+    const response = onDelta
+      ? await sendChatStream(loopMessages, EMAIL_TOOLS, settings, onDelta)
+      : await sendChat(loopMessages, EMAIL_TOOLS, settings);
 
     if (!response.tool_calls || response.tool_calls.length === 0) {
       return response.content ?? "No response received.";

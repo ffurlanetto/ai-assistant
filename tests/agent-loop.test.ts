@@ -7,6 +7,7 @@ import type { StyleProfile } from '../src/taskpane/settings';
 
 vi.mock('../src/taskpane/ai-client', () => ({
   sendChat: vi.fn(),
+  sendChatStream: vi.fn(),
   AiError: class AiError extends Error {
     constructor(msg: string) { super(msg); this.name = 'AiError'; }
   },
@@ -21,7 +22,7 @@ vi.mock('../src/taskpane/office-mail', async () => {
   };
 });
 
-import { sendChat } from '../src/taskpane/ai-client';
+import { sendChat, sendChatStream } from '../src/taskpane/ai-client';
 import { listAttachments, readAttachmentText } from '../src/taskpane/office-mail';
 
 const SETTINGS: AddinSettings = {
@@ -322,6 +323,48 @@ describe('runAgentLoop', () => {
     const secondCallMessages = vi.mocked(sendChat).mock.calls[1][0] as Message[];
     const toolResult = secondCallMessages.find(m => m.role === 'tool');
     expect(toolResult?.content).toContain('Tool error: EWS timeout');
+  });
+
+  describe('streaming (onDelta)', () => {
+    it('RunAgentLoop_WithOnDeltaAndNoToolCalls_UsesSendChatStreamAndReturnsItsText', async () => {
+      vi.mocked(sendChatStream).mockResolvedValue({ content: 'Streamed answer.', tool_calls: null });
+      const adapter = makeMockAdapter();
+      const onDelta = vi.fn();
+
+      const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus, onDelta);
+
+      expect(result).toBe('Streamed answer.');
+      expect(sendChatStream).toHaveBeenCalledTimes(1);
+      expect(sendChatStream).toHaveBeenCalledWith(expect.anything(), expect.anything(), SETTINGS, onDelta);
+      expect(sendChat).not.toHaveBeenCalled();
+    });
+
+    it('RunAgentLoop_WithOnDeltaAndToolCalls_StillExecutesToolsBeforeFinalStreamedTurn', async () => {
+      vi.mocked(sendChatStream)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'list_emails', arguments: '{"filter":"today"}' } }],
+        })
+        .mockResolvedValueOnce({ content: 'Final streamed answer.', tool_calls: null });
+      const adapter = makeMockAdapter();
+      const onDelta = vi.fn();
+
+      const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus, onDelta);
+
+      expect(adapter.listEmails).toHaveBeenCalledWith('today', undefined);
+      expect(result).toBe('Final streamed answer.');
+      expect(sendChatStream).toHaveBeenCalledTimes(2);
+    });
+
+    it('RunAgentLoop_WithoutOnDelta_UsesSendChatNotSendChatStream', async () => {
+      vi.mocked(sendChat).mockResolvedValue({ content: 'Non-streamed answer.', tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(result).toBe('Non-streamed answer.');
+      expect(sendChatStream).not.toHaveBeenCalled();
+    });
   });
 });
 

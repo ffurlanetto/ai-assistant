@@ -149,6 +149,25 @@ describe('ChatPanel', () => {
     await waitFor(() => expect(screen.queryByText(/Q3 Budget Review/)).not.toBeNull());
   });
 
+  it('ChatPanel_WhenAgentLoopStreamsDeltas_ShowsProgressiveTextThenSettlesToFinalReply', async () => {
+    vi.mocked(runAgentLoop).mockImplementation(async (_history, _adapter, _settings, _onToolStatus, onDelta) => {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      onDelta?.('Hel');
+      await new Promise(resolve => setTimeout(resolve, 0));
+      onDelta?.('lo!');
+      return 'Hello!';
+    });
+
+    wrap(<ChatPanel onSettings={onSettings} />);
+    await waitFor(() => screen.queryByRole('textbox') !== null);
+
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Hi' } });
+    fireEvent.click(screen.getByRole('button', { name: /send/i }));
+
+    await waitFor(() => expect(screen.queryByText('Hel')).not.toBeNull());
+    await waitFor(() => expect(screen.queryByText('Hello!')).not.toBeNull());
+  });
+
   it('ChatPanel_WhenAgentLoopFails_ShowsErrorMessage', async () => {
     vi.mocked(runAgentLoop).mockRejectedValue(new Error('Network error'));
     wrap(<ChatPanel onSettings={onSettings} />);
