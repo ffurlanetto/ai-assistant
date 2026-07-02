@@ -3,7 +3,7 @@ import { Button, Text, Tooltip, Badge } from "@fluentui/react-components";
 import { Settings24Regular } from "@fluentui/react-icons";
 import { ChatMessage } from "./ChatMessage";
 import { QuickActions } from "./QuickActions";
-import { getEmailContext } from "../office-mail";
+import { getEmailContext, addItemChangedHandler, removeItemChangedHandler } from "../office-mail";
 import { detectAdapter } from "../mailbox-adapter";
 import { runAgentLoop, buildSystemPrompt } from "../agent-loop";
 import { loadSettings } from "../settings";
@@ -34,10 +34,16 @@ export function ChatPanel({ onSettings }: ChatPanelProps) {
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    void Promise.all([detectAdapter(), getEmailContext()]).then(([det, ctx]) => {
+    void Promise.all([detectAdapter(loadSettings()), getEmailContext()]).then(([det, ctx]) => {
       setAdapter(det);
       setEmailContext(ctx);
     });
+
+    const refreshContext = () => {
+      void getEmailContext().then(ctx => setEmailContext(ctx));
+    };
+    addItemChangedHandler(refreshContext);
+    return () => removeItemChangedHandler();
   }, []);
 
   useEffect(() => {
@@ -109,8 +115,21 @@ export function ChatPanel({ onSettings }: ChatPanelProps) {
         </Text>
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
           {adapter && (
-            <Badge color={adapter.type === "graph" ? "success" : "warning"} size="small">
-              {adapter.type === "graph" ? "Full access" : "Limited access"}
+            <Badge
+              color={
+                adapter.type === "graph"
+                  ? "success"
+                  : adapter.type === "unavailable"
+                    ? "danger"
+                    : "warning"
+              }
+              size="small"
+            >
+              {adapter.type === "graph"
+                ? "Full access"
+                : adapter.type === "unavailable"
+                  ? "Not connected"
+                  : "Limited access"}
             </Badge>
           )}
           <Tooltip content="Settings" relationship="label">

@@ -6,6 +6,8 @@ import { ChatPanel } from '../../src/taskpane/components/ChatPanel';
 
 vi.mock('../../src/taskpane/office-mail', () => ({
   getEmailContext: vi.fn().mockResolvedValue(null),
+  addItemChangedHandler: vi.fn(),
+  removeItemChangedHandler: vi.fn(),
 }));
 
 vi.mock('../../src/taskpane/mailbox-adapter', () => ({
@@ -26,7 +28,11 @@ vi.mock('../../src/taskpane/settings', () => ({
   }),
 }));
 
-import { getEmailContext } from '../../src/taskpane/office-mail';
+import {
+  getEmailContext,
+  addItemChangedHandler,
+  removeItemChangedHandler,
+} from '../../src/taskpane/office-mail';
 import { runAgentLoop } from '../../src/taskpane/agent-loop';
 import { loadSettings } from '../../src/taskpane/settings';
 
@@ -45,6 +51,7 @@ describe('ChatPanel', () => {
       baseUrl: 'https://api.openai.com/v1',
       apiKey: 'sk-test',
       model: 'gpt-4o-mini',
+      graphClientId: '',
     });
   });
 
@@ -78,7 +85,7 @@ describe('ChatPanel', () => {
   });
 
   it('ChatPanel_WhenApiKeyMissing_CallsOnSettings', async () => {
-    vi.mocked(loadSettings).mockReturnValue({ baseUrl: '', apiKey: '', model: '' });
+    vi.mocked(loadSettings).mockReturnValue({ baseUrl: '', apiKey: '', model: '', graphClientId: '' });
     wrap(<ChatPanel onSettings={onSettings} />);
     await waitFor(() => screen.queryByRole('textbox') !== null);
 
@@ -108,5 +115,31 @@ describe('ChatPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: /send/i }));
 
     await waitFor(() => expect(screen.queryByText(/something went wrong/i)).not.toBeNull());
+  });
+
+  it('ChatPanel_WhenItemChanges_RefreshesContextPill', async () => {
+    vi.mocked(getEmailContext).mockResolvedValue({
+      subject: 'First subject',
+      from: 'a@corp.com',
+      body: 'First body.',
+    });
+
+    wrap(<ChatPanel onSettings={onSettings} />);
+    await waitFor(() => expect(screen.queryByText(/First subject/)).not.toBeNull());
+
+    // A handler must have been registered on mount.
+    expect(addItemChangedHandler).toHaveBeenCalledTimes(1);
+    const registeredHandler = vi.mocked(addItemChangedHandler).mock.calls[0][0];
+
+    // Simulate the user selecting a different email.
+    vi.mocked(getEmailContext).mockResolvedValue({
+      subject: 'Second subject',
+      from: 'b@corp.com',
+      body: 'Second body.',
+    });
+    registeredHandler();
+
+    await waitFor(() => expect(screen.queryByText(/Second subject/)).not.toBeNull());
+    expect(screen.queryByText(/First subject/)).toBeNull();
   });
 });
