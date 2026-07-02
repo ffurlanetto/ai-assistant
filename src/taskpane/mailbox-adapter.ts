@@ -49,6 +49,11 @@ export interface CalendarEvent {
   location: string;
 }
 
+export interface MailFolder {
+  id: string;
+  displayName: string;
+}
+
 export interface MailboxAdapter {
   readonly type: "graph" | "officejs" | "unavailable";
   listEmails(filter: ListFilter, folder?: string): Promise<EmailSummary[]>;
@@ -57,12 +62,48 @@ export interface MailboxAdapter {
   draftNewEmail(to: string, subject: string, body: string): Promise<void>;
   replyToEmail(itemId: string, body: string): Promise<void>;
   listCalendarEvents(fromIso: string, toIso: string): Promise<CalendarEvent[]>;
+  listFolders(): Promise<MailFolder[]>;
+  moveEmail(itemId: string, folderId: string): Promise<void>;
+  applyCategories(itemId: string, categories: string[]): Promise<void>;
 }
 
 // Read-only calendar grounding requires Graph (Exchange Online). EWS on-premises
 // mailboxes have no calendarView-equivalent wired up in v1 — degrade cleanly
 // with a clear, actionable message rather than a confusing protocol error.
 const CALENDAR_REQUIRES_GRAPH_MESSAGE = "Calendar requires Graph (Exchange Online).";
+
+// Listing folders and moving messages between them are Graph-only in v1 (see
+// plan gap-4) — EWS move/folder-listing is not implemented.
+const FOLDERS_REQUIRE_GRAPH_MESSAGE = "Listing folders requires Graph (Exchange Online).";
+const MOVE_REQUIRES_GRAPH_MESSAGE = "Moving email requires Graph (Exchange Online).";
+
+// Office.js can only apply categories to the currently open mail item — it has
+// no API to write categories on an arbitrary message by ID.
+const APPLY_CATEGORIES_CURRENT_ITEM_ONLY_MESSAGE =
+  "Applying categories without Graph is only supported for the currently open email.";
+
+/**
+ * Applies categories via Office.js `item.categories.addAsync`, which only
+ * operates on the currently open mail item. Shared by `OfficeJsAdapter` and
+ * `UnavailableMailboxAdapter` since neither has Graph write access.
+ */
+function applyCategoriesToCurrentItem(itemId: string, categories: string[]): Promise<void> {
+  const item = Office.context.mailbox.item;
+  if (!item) throw new Error("No active mail item");
+  const currentItemId = (item as { itemId?: string }).itemId;
+  if (currentItemId && currentItemId !== itemId) {
+    throw new Error(APPLY_CATEGORIES_CURRENT_ITEM_ONLY_MESSAGE);
+  }
+  return new Promise((resolve, reject) => {
+    item.categories.addAsync(categories, (result: Office.AsyncResult<void>) => {
+      if (result.status === Office.AsyncResultStatus.Failed) {
+        reject(new Error(`Failed to apply categories: ${result.error?.message ?? "unknown"}`));
+        return;
+      }
+      resolve();
+    });
+  });
+}
 
 // ─── EWS helpers ────────────────────────────────────────────────────────────
 
@@ -285,6 +326,18 @@ export class OfficeJsAdapter implements MailboxAdapter {
     // v1 (see plan gap-1) — degrade cleanly instead of a confusing protocol error.
     throw new Error(CALENDAR_REQUIRES_GRAPH_MESSAGE);
   }
+
+  async listFolders(): Promise<MailFolder[]> {
+    throw new Error(FOLDERS_REQUIRE_GRAPH_MESSAGE);
+  }
+
+  async moveEmail(): Promise<void> {
+    throw new Error(MOVE_REQUIRES_GRAPH_MESSAGE);
+  }
+
+  async applyCategories(itemId: string, categories: string[]): Promise<void> {
+    return applyCategoriesToCurrentItem(itemId, categories);
+  }
 }
 
 // ─── GraphAdapter ─────────────────────────────────────────────────────────────
@@ -434,6 +487,33 @@ export class GraphAdapter implements MailboxAdapter {
       location: event.location?.displayName ?? "",
     };
   }
+
+  async listFolders(): Promise<MailFolder[]> {
+    const url = `${GRAPH_BASE}/me/mailFolders?$top=100`;
+    const data = await this.graphGet<{ value: Array<{ id: string; displayName: string }> }>(url);
+    return data.value.map((f) => ({ id: f.id, displayName: f.displayName }));
+  }
+
+  private async graphWrite(url: string, method: "POST" | "PATCH", body: unknown): Promise<void> {
+    const response = await fetch(url, {
+      method,
+      headers: { Authorization: this.token, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) {
+      throw new Error(`Graph API error: ${response.statusText}`);
+    }
+  }
+
+  async moveEmail(itemId: string, folderId: string): Promise<void> {
+    const url = `${GRAPH_BASE}/me/messages/${encodeURIComponent(itemId)}/move`;
+    await this.graphWrite(url, "POST", { destinationId: folderId });
+  }
+
+  async applyCategories(itemId: string, categories: string[]): Promise<void> {
+    const url = `${GRAPH_BASE}/me/messages/${encodeURIComponent(itemId)}`;
+    await this.graphWrite(url, "PATCH", { categories });
+  }
 }
 
 // ─── UnavailableMailboxAdapter ────────────────────────────────────────────────
@@ -466,6 +546,18 @@ export class UnavailableMailboxAdapter implements MailboxAdapter {
 
   async listCalendarEvents(): Promise<CalendarEvent[]> {
     throw new Error(CONNECT_ACCOUNT_MESSAGE);
+  }
+
+  async listFolders(): Promise<MailFolder[]> {
+    throw new Error(CONNECT_ACCOUNT_MESSAGE);
+  }
+
+  async moveEmail(): Promise<void> {
+    throw new Error(CONNECT_ACCOUNT_MESSAGE);
+  }
+
+  async applyCategories(itemId: string, categories: string[]): Promise<void> {
+    return applyCategoriesToCurrentItem(itemId, categories);
   }
 }
 

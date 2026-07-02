@@ -13,7 +13,10 @@ import { debugLog } from "./debug";
 // required so the token request includes a scope beyond openid/profile/email.
 // Calendars.Read enables read-only calendar grounding (GET /me/calendarView) —
 // see docs/superpowers/plans/2026-07-02-gap-1-grounding-calendar-attachments.md.
-const GRAPH_SCOPES = ["Mail.Read", "User.Read", "Calendars.Read"];
+// Mail.ReadWrite elevates mailbox access for triage: moving a message between
+// folders and writing categories both require write access — see
+// docs/superpowers/plans/2026-07-02-gap-4-triage-auto-categorization.md.
+const GRAPH_SCOPES = ["Mail.Read", "Mail.ReadWrite", "User.Read", "Calendars.Read"];
 
 // `common` supports work/school and personal accounts. A multi-tenant app
 // registration means one registration serves every tenant.

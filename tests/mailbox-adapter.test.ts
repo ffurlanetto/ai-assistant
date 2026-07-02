@@ -1,23 +1,32 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { OfficeJsAdapter, GraphAdapter, detectAdapter, connectGraphAdapter } from '../src/taskpane/mailbox-adapter';
-import { getGraphTokenSilent, getGraphTokenInteractive, isNaaSupported } from '../src/taskpane/office-auth';
-import type { AddinSettings } from '../src/taskpane/settings';
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import {
+  OfficeJsAdapter,
+  GraphAdapter,
+  detectAdapter,
+  connectGraphAdapter,
+} from "../src/taskpane/mailbox-adapter";
+import {
+  getGraphTokenSilent,
+  getGraphTokenInteractive,
+  isNaaSupported,
+} from "../src/taskpane/office-auth";
+import type { AddinSettings } from "../src/taskpane/settings";
 
-vi.mock('../src/taskpane/office-auth', () => ({
+vi.mock("../src/taskpane/office-auth", () => ({
   getGraphTokenSilent: vi.fn(),
   getGraphTokenInteractive: vi.fn(),
   isNaaSupported: vi.fn(() => true),
 }));
 
 // Mutable mock so tests can simulate a hardcoded GRAPH_CLIENT_ID default.
-const configMock = vi.hoisted(() => ({ GRAPH_CLIENT_ID: '' }));
-vi.mock('../src/taskpane/config', () => configMock);
+const configMock = vi.hoisted(() => ({ GRAPH_CLIENT_ID: "" }));
+vi.mock("../src/taskpane/config", () => configMock);
 
 const BASE_SETTINGS: AddinSettings = {
-  baseUrl: 'https://api.openai.com/v1',
-  apiKey: 'sk-test',
-  model: 'gpt-4o-mini',
-  graphClientId: '',
+  baseUrl: "https://api.openai.com/v1",
+  apiKey: "sk-test",
+  model: "gpt-4o-mini",
+  graphClientId: "",
 };
 
 const SOAP = "http://schemas.xmlsoap.org/soap/envelope/";
@@ -25,8 +34,19 @@ const TNS = "http://schemas.microsoft.com/exchange/services/2006/types";
 const MNS = "http://schemas.microsoft.com/exchange/services/2006/messages";
 
 // Helper: build XML matching real EWS server response
-function makeFindItemResponse(items: Array<{ id: string; subject: string; from: string; received: string; isRead: boolean; body: string }>): string {
-  const itemsXml = items.map(item => `
+function makeFindItemResponse(
+  items: Array<{
+    id: string;
+    subject: string;
+    from: string;
+    received: string;
+    isRead: boolean;
+    body: string;
+  }>
+): string {
+  const itemsXml = items
+    .map(
+      (item) => `
         <t:Message>
           <t:ItemId Id="${item.id}" ChangeKey="CK1"/>
           <t:Subject>${item.subject}</t:Subject>
@@ -34,7 +54,9 @@ function makeFindItemResponse(items: Array<{ id: string; subject: string; from: 
           <t:From><t:Mailbox><t:EmailAddress>${item.from}</t:EmailAddress></t:Mailbox></t:From>
           <t:IsRead>${item.isRead}</t:IsRead>
           <t:Body BodyType="Text">${item.body}</t:Body>
-        </t:Message>`).join('');
+        </t:Message>`
+    )
+    .join("");
   return `<?xml version="1.0" encoding="utf-8"?>
 <soap:Envelope xmlns:soap="${SOAP}" xmlns:t="${TNS}" xmlns:m="${MNS}">
    <soap:Header><t:RequestServerVersion Version="Exchange2013"/></soap:Header>
@@ -72,183 +94,215 @@ function makeGetItemResponse(body: string): string {
 </soap:Envelope>`;
 }
 
-describe('OfficeJsAdapter', () => {
+describe("OfficeJsAdapter", () => {
   let adapter: OfficeJsAdapter;
 
   beforeEach(() => {
     vi.clearAllMocks();
     adapter = new OfficeJsAdapter();
-     });
+  });
 
-  it('OfficeJsAdapter_Type_IsOfficejs', () => {
-    expect(adapter.type).toBe('officejs');
-     });
+  it("OfficeJsAdapter_Type_IsOfficejs", () => {
+    expect(adapter.type).toBe("officejs");
+  });
 
-  it('ListEmails_WithTodayFilter_SendsEwsRequestAndReturnsEmailSummaries', async () => {
-    const xml = makeFindItemResponse([{
-      id: 'msg1',
-      subject: 'Hello',
-      from: 'alice@example.com',
-      received: '2026-06-30T09:00:00Z',
-      isRead: false,
-      body: 'Body text here',
-         }]);
+  it("ListEmails_WithTodayFilter_SendsEwsRequestAndReturnsEmailSummaries", async () => {
+    const xml = makeFindItemResponse([
+      {
+        id: "msg1",
+        subject: "Hello",
+        from: "alice@example.com",
+        received: "2026-06-30T09:00:00Z",
+        isRead: false,
+        body: "Body text here",
+      },
+    ]);
     vi.mocked(Office.context.mailbox.makeEwsRequestAsync).mockImplementation(
-        (_: unknown, cb: (r: { status: string; value: string }) => void) => {
-        cb({ status: 'succeeded', value: xml });
-           }
-          );
+      (_: unknown, cb: (r: { status: string; value: string }) => void) => {
+        cb({ status: "succeeded", value: xml });
+      }
+    );
 
-    const results = await adapter.listEmails('today');
+    const results = await adapter.listEmails("today");
 
     expect(results).toHaveLength(1);
-    expect(results[0].id).toBe('msg1');
-    expect(results[0].subject).toBe('Hello');
-    expect(results[0].from).toBe('alice@example.com');
+    expect(results[0].id).toBe("msg1");
+    expect(results[0].subject).toBe("Hello");
+    expect(results[0].from).toBe("alice@example.com");
     expect(results[0].isRead).toBe(false);
-    expect(results[0].preview).toBe('Body text here');
-     });
+    expect(results[0].preview).toBe("Body text here");
+  });
 
-  it('ListEmails_WhenEwsFails_ThrowsError', async () => {
+  it("ListEmails_WhenEwsFails_ThrowsError", async () => {
     vi.mocked(Office.context.mailbox.makeEwsRequestAsync).mockImplementation(
-        (_: unknown, cb: (r: { status: string; error: { message: string } }) => void) => {
-        cb({ status: 'failed', error: { message: 'EWS error' } });
-           }
-          );
-    await expect(adapter.listEmails('today')).rejects.toThrow('EWS error');
-     });
+      (_: unknown, cb: (r: { status: string; error: { message: string } }) => void) => {
+        cb({ status: "failed", error: { message: "EWS error" } });
+      }
+    );
+    await expect(adapter.listEmails("today")).rejects.toThrow("EWS error");
+  });
 
-  it('SearchEmails_WithQuery_SendsQueryStringAndReturnsResults', async () => {
-    const xml = makeFindItemResponse([{
-      id: 'msg2',
-      subject: 'Budget Q3',
-      from: 'bob@example.com',
-      received: '2026-06-29T14:00:00Z',
-      isRead: true,
-      body: 'Please review the budget',
-         }]);
+  it("SearchEmails_WithQuery_SendsQueryStringAndReturnsResults", async () => {
+    const xml = makeFindItemResponse([
+      {
+        id: "msg2",
+        subject: "Budget Q3",
+        from: "bob@example.com",
+        received: "2026-06-29T14:00:00Z",
+        isRead: true,
+        body: "Please review the budget",
+      },
+    ]);
     vi.mocked(Office.context.mailbox.makeEwsRequestAsync).mockImplementation(
-        (_: unknown, cb: (r: { status: string; value: string }) => void) => {
-        cb({ status: 'succeeded', value: xml });
-           }
-          );
+      (_: unknown, cb: (r: { status: string; value: string }) => void) => {
+        cb({ status: "succeeded", value: xml });
+      }
+    );
 
-    const results = await adapter.searchEmails({ query: 'budget' });
+    const results = await adapter.searchEmails({ query: "budget" });
 
     expect(results).toHaveLength(1);
-    expect(results[0].subject).toBe('Budget Q3');
-     });
+    expect(results[0].subject).toBe("Budget Q3");
+  });
 
-  it('GetEmailBody_WithItemId_SendsGetItemAndReturnsBody', async () => {
-    const xml = makeGetItemResponse('Full body text of the email');
+  it("GetEmailBody_WithItemId_SendsGetItemAndReturnsBody", async () => {
+    const xml = makeGetItemResponse("Full body text of the email");
     vi.mocked(Office.context.mailbox.makeEwsRequestAsync).mockImplementation(
-        (_: unknown, cb: (r: { status: string; value: string }) => void) => {
-        cb({ status: 'succeeded', value: xml });
-           }
-          );
+      (_: unknown, cb: (r: { status: string; value: string }) => void) => {
+        cb({ status: "succeeded", value: xml });
+      }
+    );
 
-    const body = await adapter.getEmailBody('msg1');
+    const body = await adapter.getEmailBody("msg1");
 
-    expect(body).toBe('Full body text of the email');
-     });
+    expect(body).toBe("Full body text of the email");
+  });
 
-  it('DraftNewEmail_CallsDisplayNewMessageForm', async () => {
-    await adapter.draftNewEmail('to@example.com', 'Subject', 'Body');
+  it("DraftNewEmail_CallsDisplayNewMessageForm", async () => {
+    await adapter.draftNewEmail("to@example.com", "Subject", "Body");
     expect(Office.context.mailbox.displayNewMessageForm).toHaveBeenCalledWith(
-        expect.objectContaining({ toRecipients: ['to@example.com'], subject: 'Subject' })
-          );
-     });
+      expect.objectContaining({ toRecipients: ["to@example.com"], subject: "Subject" })
+    );
+  });
 
-  it('ReplyToEmail_CallsDisplayReplyForm', async () => {
-    await adapter.replyToEmail('msg1', 'My reply text');
+  it("ReplyToEmail_CallsDisplayReplyForm", async () => {
+    await adapter.replyToEmail("msg1", "My reply text");
     expect(Office.context.mailbox.item.displayReplyForm).toHaveBeenCalledWith(
-        expect.objectContaining({ htmlBody: expect.stringContaining('My reply text') })
-          );
-       });
+      expect.objectContaining({ htmlBody: expect.stringContaining("My reply text") })
+    );
+  });
 
-  it('ListCalendarEvents_ThrowsGraphRequiredMessage', async () => {
-    await expect(adapter.listCalendarEvents('2026-07-01', '2026-07-08')).rejects.toThrow(
+  it("ListCalendarEvents_ThrowsGraphRequiredMessage", async () => {
+    await expect(adapter.listCalendarEvents("2026-07-01", "2026-07-08")).rejects.toThrow(
       /Calendar requires Graph/i
+    );
+  });
+
+  it("ListFolders_ThrowsGraphRequiredMessage", async () => {
+    await expect(adapter.listFolders()).rejects.toThrow(/requires Graph/i);
+  });
+
+  it("MoveEmail_ThrowsGraphRequiredMessage", async () => {
+    await expect(adapter.moveEmail("msg1", "folder1")).rejects.toThrow(/requires Graph/i);
+  });
+
+  it("ApplyCategories_ForCurrentItem_CallsCategoriesAddAsync", async () => {
+    vi.mocked(Office.context.mailbox.item.categories.addAsync).mockImplementation(
+      (_cats: string[], cb: (r: { status: string }) => void) => cb({ status: "succeeded" })
+    );
+    await adapter.applyCategories("msg1", ["Invoice"]);
+    expect(Office.context.mailbox.item.categories.addAsync).toHaveBeenCalledWith(
+      ["Invoice"],
+      expect.any(Function)
     );
   });
 });
 
-describe('detectAdapter', () => {
+describe("detectAdapter", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    configMock.GRAPH_CLIENT_ID = '';
+    configMock.GRAPH_CLIENT_ID = "";
     vi.mocked(isNaaSupported).mockReturnValue(true);
   });
 
-  it('DetectAdapter_WhenNoClientId_ReturnsOfficeJsAdapter', async () => {
-    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: '' });
-    expect(adapter.type).toBe('officejs');
+  it("DetectAdapter_WhenNoClientId_ReturnsOfficeJsAdapter", async () => {
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: "" });
+    expect(adapter.type).toBe("officejs");
     expect(getGraphTokenSilent).not.toHaveBeenCalled();
   });
 
-  it('DetectAdapter_WhenNaaUnsupported_ReturnsOfficeJsAdapter', async () => {
+  it("DetectAdapter_WhenNaaUnsupported_ReturnsOfficeJsAdapter", async () => {
     vi.mocked(isNaaSupported).mockReturnValue(false);
-    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: 'client-123' });
-    expect(adapter.type).toBe('officejs');
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: "client-123" });
+    expect(adapter.type).toBe("officejs");
     expect(getGraphTokenSilent).not.toHaveBeenCalled();
   });
 
-  it('DetectAdapter_WhenNaaSupportedAndSilentToken_ReturnsGraphAdapter', async () => {
-    vi.mocked(getGraphTokenSilent).mockResolvedValue('graph-token-xyz');
-    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: 'client-123' });
-    expect(adapter.type).toBe('graph');
-    expect(getGraphTokenSilent).toHaveBeenCalledWith('client-123');
+  it("DetectAdapter_WhenNaaSupportedAndSilentToken_ReturnsGraphAdapter", async () => {
+    vi.mocked(getGraphTokenSilent).mockResolvedValue("graph-token-xyz");
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: "client-123" });
+    expect(adapter.type).toBe("graph");
+    expect(getGraphTokenSilent).toHaveBeenCalledWith("client-123");
   });
 
-  it('DetectAdapter_WhenNaaSupportedAndNoToken_ReturnsUnavailableAdapter', async () => {
+  it("DetectAdapter_WhenNaaSupportedAndNoToken_ReturnsUnavailableAdapter", async () => {
     vi.mocked(getGraphTokenSilent).mockResolvedValue(null);
-    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: 'client-123' });
-    expect(adapter.type).toBe('unavailable');
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: "client-123" });
+    expect(adapter.type).toBe("unavailable");
   });
 
-  it('DetectAdapter_WhenSettingsOverridePresent_TakesPrecedenceOverHardcoded', async () => {
-    configMock.GRAPH_CLIENT_ID = 'hardcoded-app-id';
-    vi.mocked(getGraphTokenSilent).mockResolvedValue('graph-token-xyz');
-    await detectAdapter({ ...BASE_SETTINGS, graphClientId: 'override-id' });
-    expect(getGraphTokenSilent).toHaveBeenCalledWith('override-id');
+  it("DetectAdapter_WhenSettingsOverridePresent_TakesPrecedenceOverHardcoded", async () => {
+    configMock.GRAPH_CLIENT_ID = "hardcoded-app-id";
+    vi.mocked(getGraphTokenSilent).mockResolvedValue("graph-token-xyz");
+    await detectAdapter({ ...BASE_SETTINGS, graphClientId: "override-id" });
+    expect(getGraphTokenSilent).toHaveBeenCalledWith("override-id");
   });
 });
 
-describe('connectGraphAdapter', () => {
+describe("connectGraphAdapter", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    configMock.GRAPH_CLIENT_ID = '';
+    configMock.GRAPH_CLIENT_ID = "";
   });
 
-  it('ConnectGraphAdapter_WhenInteractiveToken_ReturnsGraphAdapter', async () => {
-    vi.mocked(getGraphTokenInteractive).mockResolvedValue('graph-token-xyz');
-    const adapter = await connectGraphAdapter({ ...BASE_SETTINGS, graphClientId: 'client-123' });
-    expect(adapter.type).toBe('graph');
-    expect(getGraphTokenInteractive).toHaveBeenCalledWith('client-123');
+  it("ConnectGraphAdapter_WhenInteractiveToken_ReturnsGraphAdapter", async () => {
+    vi.mocked(getGraphTokenInteractive).mockResolvedValue("graph-token-xyz");
+    const adapter = await connectGraphAdapter({ ...BASE_SETTINGS, graphClientId: "client-123" });
+    expect(adapter.type).toBe("graph");
+    expect(getGraphTokenInteractive).toHaveBeenCalledWith("client-123");
   });
 
-  it('ConnectGraphAdapter_WhenInteractiveFails_ReturnsUnavailableAdapter', async () => {
+  it("ConnectGraphAdapter_WhenInteractiveFails_ReturnsUnavailableAdapter", async () => {
     vi.mocked(getGraphTokenInteractive).mockResolvedValue(null);
-    const adapter = await connectGraphAdapter({ ...BASE_SETTINGS, graphClientId: 'client-123' });
-    expect(adapter.type).toBe('unavailable');
+    const adapter = await connectGraphAdapter({ ...BASE_SETTINGS, graphClientId: "client-123" });
+    expect(adapter.type).toBe("unavailable");
   });
 });
 
-function makeGraphMessagesResponse(items: Array<{ id: string; subject: string; fromAddress: string; received: string; isRead: boolean; body: string }>) {
+function makeGraphMessagesResponse(
+  items: Array<{
+    id: string;
+    subject: string;
+    fromAddress: string;
+    received: string;
+    isRead: boolean;
+    body: string;
+  }>
+) {
   return {
-    value: items.map(item => ({
+    value: items.map((item) => ({
       id: item.id,
       subject: item.subject,
-      from: { emailAddress: { name: 'Sender', address: item.fromAddress } },
+      from: { emailAddress: { name: "Sender", address: item.fromAddress } },
       receivedDateTime: item.received,
       isRead: item.isRead,
-      body: { contentType: 'Text', content: item.body },
+      body: { contentType: "Text", content: item.body },
     })),
   };
 }
 
-describe('GraphAdapter', () => {
-  const TOKEN = 'Bearer graph-token-123';
+describe("GraphAdapter", () => {
+  const TOKEN = "Bearer graph-token-123";
   let adapter: GraphAdapter;
 
   beforeEach(() => {
@@ -256,163 +310,256 @@ describe('GraphAdapter', () => {
     adapter = new GraphAdapter(TOKEN);
   });
 
-  it('GraphAdapter_Type_IsGraph', () => {
-    expect(adapter.type).toBe('graph');
+  it("GraphAdapter_Type_IsGraph", () => {
+    expect(adapter.type).toBe("graph");
   });
 
-  it('ListEmails_WithTodayFilter_CallsGraphWithDateFilter', async () => {
+  it("ListEmails_WithTodayFilter_CallsGraphWithDateFilter", async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => makeGraphMessagesResponse([{
-        id: 'gm1',
-        subject: 'Graph email',
-        fromAddress: 'carol@example.com',
-        received: '2026-06-30T08:00:00Z',
-        isRead: true,
-        body: 'Graph body text',
-      }]),
+      json: async () =>
+        makeGraphMessagesResponse([
+          {
+            id: "gm1",
+            subject: "Graph email",
+            fromAddress: "carol@example.com",
+            received: "2026-06-30T08:00:00Z",
+            isRead: true,
+            body: "Graph body text",
+          },
+        ]),
     });
 
-    const results = await adapter.listEmails('today');
+    const results = await adapter.listEmails("today");
 
     expect(results).toHaveLength(1);
-    expect(results[0].id).toBe('gm1');
-    expect(results[0].subject).toBe('Graph email');
-    expect(results[0].from).toBe('carol@example.com');
+    expect(results[0].id).toBe("gm1");
+    expect(results[0].subject).toBe("Graph email");
+    expect(results[0].from).toBe("carol@example.com");
     const url = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
-    expect(url).toContain('graph.microsoft.com');
-    expect(url).toContain('receivedDateTime');
+    expect(url).toContain("graph.microsoft.com");
+    expect(url).toContain("receivedDateTime");
   });
 
-  it('SearchEmails_WithQuery_CallsGraphSearchEndpoint', async () => {
+  it("SearchEmails_WithQuery_CallsGraphSearchEndpoint", async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => makeGraphMessagesResponse([]),
     });
 
-    await adapter.searchEmails({ query: 'budget' });
+    await adapter.searchEmails({ query: "budget" });
 
     const url = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
-    expect(url).toContain('search=');
+    expect(url).toContain("search=");
     // Graph /me/messages returns 400 if $search is combined with $orderby/$filter.
-    expect(url).not.toContain('orderby');
-    expect(url).not.toContain('filter');
+    expect(url).not.toContain("orderby");
+    expect(url).not.toContain("filter");
   });
 
-  it('SearchEmails_WithQueryAndSender_FoldsSenderIntoSearchNotFilter', async () => {
+  it("SearchEmails_WithQueryAndSender_FoldsSenderIntoSearchNotFilter", async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => makeGraphMessagesResponse([]),
     });
 
-    await adapter.searchEmails({ query: 'budget', from: 'bob@example.com' });
+    await adapter.searchEmails({ query: "budget", from: "bob@example.com" });
 
     const decoded = decodeURIComponent(
       (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0] as string
     );
-    expect(decoded).toContain('$search=');
-    expect(decoded).toContain('from:bob@example.com');
-    expect(decoded).not.toContain('$filter');
-    expect(decoded).not.toContain('$orderby');
+    expect(decoded).toContain("$search=");
+    expect(decoded).toContain("from:bob@example.com");
+    expect(decoded).not.toContain("$filter");
+    expect(decoded).not.toContain("$orderby");
   });
 
-  it('SearchEmails_WithoutQuery_UsesFilterAndOrderby', async () => {
+  it("SearchEmails_WithoutQuery_UsesFilterAndOrderby", async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => makeGraphMessagesResponse([]),
     });
 
-    await adapter.searchEmails({ from: 'bob@example.com' });
+    await adapter.searchEmails({ from: "bob@example.com" });
 
     const decoded = decodeURIComponent(
       (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0] as string
     );
-    expect(decoded).toContain('$filter=');
-    expect(decoded).toContain('$orderby=');
-    expect(decoded).not.toContain('$search=');
+    expect(decoded).toContain("$filter=");
+    expect(decoded).toContain("$orderby=");
+    expect(decoded).not.toContain("$search=");
   });
 
-  it('GetEmailBody_WithItemId_CallsGraphMessageEndpoint', async () => {
+  it("GetEmailBody_WithItemId_CallsGraphMessageEndpoint", async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ body: { contentType: 'Text', content: 'Full email body' } }),
+      json: async () => ({ body: { contentType: "Text", content: "Full email body" } }),
     });
 
-    const body = await adapter.getEmailBody('gm1');
+    const body = await adapter.getEmailBody("gm1");
 
-    expect(body).toBe('Full email body');
+    expect(body).toBe("Full email body");
     const url = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
-    expect(url).toContain('/me/messages/gm1');
+    expect(url).toContain("/me/messages/gm1");
   });
 
-  it('ListEmails_WhenGraphReturnsError_ThrowsError', async () => {
-    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 401, statusText: 'Unauthorized' });
-    await expect(adapter.listEmails('today')).rejects.toThrow('Graph API error: Unauthorized');
+  it("ListEmails_WhenGraphReturnsError_ThrowsError", async () => {
+    global.fetch = vi
+      .fn()
+      .mockResolvedValue({ ok: false, status: 401, statusText: "Unauthorized" });
+    await expect(adapter.listEmails("today")).rejects.toThrow("Graph API error: Unauthorized");
   });
 
-  it('ListCalendarEvents_WithDateRange_CallsCalendarViewAndReturnsEvents', async () => {
+  it("ListCalendarEvents_WithDateRange_CallsCalendarViewAndReturnsEvents", async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
         value: [
           {
-            id: 'evt1',
-            subject: 'Team sync',
-            start: { dateTime: '2026-07-03T09:00:00.0000000', timeZone: 'UTC' },
-            end: { dateTime: '2026-07-03T09:30:00.0000000', timeZone: 'UTC' },
-            organizer: { emailAddress: { name: 'Alice', address: 'alice@example.com' } },
-            location: { displayName: 'Room 42' },
+            id: "evt1",
+            subject: "Team sync",
+            start: { dateTime: "2026-07-03T09:00:00.0000000", timeZone: "UTC" },
+            end: { dateTime: "2026-07-03T09:30:00.0000000", timeZone: "UTC" },
+            organizer: { emailAddress: { name: "Alice", address: "alice@example.com" } },
+            location: { displayName: "Room 42" },
           },
         ],
       }),
     });
 
-    const events = await adapter.listCalendarEvents('2026-07-01', '2026-07-08');
+    const events = await adapter.listCalendarEvents("2026-07-01", "2026-07-08");
 
     expect(events).toHaveLength(1);
     expect(events[0]).toEqual({
-      id: 'evt1',
-      subject: 'Team sync',
-      start: '2026-07-03T09:00:00.0000000',
-      end: '2026-07-03T09:30:00.0000000',
-      organizer: 'alice@example.com',
-      location: 'Room 42',
+      id: "evt1",
+      subject: "Team sync",
+      start: "2026-07-03T09:00:00.0000000",
+      end: "2026-07-03T09:30:00.0000000",
+      organizer: "alice@example.com",
+      location: "Room 42",
     });
     const url = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
-    expect(url).toContain('/me/calendarView');
-    expect(url).toContain('startDateTime=2026-07-01');
-    expect(url).toContain('endDateTime=2026-07-08');
-    expect(url).toContain('%24orderby=start%2FdateTime');
+    expect(url).toContain("/me/calendarView");
+    expect(url).toContain("startDateTime=2026-07-01");
+    expect(url).toContain("endDateTime=2026-07-08");
+    expect(url).toContain("%24orderby=start%2FdateTime");
   });
 
-  it('ListCalendarEvents_WhenGraphReturnsError_ThrowsError', async () => {
-    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 403, statusText: 'Forbidden' });
-    await expect(adapter.listCalendarEvents('2026-07-01', '2026-07-08')).rejects.toThrow(
-      'Graph API error: Forbidden'
+  it("ListCalendarEvents_WhenGraphReturnsError_ThrowsError", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 403, statusText: "Forbidden" });
+    await expect(adapter.listCalendarEvents("2026-07-01", "2026-07-08")).rejects.toThrow(
+      "Graph API error: Forbidden"
+    );
+  });
+
+  it("ListFolders_CallsMailFoldersEndpointAndReturnsFolders", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        value: [
+          { id: "folder1", displayName: "Finance" },
+          { id: "folder2", displayName: "Newsletters" },
+        ],
+      }),
+    });
+
+    const folders = await adapter.listFolders();
+
+    expect(folders).toEqual([
+      { id: "folder1", displayName: "Finance" },
+      { id: "folder2", displayName: "Newsletters" },
+    ]);
+    const url = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
+    expect(url).toContain("/me/mailFolders");
+  });
+
+  it("MoveEmail_PostsToMoveEndpointWithDestinationId", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+
+    await adapter.moveEmail("gm1", "folder1");
+
+    const [url, init] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0] as [
+      string,
+      { method: string; body: string },
+    ];
+    expect(url).toContain("/me/messages/gm1/move");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body)).toEqual({ destinationId: "folder1" });
+  });
+
+  it("MoveEmail_WhenGraphReturnsError_ThrowsError", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 404, statusText: "Not Found" });
+    await expect(adapter.moveEmail("gm1", "folder1")).rejects.toThrow("Graph API error: Not Found");
+  });
+
+  it("ApplyCategories_PatchesMessageEndpointWithCategories", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+
+    await adapter.applyCategories("gm1", ["Invoice", "Finance"]);
+
+    const [url, init] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0] as [
+      string,
+      { method: string; body: string },
+    ];
+    expect(url).toContain("/me/messages/gm1");
+    expect(init.method).toBe("PATCH");
+    expect(JSON.parse(init.body)).toEqual({ categories: ["Invoice", "Finance"] });
+  });
+
+  it("ApplyCategories_WhenGraphReturnsError_ThrowsError", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 400, statusText: "Bad Request" });
+    await expect(adapter.applyCategories("gm1", ["Invoice"])).rejects.toThrow(
+      "Graph API error: Bad Request"
     );
   });
 });
 
-describe('UnavailableMailboxAdapter', () => {
-  it('ListEmails_WhenAccountNotConnected_ThrowsConnectMessage', async () => {
+describe("UnavailableMailboxAdapter", () => {
+  it("ListEmails_WhenAccountNotConnected_ThrowsConnectMessage", async () => {
     vi.mocked(isNaaSupported).mockReturnValue(true);
     vi.mocked(getGraphTokenSilent).mockResolvedValue(null);
-    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: 'client-123' });
-    await expect(adapter.listEmails('unread')).rejects.toThrow(/connect/i);
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: "client-123" });
+    await expect(adapter.listEmails("unread")).rejects.toThrow(/connect/i);
   });
 
-  it('DraftNewEmail_WhenAccountNotConnected_StillOpensComposeViaOfficeJs', async () => {
+  it("DraftNewEmail_WhenAccountNotConnected_StillOpensComposeViaOfficeJs", async () => {
     vi.mocked(isNaaSupported).mockReturnValue(true);
     vi.mocked(getGraphTokenSilent).mockResolvedValue(null);
-    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: 'client-123' });
-    await adapter.draftNewEmail('to@example.com', 'Subject', 'Body');
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: "client-123" });
+    await adapter.draftNewEmail("to@example.com", "Subject", "Body");
     expect(Office.context.mailbox.displayNewMessageForm).toHaveBeenCalled();
   });
 
-  it('ListCalendarEvents_WhenAccountNotConnected_ThrowsConnectMessage', async () => {
+  it("ListCalendarEvents_WhenAccountNotConnected_ThrowsConnectMessage", async () => {
     vi.mocked(isNaaSupported).mockReturnValue(true);
     vi.mocked(getGraphTokenSilent).mockResolvedValue(null);
-    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: 'client-123' });
-    await expect(adapter.listCalendarEvents('2026-07-01', '2026-07-08')).rejects.toThrow(/connect/i);
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: "client-123" });
+    await expect(adapter.listCalendarEvents("2026-07-01", "2026-07-08")).rejects.toThrow(
+      /connect/i
+    );
+  });
+
+  it("ListFolders_WhenAccountNotConnected_ThrowsConnectMessage", async () => {
+    vi.mocked(isNaaSupported).mockReturnValue(true);
+    vi.mocked(getGraphTokenSilent).mockResolvedValue(null);
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: "client-123" });
+    await expect(adapter.listFolders()).rejects.toThrow(/connect/i);
+  });
+
+  it("MoveEmail_WhenAccountNotConnected_ThrowsConnectMessage", async () => {
+    vi.mocked(isNaaSupported).mockReturnValue(true);
+    vi.mocked(getGraphTokenSilent).mockResolvedValue(null);
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: "client-123" });
+    await expect(adapter.moveEmail("msg1", "folder1")).rejects.toThrow(/connect/i);
+  });
+
+  it("ApplyCategories_WhenAccountNotConnected_StillAppliesViaOfficeJsForCurrentItem", async () => {
+    vi.mocked(isNaaSupported).mockReturnValue(true);
+    vi.mocked(getGraphTokenSilent).mockResolvedValue(null);
+    vi.mocked(Office.context.mailbox.item.categories.addAsync).mockImplementation(
+      (_cats: string[], cb: (r: { status: string }) => void) => cb({ status: "succeeded" })
+    );
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: "client-123" });
+    await adapter.applyCategories("msg1", ["Invoice"]);
+    expect(Office.context.mailbox.item.categories.addAsync).toHaveBeenCalled();
   });
 });
