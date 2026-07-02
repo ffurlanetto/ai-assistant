@@ -1,0 +1,353 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { classifyEmail, runTriage, confirmBatchAction } from "../src/taskpane/triage";
+import type { Rule } from "../src/taskpane/triage-rules";
+import type { MailboxAdapter, EmailSummary } from "../src/taskpane/mailbox-adapter";
+import type { AddinSettings } from "../src/taskpane/settings";
+
+vi.mock("../src/taskpane/ai-client", () => ({
+  sendChat: vi.fn(),
+}));
+
+import { sendChat } from "../src/taskpane/ai-client";
+
+const SETTINGS: AddinSettings = {
+  baseUrl: "https://api.openai.com/v1",
+  apiKey: "sk-test",
+  model: "gpt-4o-mini",
+  graphClientId: "",
+};
+
+const INVOICE_RULE: Rule = {
+  id: "rule-invoice",
+  name: "Vendor invoices",
+  when: "Email is a vendor invoice or billing statement",
+  action: { folder: "Finance", categories: ["Invoice"] },
+};
+
+const NEWSLETTER_RULE: Rule = {
+  id: "rule-newsletter",
+  name: "Newsletters",
+  when: "Email is a marketing newsletter",
+  action: { categories: ["Newsletter"] },
+};
+
+const EMAIL: EmailSummary = {
+  id: "msg1",
+  subject: "Invoice #4471 from Acme Corp",
+  from: "billing@acme.example",
+  receivedAt: "2026-07-01T09:00:00Z",
+  isRead: false,
+  preview: "Please find attached your invoice.",
+};
+
+function makeMockAdapter(overrides: Partial<MailboxAdapter> = {}): MailboxAdapter {
+  return {
+    type: "graph",
+    listEmails: vi.fn().mockResolvedValue([]),
+    searchEmails: vi.fn().mockResolvedValue([]),
+    getEmailBody: vi.fn().mockResolvedValue(""),
+    draftNewEmail: vi.fn().mockResolvedValue(undefined),
+    replyToEmail: vi.fn().mockResolvedValue(undefined),
+    listCalendarEvents: vi.fn().mockResolvedValue([]),
+    listFolders: vi.fn().mockResolvedValue([{ id: "folder-finance", displayName: "Finance" }]),
+    moveEmail: vi.fn().mockResolvedValue(undefined),
+    applyCategories: vi.fn().mockResolvedValue(undefined),
+    ...overrides,
+  };
+}
+
+describe("classifyEmail", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("ClassifyEmail_WithNoRules_ReturnsNullWithoutCallingLlm", async () => {
+    const result = await classifyEmail(EMAIL, [], SETTINGS);
+    expect(result).toBeNull();
+    expect(sendChat).not.toHaveBeenCalled();
+  });
+
+  it("ClassifyEmail_WhenLlmMatchesARule_ReturnsRulesOwnAction", async () => {
+    vi.mocked(sendChat).mockResolvedValue({
+      content: JSON.stringify({ ruleId: "rule-invoice" }),
+      tool_calls: null,
+    });
+
+    const result = await classifyEmail(EMAIL, [INVOICE_RULE, NEWSLETTER_RULE], SETTINGS);
+
+    expect(result).toEqual({ ruleId: "rule-invoice", folder: "Finance", categories: ["Invoice"] });
+  });
+
+  it("ClassifyEmail_WhenLlmFindsNoMatch_ReturnsNull", async () => {
+    vi.mocked(sendChat).mockResolvedValue({
+      content: JSON.stringify({ ruleId: null }),
+      tool_calls: null,
+    });
+
+    const result = await classifyEmail(EMAIL, [INVOICE_RULE], SETTINGS);
+
+    expect(result).toBeNull();
+  });
+
+  it("ClassifyEmail_WithJsonWrappedInCodeFence_ParsesCorrectly", async () => {
+    vi.mocked(sendChat).mockResolvedValue({
+      content: "```json\n" + JSON.stringify({ ruleId: "rule-invoice" }) + "\n```",
+      tool_calls: null,
+    });
+
+    const result = await classifyEmail(EMAIL, [INVOICE_RULE], SETTINGS);
+
+    expect(result?.ruleId).toBe("rule-invoice");
+  });
+
+  it("ClassifyEmail_WithInvalidJson_ThrowsClearError", async () => {
+    vi.mocked(sendChat).mockResolvedValue({ content: "Sorry, I cannot help.", tool_calls: null });
+
+    await expect(classifyEmail(EMAIL, [INVOICE_RULE], SETTINGS)).rejects.toThrow(
+      /could not parse the triage classification/i
+    );
+  });
+
+  it("ClassifyEmail_WithMissingRuleIdField_ThrowsClearError", async () => {
+    vi.mocked(sendChat).mockResolvedValue({
+      content: JSON.stringify({ foo: "bar" }),
+      tool_calls: null,
+    });
+
+    await expect(classifyEmail(EMAIL, [INVOICE_RULE], SETTINGS)).rejects.toThrow(
+      /could not parse the triage classification/i
+    );
+  });
+
+  it("ClassifyEmail_WhenModelHallucinatesUnknownRuleId_ReturnsNullRatherThanTrustingIt", async () => {
+    vi.mocked(sendChat).mockResolvedValue({
+      content: JSON.stringify({ ruleId: "rule-does-not-exist" }),
+      tool_calls: null,
+    });
+
+    const result = await classifyEmail(EMAIL, [INVOICE_RULE], SETTINGS);
+
+    expect(result).toBeNull();
+  });
+
+  it("ClassifyEmail_IgnoresModelSuppliedFolderAndCategories_UsesRuleActionOnly", async () => {
+    // Even if a malicious/confused model response includes its own folder/categories,
+    // only the matched rule's own action fields must ever be used.
+    vi.mocked(sendChat).mockResolvedValue({
+      content: JSON.stringify({
+        ruleId: "rule-invoice",
+        folder: "Attacker Controlled Folder",
+        categories: ["Malicious"],
+      }),
+      tool_calls: null,
+    });
+
+    const result = await classifyEmail(EMAIL, [INVOICE_RULE], SETTINGS);
+
+    expect(result).toEqual({ ruleId: "rule-invoice", folder: "Finance", categories: ["Invoice"] });
+  });
+});
+
+describe("runTriage", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("RunTriage_InReviewMode_ReturnsProposalsWithoutApplyingAnything", async () => {
+    vi.mocked(sendChat).mockResolvedValue({
+      content: JSON.stringify({ ruleId: "rule-invoice" }),
+      tool_calls: null,
+    });
+    const adapter = makeMockAdapter();
+
+    const result = await runTriage([EMAIL], [INVOICE_RULE], SETTINGS, adapter, {
+      autoApply: false,
+    });
+
+    expect(result.proposals).toHaveLength(1);
+    expect(result.proposals[0]).toMatchObject({
+      itemId: "msg1",
+      ruleId: "rule-invoice",
+      ruleName: "Vendor invoices",
+      folder: "Finance",
+      categories: ["Invoice"],
+    });
+    expect(result.applied).toEqual([]);
+    expect(result.cancelled).toBe(false);
+    expect(adapter.moveEmail).not.toHaveBeenCalled();
+    expect(adapter.applyCategories).not.toHaveBeenCalled();
+  });
+
+  it("RunTriage_WithAutoApplyAndUserConfirms_AppliesCategoriesAndMove", async () => {
+    vi.mocked(sendChat).mockResolvedValue({
+      content: JSON.stringify({ ruleId: "rule-invoice" }),
+      tool_calls: null,
+    });
+    const adapter = makeMockAdapter();
+    const confirm = vi.fn().mockResolvedValue(true);
+
+    const result = await runTriage([EMAIL], [INVOICE_RULE], SETTINGS, adapter, {
+      autoApply: true,
+      confirm,
+    });
+
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("1 email"));
+    expect(adapter.applyCategories).toHaveBeenCalledWith("msg1", ["Invoice"]);
+    expect(adapter.listFolders).toHaveBeenCalled();
+    expect(adapter.moveEmail).toHaveBeenCalledWith("msg1", "folder-finance");
+    expect(result.applied).toHaveLength(1);
+    expect(result.cancelled).toBe(false);
+  });
+
+  it("RunTriage_WithAutoApplyAndUserDeclines_AppliesNothing", async () => {
+    vi.mocked(sendChat).mockResolvedValue({
+      content: JSON.stringify({ ruleId: "rule-invoice" }),
+      tool_calls: null,
+    });
+    const adapter = makeMockAdapter();
+    const confirm = vi.fn().mockResolvedValue(false);
+
+    const result = await runTriage([EMAIL], [INVOICE_RULE], SETTINGS, adapter, {
+      autoApply: true,
+      confirm,
+    });
+
+    expect(adapter.applyCategories).not.toHaveBeenCalled();
+    expect(adapter.moveEmail).not.toHaveBeenCalled();
+    expect(result.applied).toEqual([]);
+    expect(result.cancelled).toBe(true);
+    expect(result.proposals).toHaveLength(1);
+  });
+
+  it("RunTriage_WithNoMatchingRule_ReturnsEmptyProposalsWithoutConfirming", async () => {
+    vi.mocked(sendChat).mockResolvedValue({
+      content: JSON.stringify({ ruleId: null }),
+      tool_calls: null,
+    });
+    const adapter = makeMockAdapter();
+    const confirm = vi.fn();
+
+    const result = await runTriage([EMAIL], [INVOICE_RULE], SETTINGS, adapter, {
+      autoApply: true,
+      confirm,
+    });
+
+    expect(result.proposals).toEqual([]);
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("RunTriage_WhenClassificationFailsForOneEmail_RecordsErrorAndContinuesBatch", async () => {
+    const secondEmail: EmailSummary = { ...EMAIL, id: "msg2", subject: "Newsletter digest" };
+    vi.mocked(sendChat)
+      .mockResolvedValueOnce({ content: "not json", tool_calls: null })
+      .mockResolvedValueOnce({
+        content: JSON.stringify({ ruleId: "rule-invoice" }),
+        tool_calls: null,
+      });
+    const adapter = makeMockAdapter();
+
+    const result = await runTriage([EMAIL, secondEmail], [INVOICE_RULE], SETTINGS, adapter, {
+      autoApply: false,
+    });
+
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0].itemId).toBe("msg1");
+    expect(result.proposals).toHaveLength(1);
+    expect(result.proposals[0].itemId).toBe("msg2");
+  });
+
+  it("RunTriage_WhenMoveFailsForOneProposal_RecordsErrorButKeepsOthersApplied", async () => {
+    const secondEmail: EmailSummary = { ...EMAIL, id: "msg2", subject: "Another invoice" };
+    vi.mocked(sendChat).mockResolvedValue({
+      content: JSON.stringify({ ruleId: "rule-invoice" }),
+      tool_calls: null,
+    });
+    const adapter = makeMockAdapter({
+      moveEmail: vi
+        .fn()
+        .mockRejectedValueOnce(new Error("Graph API error: Not Found"))
+        .mockResolvedValueOnce(undefined),
+    });
+
+    const result = await runTriage([EMAIL, secondEmail], [INVOICE_RULE], SETTINGS, adapter, {
+      autoApply: true,
+      confirm: vi.fn().mockResolvedValue(true),
+    });
+
+    expect(result.applied).toHaveLength(1);
+    expect(result.applied[0].itemId).toBe("msg2");
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0].itemId).toBe("msg1");
+  });
+});
+
+describe("confirmBatchAction", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("ConfirmBatchAction_WhenDialogFailsToOpen_ResolvesFalse", async () => {
+    vi.mocked(Office.context.ui.displayDialogAsync).mockImplementation(
+      (
+        _url: string,
+        _opts: unknown,
+        cb: (r: { status: string; error?: { code: number } }) => void
+      ) => {
+        cb({ status: "failed", error: { code: 12007 } });
+      }
+    );
+
+    const confirmed = await confirmBatchAction("Apply triage to 1 email?");
+
+    expect(confirmed).toBe(false);
+  });
+
+  it("ConfirmBatchAction_WhenDialogSendsConfirmedTrue_ResolvesTrueAndClosesDialog", async () => {
+    const close = vi.fn();
+    const handlers: Record<string, (arg: unknown) => void> = {};
+    vi.mocked(Office.context.ui.displayDialogAsync).mockImplementation(
+      (_url: string, _opts: unknown, cb: (r: { status: string; value: unknown }) => void) => {
+        cb({
+          status: "succeeded",
+          value: {
+            close,
+            addEventHandler: (eventType: string, handler: (arg: unknown) => void) => {
+              handlers[eventType] = handler;
+            },
+          },
+        });
+      }
+    );
+
+    const promise = confirmBatchAction("Apply triage to 1 email?");
+    handlers[Office.EventType.DialogMessageReceived]({
+      message: JSON.stringify({ confirmed: true }),
+    });
+
+    await expect(promise).resolves.toBe(true);
+    expect(close).toHaveBeenCalled();
+  });
+
+  it("ConfirmBatchAction_WhenDialogClosedWithoutMessage_ResolvesFalse", async () => {
+    const close = vi.fn();
+    const handlers: Record<string, (arg: unknown) => void> = {};
+    vi.mocked(Office.context.ui.displayDialogAsync).mockImplementation(
+      (_url: string, _opts: unknown, cb: (r: { status: string; value: unknown }) => void) => {
+        cb({
+          status: "succeeded",
+          value: {
+            close,
+            addEventHandler: (eventType: string, handler: (arg: unknown) => void) => {
+              handlers[eventType] = handler;
+            },
+          },
+        });
+      }
+    );
+
+    const promise = confirmBatchAction("Apply triage to 1 email?");
+    handlers[Office.EventType.DialogEventReceived]({});
+
+    await expect(promise).resolves.toBe(false);
+  });
+});
