@@ -34,6 +34,31 @@ Code → dist/ (build) → Hébergement HTTPS → Manifeste (URLs prod) → Dist
 
 ---
 
+## Renommer l'add-in
+
+Le nom « AI Assistant » vit à deux endroits distincts (voir plan
+`docs/superpowers/plans/2026-07-02-app-name-and-logo.md`) :
+
+| Périmètre | Configurable au runtime ? | Mécanisme |
+|---|---|---|
+| Nom dans l'UI du volet (en-tête, titre d'onglet) | ✅ oui | `config.json` (`appName`), lu au boot — voir la section [Configuration d'organisation](#configuration-dorganisation-configjson) |
+| Nom au niveau Outlook (ruban, bouton, fiche add-in) | ❌ non | `manifest.json` statique → script de renommage, **avant build** |
+
+Pour un renommage permanent (marque blanche, fork), lancer avant `npm run build` :
+
+```bash
+bash scripts/rename-addin.sh "Acme Mail AI"
+```
+
+Le script réécrit dans `manifest.json` : `name.short`, `name.full`,
+`description.full`, les labels de groupe du ruban, les libellés et tooltips
+des boutons — et met à jour `DEFAULT_APP_NAME` dans `src/taskpane/config.ts`
+(et `config.json` s'il existe déjà à la racine). Idempotent : relancer avec le
+même nom ne change rien ; relancer avec un nom différent réécrit proprement le
+nom précédent. Valider ensuite avec `npx office-addin-manifest validate manifest.json`.
+
+---
+
 ## Étape 1 — Build de production
 
 ```bash
