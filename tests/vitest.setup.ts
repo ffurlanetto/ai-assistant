@@ -21,6 +21,9 @@ vi.stubGlobal('Office', {
   EventType: { ItemChanged: 'olkItemSelectedChanged' },
   CoercionType: { Text: 'text', Html: 'html' },
   AsyncResultStatus: { Succeeded: 'succeeded', Failed: 'failed' },
+  MailboxEnums: {
+    AttachmentContentFormat: { Base64: 'base64', Url: 'url', Eml: 'eml', ICalendar: 'iCalendar' },
+  },
   context: {
     requirements: {
       isSetSupported: vi.fn(() => true),
@@ -38,6 +41,8 @@ vi.stubGlobal('Office', {
           addAsync: vi.fn(),
          },
         displayReplyForm: vi.fn(),
+        attachments: [],
+        getAttachmentContentAsync: vi.fn(),
        },
       userProfile: { emailAddress: 'user@example.com' },
       makeEwsRequestAsync: vi.fn(),

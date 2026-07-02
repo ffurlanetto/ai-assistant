@@ -1,5 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { readCurrentEmail, insertReplyBody, applyCategories, getEmailContext, addItemChangedHandler, removeItemChangedHandler } from '../src/taskpane/office-mail';
+import {
+  readCurrentEmail,
+  insertReplyBody,
+  applyCategories,
+  getEmailContext,
+  addItemChangedHandler,
+  removeItemChangedHandler,
+  listAttachments,
+  readAttachmentText,
+} from '../src/taskpane/office-mail';
 
 describe('readCurrentEmail', () => {
   beforeEach(() => {
@@ -117,6 +126,89 @@ describe('getEmailContext', () => {
 
     expect(result).toBeNull();
     });
+});
+
+describe('listAttachments', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    Office.context.mailbox.item.attachments = [];
+  });
+
+  it('ListAttachments_WhenAttachmentsExist_ReturnsMetadata', async () => {
+    Office.context.mailbox.item.attachments = [
+      { id: 'att1', name: 'notes.txt', contentType: 'text/plain', size: 42, isInline: false },
+      { id: 'att2', name: 'photo.png', contentType: 'image/png', size: 2048, isInline: true },
+    ];
+
+    const result = await listAttachments();
+
+    expect(result).toEqual([
+      { id: 'att1', name: 'notes.txt', contentType: 'text/plain', size: 42, isInline: false },
+      { id: 'att2', name: 'photo.png', contentType: 'image/png', size: 2048, isInline: true },
+    ]);
+  });
+
+  it('ListAttachments_WhenNoAttachments_ReturnsEmptyArray', async () => {
+    Office.context.mailbox.item.attachments = [];
+    const result = await listAttachments();
+    expect(result).toEqual([]);
+  });
+});
+
+describe('readAttachmentText', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    Office.context.mailbox.item.attachments = [];
+  });
+
+  it('ReadAttachmentText_WithTextAttachment_DecodesBase64Content', async () => {
+    Office.context.mailbox.item.attachments = [
+      { id: 'att1', name: 'notes.txt', contentType: 'text/plain', size: 11, isInline: false },
+    ];
+    const base64 = Buffer.from('Hello world', 'utf-8').toString('base64');
+    vi.mocked(Office.context.mailbox.item.getAttachmentContentAsync).mockImplementation(
+      (_id: string, cb: (r: { status: string; value: { content: string; format: string } }) => void) => {
+        cb({ status: 'succeeded', value: { content: base64, format: 'base64' } });
+      }
+    );
+
+    const text = await readAttachmentText('att1');
+
+    expect(text).toBe('Hello world');
+  });
+
+  it('ReadAttachmentText_WithImageAttachment_ReturnsMetadataWithoutContent', async () => {
+    Office.context.mailbox.item.attachments = [
+      { id: 'att2', name: 'photo.png', contentType: 'image/png', size: 2048, isInline: true },
+    ];
+
+    const text = await readAttachmentText('att2');
+
+    const parsed = JSON.parse(text);
+    expect(parsed.name).toBe('photo.png');
+    expect(parsed.content).toBeNull();
+    expect(Office.context.mailbox.item.getAttachmentContentAsync).not.toHaveBeenCalled();
+  });
+
+  it('ReadAttachmentText_WhenAttachmentNotFound_ThrowsError', async () => {
+    Office.context.mailbox.item.attachments = [];
+    await expect(readAttachmentText('missing')).rejects.toThrow('Attachment not found: missing');
+  });
+
+  it('ReadAttachmentText_WhenGetContentFails_ThrowsError', async () => {
+    Office.context.mailbox.item.attachments = [
+      { id: 'att1', name: 'notes.txt', contentType: 'text/plain', size: 11, isInline: false },
+    ];
+    vi.mocked(Office.context.mailbox.item.getAttachmentContentAsync).mockImplementation(
+      (_id: string, cb: (r: { status: string; error: { message: string } }) => void) => {
+        cb({ status: 'failed', error: { message: 'Attachment not available' } });
+      }
+    );
+
+    await expect(readAttachmentText('att1')).rejects.toThrow(
+      'Failed to read attachment: Attachment not available'
+    );
+  });
 });
 
 describe('office-mail ItemChanged handlers', () => {

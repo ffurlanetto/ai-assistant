@@ -3,6 +3,7 @@ import type { Message, ToolDefinition } from "./ai-client";
 import type { MailboxAdapter, ListFilter, SearchOptions } from "./mailbox-adapter";
 import type { AddinSettings } from "./settings";
 import type { EmailContext } from "./office-mail";
+import { listAttachments, readAttachmentText } from "./office-mail";
 import { debugLog } from "./debug";
 
 export const EMAIL_TOOLS: ToolDefinition[] = [
@@ -98,6 +99,62 @@ export const EMAIL_TOOLS: ToolDefinition[] = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "list_calendar_events",
+      description:
+        "List calendar events in a date range. Requires Graph (Exchange Online) mailbox access; " +
+        "unavailable for on-premises Exchange (EWS) or when the account isn't connected.",
+      parameters: {
+        type: "object",
+        properties: {
+          date_from: {
+            type: "string",
+            description: "Start of range, ISO 8601 date-time (e.g. 2026-07-01T00:00:00Z)",
+          },
+          date_to: {
+            type: "string",
+            description: "End of range, ISO 8601 date-time (e.g. 2026-07-08T00:00:00Z)",
+          },
+        },
+        required: ["date_from", "date_to"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "list_attachments",
+      description:
+        "List attachments on the currently open email (name, content type, size). " +
+        "Call this before read_attachment to discover available attachment IDs.",
+      parameters: {
+        type: "object",
+        properties: {},
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "read_attachment",
+      description:
+        "Read the extracted text content of an attachment on the currently open email. " +
+        "Supports text and simple structured formats (plain text, Markdown, JSON). " +
+        "Images and other binary attachments return metadata only, no content.",
+      parameters: {
+        type: "object",
+        properties: {
+          attachment_id: {
+            type: "string",
+            description: "Attachment ID from list_attachments",
+          },
+        },
+        required: ["attachment_id"],
+      },
+    },
+  },
 ];
 
 const TOOL_STATUS_LABELS: Record<string, string> = {
@@ -106,6 +163,9 @@ const TOOL_STATUS_LABELS: Record<string, string> = {
   get_email_body: "Fetching email content…",
   draft_new_email: "Opening compose window…",
   reply_to_email: "Opening reply window…",
+  list_calendar_events: "Checking calendar…",
+  list_attachments: "Listing attachments…",
+  read_attachment: "Reading attachment…",
 };
 
 const MAX_ITERATIONS = 6;
@@ -127,6 +187,9 @@ export function buildSystemPrompt(
   return `You are an AI email assistant running inside Microsoft Outlook.
 Use tools to retrieve information before answering — do not guess or fabricate email content or names.
 When summarizing multiple emails, call get_email_body for each one before summarizing.
+Use list_calendar_events when the user asks about their schedule or availability (requires Graph access).
+Use list_attachments and read_attachment when reasoning about files attached to the currently open email —
+call list_attachments first to discover IDs, then read_attachment for text-based attachments.
 
 Mailbox access level: ${accessDescription}
 
@@ -167,6 +230,21 @@ async function executeTool(
       case "reply_to_email":
         await adapter.replyToEmail(args.item_id as string, args.body as string);
         return "Reply compose window opened successfully.";
+      case "list_calendar_events": {
+        const events = await adapter.listCalendarEvents(
+          args.date_from as string,
+          args.date_to as string
+        );
+        return JSON.stringify(events);
+      }
+      case "list_attachments": {
+        const attachments = await listAttachments();
+        return JSON.stringify(attachments);
+      }
+      case "read_attachment": {
+        const text = await readAttachmentText(args.attachment_id as string);
+        return text;
+      }
       default:
         return `Unknown tool: ${name}`;
     }

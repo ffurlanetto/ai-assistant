@@ -11,7 +11,17 @@ vi.mock('../src/taskpane/ai-client', () => ({
   },
 }));
 
+vi.mock('../src/taskpane/office-mail', async () => {
+  const actual = await vi.importActual('../src/taskpane/office-mail');
+  return {
+    ...actual,
+    listAttachments: vi.fn(),
+    readAttachmentText: vi.fn(),
+  };
+});
+
 import { sendChat } from '../src/taskpane/ai-client';
+import { listAttachments, readAttachmentText } from '../src/taskpane/office-mail';
 
 const SETTINGS: AddinSettings = {
   baseUrl: 'https://api.openai.com/v1',
@@ -36,6 +46,7 @@ function makeMockAdapter(overrides: Partial<MailboxAdapter> = {}): MailboxAdapte
     getEmailBody: vi.fn().mockResolvedValue('Full body of the email'),
     draftNewEmail: vi.fn().mockResolvedValue(undefined),
     replyToEmail: vi.fn().mockResolvedValue(undefined),
+    listCalendarEvents: vi.fn().mockResolvedValue([]),
     ...overrides,
   };
 }
@@ -72,14 +83,17 @@ describe('buildSystemPrompt', () => {
 });
 
 describe('EMAIL_TOOLS', () => {
-  it('EmailTools_ContainsFiveTools', () => {
-    expect(EMAIL_TOOLS).toHaveLength(5);
+  it('EmailTools_ContainsEightTools', () => {
+    expect(EMAIL_TOOLS).toHaveLength(8);
     const names = EMAIL_TOOLS.map(t => t.function.name);
     expect(names).toContain('list_emails');
     expect(names).toContain('search_emails');
     expect(names).toContain('get_email_body');
     expect(names).toContain('draft_new_email');
     expect(names).toContain('reply_to_email');
+    expect(names).toContain('list_calendar_events');
+    expect(names).toContain('list_attachments');
+    expect(names).toContain('read_attachment');
   });
 });
 
@@ -166,6 +180,88 @@ describe('runAgentLoop', () => {
     await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
 
     expect(adapter.draftNewEmail).toHaveBeenCalledWith('x@y.com', 'Hi', 'Hello');
+  });
+
+  it('RunAgentLoop_WhenLlmCallsListCalendarEvents_ExecutesToolWithDateRange', async () => {
+    vi.mocked(sendChat)
+      .mockResolvedValueOnce({
+        content: null,
+        tool_calls: [{
+          id: 'call_6',
+          type: 'function',
+          function: { name: 'list_calendar_events', arguments: '{"date_from":"2026-07-01T00:00:00Z","date_to":"2026-07-08T00:00:00Z"}' },
+        }],
+      })
+      .mockResolvedValueOnce({ content: 'You have 2 events next week.', tool_calls: null });
+    const adapter = makeMockAdapter({
+      listCalendarEvents: vi.fn().mockResolvedValue([
+        { id: 'evt1', subject: 'Sync', start: '2026-07-03T09:00:00Z', end: '2026-07-03T09:30:00Z', organizer: 'alice@example.com', location: 'Room 42' },
+      ]),
+    });
+
+    const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+    expect(adapter.listCalendarEvents).toHaveBeenCalledWith('2026-07-01T00:00:00Z', '2026-07-08T00:00:00Z');
+    expect(result).toBe('You have 2 events next week.');
+    expect(onToolStatus).toHaveBeenCalledWith('Checking calendar…');
+  });
+
+  it('RunAgentLoop_WhenListCalendarEventsFails_AppendsErrorAndContinues', async () => {
+    vi.mocked(sendChat)
+      .mockResolvedValueOnce({
+        content: null,
+        tool_calls: [{
+          id: 'call_7',
+          type: 'function',
+          function: { name: 'list_calendar_events', arguments: '{"date_from":"2026-07-01","date_to":"2026-07-08"}' },
+        }],
+      })
+      .mockResolvedValueOnce({ content: 'Calendar needs a connected account.', tool_calls: null });
+    const adapter = makeMockAdapter({
+      listCalendarEvents: vi.fn().mockRejectedValue(new Error('Calendar requires Graph (Exchange Online).')),
+    });
+
+    const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+    expect(result).toBe('Calendar needs a connected account.');
+    const secondCallMessages = vi.mocked(sendChat).mock.calls[1][0] as Message[];
+    const toolResult = secondCallMessages.find(m => m.role === 'tool');
+    expect(toolResult?.content).toContain('Calendar requires Graph');
+  });
+
+  it('RunAgentLoop_WhenLlmCallsListAttachments_ExecutesOfficeMailFunction', async () => {
+    vi.mocked(sendChat)
+      .mockResolvedValueOnce({
+        content: null,
+        tool_calls: [{ id: 'call_8', type: 'function', function: { name: 'list_attachments', arguments: '{}' } }],
+      })
+      .mockResolvedValueOnce({ content: 'You have 1 attachment.', tool_calls: null });
+    vi.mocked(listAttachments).mockResolvedValue([
+      { id: 'att1', name: 'notes.txt', contentType: 'text/plain', size: 42, isInline: false },
+    ]);
+    const adapter = makeMockAdapter();
+
+    const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+    expect(listAttachments).toHaveBeenCalled();
+    expect(result).toBe('You have 1 attachment.');
+    expect(onToolStatus).toHaveBeenCalledWith('Listing attachments…');
+  });
+
+  it('RunAgentLoop_WhenLlmCallsReadAttachment_ExecutesOfficeMailFunctionWithId', async () => {
+    vi.mocked(sendChat)
+      .mockResolvedValueOnce({
+        content: null,
+        tool_calls: [{ id: 'call_9', type: 'function', function: { name: 'read_attachment', arguments: '{"attachment_id":"att1"}' } }],
+      })
+      .mockResolvedValueOnce({ content: 'The attachment says hello.', tool_calls: null });
+    vi.mocked(readAttachmentText).mockResolvedValue('Hello world');
+    const adapter = makeMockAdapter();
+
+    const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+    expect(readAttachmentText).toHaveBeenCalledWith('att1');
+    expect(result).toBe('The attachment says hello.');
   });
 
   it('RunAgentLoop_WhenMaxIterationsReached_ReturnsTimeoutMessage', async () => {

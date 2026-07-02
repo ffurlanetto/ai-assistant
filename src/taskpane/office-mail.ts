@@ -4,6 +4,33 @@ export interface EmailContext {
   from: string;
 }
 
+export interface AttachmentMeta {
+  id: string;
+  name: string;
+  contentType: string;
+  size: number;
+  isInline: boolean;
+}
+
+// v1 extractable-text formats (see plan gap-1 decisions): plain text, Markdown,
+// and JSON — decoded from the attachment's base64 file content as UTF-8. PDF and
+// other binary/image formats return metadata only (no content) until a text
+// extraction library is introduced (out of scope here — see plan YAGNI list).
+const TEXT_EXTRACTABLE_EXTENSIONS = [".txt", ".md", ".json", ".csv", ".log"];
+
+function isTextExtractable(name: string): boolean {
+  const lower = name.toLowerCase();
+  return TEXT_EXTRACTABLE_EXTENSIONS.some((ext) => lower.endsWith(ext));
+}
+
+// Decodes a base64 string to UTF-8 text. atob() gives a binary string (one
+// byte per char); TextDecoder handles multi-byte UTF-8 sequences correctly.
+function decodeBase64Text(base64: string): string {
+  const binary = atob(base64);
+  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+  return new TextDecoder("utf-8").decode(bytes);
+}
+
 export async function readCurrentEmail(): Promise<EmailContext> {
   const item = Office.context.mailbox.item;
   if (!item) throw new Error("No active mail item");
@@ -74,6 +101,68 @@ export async function getEmailContext(): Promise<EmailContext | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * Lists attachments on the currently open email (metadata only — no content).
+ * Stays within Mail.Read: item.attachments is available on the Office.js read
+ * surface without any additional Graph scope.
+ */
+export async function listAttachments(): Promise<AttachmentMeta[]> {
+  const item = Office.context.mailbox.item;
+  if (!item) throw new Error("No active mail item");
+  const attachments = (item.attachments ?? []) as Office.AttachmentDetails[];
+  return attachments.map((a) => ({
+    id: a.id,
+    name: a.name,
+    contentType: a.contentType,
+    size: a.size,
+    isInline: a.isInline,
+  }));
+}
+
+/**
+ * Reads the extracted text content of an attachment by ID. v1 supports plain
+ * text, Markdown, JSON, CSV, and log files (see {@link TEXT_EXTRACTABLE_EXTENSIONS}).
+ * For any other type (PDF, images, binary), returns an empty string alongside
+ * the metadata — OCR/PDF text extraction is out of scope for v1.
+ */
+export async function readAttachmentText(attachmentId: string): Promise<string> {
+  const item = Office.context.mailbox.item;
+  if (!item) throw new Error("No active mail item");
+
+  const attachments = (item.attachments ?? []) as Office.AttachmentDetails[];
+  const meta = attachments.find((a) => a.id === attachmentId);
+  if (!meta) throw new Error(`Attachment not found: ${attachmentId}`);
+
+  if (!isTextExtractable(meta.name)) {
+    return JSON.stringify({
+      name: meta.name,
+      contentType: meta.contentType,
+      size: meta.size,
+      content: null,
+      note: "Binary/unsupported format in v1 — name and type only, no extracted text.",
+    });
+  }
+
+  const content = await new Promise<Office.AttachmentContent>((resolve, reject) => {
+    item.getAttachmentContentAsync(
+      attachmentId,
+      (result: Office.AsyncResult<Office.AttachmentContent>) => {
+        if (result.status === Office.AsyncResultStatus.Failed) {
+          reject(new Error(`Failed to read attachment: ${result.error?.message ?? "unknown"}`));
+          return;
+        }
+        resolve(result.value);
+      }
+    );
+  });
+
+  if (content.format === Office.MailboxEnums.AttachmentContentFormat.Base64) {
+    return decodeBase64Text(content.content);
+  }
+  // Non-file formats (url/eml/iCalendar) are not extractable text in v1.
+  return "";
 }
 
 /** Register a handler fired when the selected/opened mail item changes. */
