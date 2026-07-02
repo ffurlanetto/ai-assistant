@@ -288,6 +288,42 @@ describe('GraphAdapter', () => {
 
     const url = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
     expect(url).toContain('search=');
+    // Graph /me/messages returns 400 if $search is combined with $orderby/$filter.
+    expect(url).not.toContain('orderby');
+    expect(url).not.toContain('filter');
+  });
+
+  it('SearchEmails_WithQueryAndSender_FoldsSenderIntoSearchNotFilter', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => makeGraphMessagesResponse([]),
+    });
+
+    await adapter.searchEmails({ query: 'budget', from: 'bob@example.com' });
+
+    const decoded = decodeURIComponent(
+      (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0] as string
+    );
+    expect(decoded).toContain('$search=');
+    expect(decoded).toContain('from:bob@example.com');
+    expect(decoded).not.toContain('$filter');
+    expect(decoded).not.toContain('$orderby');
+  });
+
+  it('SearchEmails_WithoutQuery_UsesFilterAndOrderby', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => makeGraphMessagesResponse([]),
+    });
+
+    await adapter.searchEmails({ from: 'bob@example.com' });
+
+    const decoded = decodeURIComponent(
+      (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0] as string
+    );
+    expect(decoded).toContain('$filter=');
+    expect(decoded).toContain('$orderby=');
+    expect(decoded).not.toContain('$search=');
   });
 
   it('GetEmailBody_WithItemId_CallsGraphMessageEndpoint', async () => {

@@ -333,17 +333,26 @@ export class GraphAdapter implements MailboxAdapter {
     const params = new URLSearchParams();
     params.set("$select", "id,subject,from,receivedDateTime,isRead,body");
     params.set("$top", "50");
-    params.set("$orderby", "receivedDateTime desc");
 
-    if (options.query) params.set("$search", `"${escapeODataQuoted(options.query)}"`);
-
-    const filters: string[] = [];
-    if (options.from)
-      filters.push(`from/emailAddress/address eq '${escapeODataLiteral(options.from)}'`);
-    if (isIsoDate(options.dateFrom))
-      filters.push(`receivedDateTime ge ${options.dateFrom}T00:00:00Z`);
-    if (isIsoDate(options.dateTo)) filters.push(`receivedDateTime le ${options.dateTo}T23:59:59Z`);
-    if (filters.length > 0) params.set("$filter", filters.join(" and "));
+    if (options.query) {
+      // Graph /me/messages rejects $search combined with $orderby or $filter
+      // (400 InvalidRequest). Use a KQL $search phrase only, folding the sender
+      // into it via the `from:` property restriction. Graph orders search
+      // results by relevance/date automatically.
+      const terms = [options.query];
+      if (options.from) terms.push(`from:${options.from}`);
+      params.set("$search", `"${escapeODataQuoted(terms.join(" "))}"`);
+    } else {
+      params.set("$orderby", "receivedDateTime desc");
+      const filters: string[] = [];
+      if (options.from)
+        filters.push(`from/emailAddress/address eq '${escapeODataLiteral(options.from)}'`);
+      if (isIsoDate(options.dateFrom))
+        filters.push(`receivedDateTime ge ${options.dateFrom}T00:00:00Z`);
+      if (isIsoDate(options.dateTo))
+        filters.push(`receivedDateTime le ${options.dateTo}T23:59:59Z`);
+      if (filters.length > 0) params.set("$filter", filters.join(" and "));
+    }
 
     const url = `${GRAPH_BASE}/me/messages?${params.toString()}`;
     const data = await this.graphGet<{ value: GraphMessage[] }>(url);
