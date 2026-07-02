@@ -116,15 +116,17 @@ export class OfficeJsAdapter implements MailboxAdapter {
   readonly type = "officejs" as const;
 
   private makeEwsRequest(xml: string): Promise<Document> {
-    debugLog("ews:request", xml);
+    // Log size only — the SOAP request/response bodies contain email subjects,
+    // addresses, and message content (PII); never emit them, even opt-in.
+    debugLog("ews:request", { bytes: xml.length });
     return new Promise((resolve, reject) => {
       Office.context.mailbox.makeEwsRequestAsync(xml, (result: Office.AsyncResult<string>) => {
         if (result.status === Office.AsyncResultStatus.Failed) {
-          debugLog("ews:failed", { code: result.error?.code, message: result.error?.message });
+          debugLog("ews:failed", { code: result.error?.code });
           reject(new Error(result.error?.message ?? "EWS request failed"));
           return;
         }
-        debugLog("ews:response", result.value);
+        debugLog("ews:response", { bytes: result.value?.length ?? 0 });
         resolve(new DOMParser().parseFromString(result.value, "text/xml"));
       });
     });

@@ -138,7 +138,9 @@ async function executeTool(
   args: Record<string, unknown>,
   adapter: MailboxAdapter
 ): Promise<string> {
-  debugLog("tool:call", { name, args });
+  // Log the tool name and which arguments were supplied — never their values,
+  // which for draft/reply tools contain recipient addresses and email bodies.
+  debugLog("tool:call", { name, args: Object.keys(args) });
   try {
     switch (name) {
       case "list_emails": {

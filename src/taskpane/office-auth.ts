@@ -56,17 +56,13 @@ export async function getGraphToken(clientId: string): Promise<string | null> {
       // InteractionRequiredAuthError. Any silent failure warrants going
       // interactive — the standard MSAL silent-then-popup pattern.
       const name = silentError instanceof Error ? silentError.name : "unknown";
-      const message = silentError instanceof Error ? silentError.message : String(silentError);
-      // TODO(AI-remove-debug): temporary unconditional log while diagnosing auth.
-      console.error("[ai-assistant] acquireTokenSilent failed:", name, message);
+      debugLog("auth:silent-failed", name);
       const result = await pca.acquireTokenPopup(request);
       debugLog("auth:popup", "token acquired");
       return result.accessToken;
     }
   } catch (error) {
-    // TODO(AI-remove-debug): temporary unconditional log while diagnosing auth.
-    console.error("[ai-assistant] getGraphToken failed:", error);
-    debugLog("auth:failed", error instanceof Error ? error.message : String(error));
+    debugLog("auth:failed", error instanceof Error ? error.name : "unknown");
     return null;
   }
 }
