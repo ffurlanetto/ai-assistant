@@ -268,5 +268,33 @@ describe('ChatPanel', () => {
       await waitFor(() => expect(screen.queryByText(/couldn't save/i)).not.toBeNull());
       expect(saveStyleProfile).not.toHaveBeenCalled();
     });
+
+    it('ChatPanel_WhenToneOptionSelected_SendsRefinementInstructionThroughAgentLoop', async () => {
+      wrap(<ChatPanel onSettings={onSettings} />);
+      await sendAndAwaitReply();
+      vi.mocked(runAgentLoop).mockResolvedValue('Here is the more formal draft.');
+
+      fireEvent.click(screen.getByRole('combobox', { name: /tone/i }));
+      fireEvent.click(await screen.findByRole('option', { name: /more formal/i }));
+
+      await waitFor(() =>
+        expect(screen.queryByText('Here is the more formal draft.')).not.toBeNull()
+      );
+      expect(runAgentLoop).toHaveBeenCalledTimes(2);
+      const lastCallMessages = vi.mocked(runAgentLoop).mock.calls[1][0];
+      expect(lastCallMessages.some(m => /more formal/i.test(m.content))).toBe(true);
+    });
+
+    it('ChatPanel_WhenLengthOptionSelected_SendsRefinementInstructionThroughAgentLoop', async () => {
+      wrap(<ChatPanel onSettings={onSettings} />);
+      await sendAndAwaitReply();
+      vi.mocked(runAgentLoop).mockResolvedValue('Here is the shorter draft.');
+
+      fireEvent.click(screen.getByRole('combobox', { name: /length/i }));
+      fireEvent.click(await screen.findByRole('option', { name: /^short$/i }));
+
+      await waitFor(() => expect(screen.queryByText('Here is the shorter draft.')).not.toBeNull());
+      expect(runAgentLoop).toHaveBeenCalledTimes(2);
+    });
   });
 });

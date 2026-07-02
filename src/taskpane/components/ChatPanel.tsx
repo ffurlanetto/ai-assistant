@@ -7,8 +7,11 @@ import {
   MessageBar,
   MessageBarBody,
   Spinner,
+  Dropdown,
+  Option,
   tokens,
 } from "@fluentui/react-components";
+import type { OptionOnSelectData, SelectionEvents } from "@fluentui/react-components";
 import { Settings24Regular } from "@fluentui/react-icons";
 import { ChatMessage } from "./ChatMessage";
 import { QuickActions } from "./QuickActions";
@@ -22,6 +25,18 @@ import type { EmailContext } from "../office-mail";
 import type { MailboxAdapter } from "../mailbox-adapter";
 import type { Message } from "../ai-client";
 import type { StyleProfile } from "../settings";
+
+const TONE_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "neutral", label: "Neutral" },
+  { value: "formal", label: "More formal" },
+  { value: "friendly", label: "Friendly" },
+];
+
+const LENGTH_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "short", label: "Short" },
+  { value: "medium", label: "Medium" },
+  { value: "detailed", label: "Detailed" },
+];
 
 interface ChatPanelProps {
   onSettings: () => void;
@@ -160,6 +175,20 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME }: ChatPanelP
       });
     } finally {
       setIsRemembering(false);
+    }
+  }
+
+  function handleToneSelect(_event: SelectionEvents, data: OptionOnSelectData) {
+    const option = TONE_OPTIONS.find(o => o.value === data.optionValue);
+    if (option) {
+      void handleSend(`Rewrite your last draft with a ${option.label.toLowerCase()} tone.`);
+    }
+  }
+
+  function handleLengthSelect(_event: SelectionEvents, data: OptionOnSelectData) {
+    const option = LENGTH_OPTIONS.find(o => o.value === data.optionValue);
+    if (option) {
+      void handleSend(`Rewrite your last draft to be ${option.label.toLowerCase()} in length.`);
     }
   }
 
@@ -303,6 +332,32 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME }: ChatPanelP
         )}
         {hasDraft && (
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+            <Dropdown
+              aria-label="Tone"
+              placeholder="Tone"
+              disabled={isLoading || !adapter}
+              onOptionSelect={handleToneSelect}
+              style={{ minWidth: 120 }}
+            >
+              {TONE_OPTIONS.map(o => (
+                <Option key={o.value} value={o.value}>
+                  {o.label}
+                </Option>
+              ))}
+            </Dropdown>
+            <Dropdown
+              aria-label="Length"
+              placeholder="Length"
+              disabled={isLoading || !adapter}
+              onOptionSelect={handleLengthSelect}
+              style={{ minWidth: 120 }}
+            >
+              {LENGTH_OPTIONS.map(o => (
+                <Option key={o.value} value={o.value}>
+                  {o.label}
+                </Option>
+              ))}
+            </Dropdown>
             {isRemembering ? (
               <Spinner size="tiny" label="Saving style…" />
             ) : (
