@@ -70,6 +70,17 @@ describe('ChatPanel', () => {
     await waitFor(() => expect(screen.queryByText(/access/i)).not.toBeNull());
   });
 
+  it('ChatPanel_WithAppNameProp_RendersProvidedName', () => {
+    wrap(<ChatPanel onSettings={onSettings} appName="Acme Mail AI" />);
+    expect(screen.queryByText('Acme Mail AI')).not.toBeNull();
+    expect(screen.queryByText('AI Assistant')).toBeNull();
+  });
+
+  it('ChatPanel_WithoutAppNameProp_RendersDefaultName', () => {
+    wrap(<ChatPanel onSettings={onSettings} />);
+    expect(screen.queryByText('AI Assistant')).not.toBeNull();
+  });
+
   it('ChatPanel_WhenUserSendsMessage_AppendsUserAndAssistantBubbles', async () => {
     wrap(<ChatPanel onSettings={onSettings} />);
     await waitFor(() => screen.queryByRole('textbox') !== null);

@@ -8,12 +8,15 @@ import { detectAdapter, connectGraphAdapter } from "../mailbox-adapter";
 import { runAgentLoop, buildSystemPrompt } from "../agent-loop";
 import { loadSettings, isLoopbackBaseUrl } from "../settings";
 import { AiError } from "../ai-client";
+import { DEFAULT_APP_NAME } from "../config";
 import type { EmailContext } from "../office-mail";
 import type { MailboxAdapter } from "../mailbox-adapter";
 import type { Message } from "../ai-client";
 
 interface ChatPanelProps {
   onSettings: () => void;
+  /** Resolved via config.json's appName, defaulting to DEFAULT_APP_NAME (see policy.ts). */
+  appName?: string;
 }
 
 interface DisplayMessage {
@@ -23,7 +26,7 @@ interface DisplayMessage {
   isTyping?: boolean;
 }
 
-export function ChatPanel({ onSettings }: ChatPanelProps) {
+export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME }: ChatPanelProps) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [displayMessages, setDisplayMessages] = useState<DisplayMessage[]>([]);
   const [input, setInput] = useState("");
@@ -131,7 +134,7 @@ export function ChatPanel({ onSettings }: ChatPanelProps) {
         }}
       >
         <Text weight="semibold" size={400}>
-          AI Assistant
+          {appName}
         </Text>
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
           {adapter && (
