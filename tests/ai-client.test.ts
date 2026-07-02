@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { sendChat, listModels, AiError } from '../src/taskpane/ai-client';
+import { sendChat, sendChatStream, listModels, AiError } from '../src/taskpane/ai-client';
 
 const SETTINGS = {
   baseUrl: 'https://api.openai.com/v1',
@@ -7,6 +7,27 @@ const SETTINGS = {
   model: 'gpt-4o-mini',
 };
 const MESSAGES = [{ role: 'user' as const, content: 'hello' }];
+
+/** Builds a mock `Response`-like object whose `body` streams the given SSE lines. */
+function mockSseResponse(lines: string[]): { ok: boolean; body: ReadableStream<Uint8Array> | { getReader: () => any } } {
+  const encoder = new TextEncoder();
+  let index = 0;
+  return {
+    ok: true,
+    body: {
+      getReader: () => ({
+        async read() {
+          if (index >= lines.length) {
+            return { done: true, value: undefined };
+          }
+          const chunk = encoder.encode(lines[index] + '\n');
+          index += 1;
+          return { done: false, value: chunk };
+        },
+      }),
+    },
+  };
+}
 
 describe('sendChat', () => {
   beforeEach(() => vi.clearAllMocks());
@@ -87,6 +108,69 @@ describe('sendChat', () => {
   it('SendChat_WhenNetworkFails_ThrowsNetworkError', async () => {
     global.fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
     await expect(sendChat(MESSAGES as any, [], SETTINGS)).rejects.toThrow('Failed to fetch');
+  });
+});
+
+describe('sendChatStream', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('SendChatStream_WithContentDeltas_InvokesOnDeltaAndReturnsConcatenatedContent', async () => {
+    global.fetch = vi.fn().mockResolvedValue(
+      mockSseResponse([
+        'data: {"choices":[{"delta":{"content":"Hel"}}]}',
+        'data: {"choices":[{"delta":{"content":"lo!"}}]}',
+        'data: [DONE]',
+      ])
+    );
+
+    const chunks: string[] = [];
+    const result = await sendChatStream(MESSAGES as any, [], SETTINGS, chunk => chunks.push(chunk));
+
+    expect(chunks).toEqual(['Hel', 'lo!']);
+    expect(result.content).toBe('Hello!');
+    expect(result.tool_calls).toBeNull();
+  });
+
+  it('SendChatStream_WithToolCallDeltas_DoesNotStreamAndReturnsAccumulatedToolCalls', async () => {
+    global.fetch = vi.fn().mockResolvedValue(
+      mockSseResponse([
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"list_","arguments":""}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"emails","arguments":"{\\"filter\\""}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":":\\"today\\"}"}}]}}]}',
+        'data: [DONE]',
+      ])
+    );
+
+    const onDelta = vi.fn();
+    const result = await sendChatStream(MESSAGES as any, [], SETTINGS, onDelta);
+
+    expect(onDelta).not.toHaveBeenCalled();
+    expect(result.content).toBeNull();
+    expect(result.tool_calls).toEqual([
+      { id: 'call_1', type: 'function', function: { name: 'list_emails', arguments: '{"filter":"today"}' } },
+    ]);
+  });
+
+  it('SendChatStream_WithEmptyApiKeyAndRemoteHost_ThrowsWithoutFetching', async () => {
+    global.fetch = vi.fn();
+    await expect(
+      sendChatStream(MESSAGES as any, [], { ...SETTINGS, apiKey: '' }, vi.fn())
+    ).rejects.toThrow('API key is not configured');
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('SendChatStream_WhenProviderReturns401_ThrowsAiError', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 401, statusText: 'Unauthorized' });
+    await expect(sendChatStream(MESSAGES as any, [], SETTINGS, vi.fn())).rejects.toThrow(
+      'AI provider error: Unauthorized'
+    );
+  });
+
+  it('SendChatStream_SendsStreamTrueInRequestBody', async () => {
+    global.fetch = vi.fn().mockResolvedValue(mockSseResponse(['data: [DONE]']));
+    await sendChatStream(MESSAGES as any, [], SETTINGS, vi.fn());
+    const body = JSON.parse((global.fetch as any).mock.calls[0][1].body);
+    expect(body.stream).toBe(true);
   });
 });
 

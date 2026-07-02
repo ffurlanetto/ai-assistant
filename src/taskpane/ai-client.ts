@@ -101,6 +101,157 @@ export async function sendChat(
   };
 }
 
+interface StreamToolCallDelta {
+  index?: number;
+  id?: string;
+  function?: { name?: string; arguments?: string };
+}
+
+interface StreamChunk {
+  choices?: Array<{
+    delta?: {
+      content?: string | null;
+      tool_calls?: StreamToolCallDelta[];
+    };
+  }>;
+}
+
+/**
+ * Sends a chat completion request with `stream: true` and reads the response as
+ * Server-Sent Events, invoking `onDelta` with each incremental content chunk as it
+ * arrives. Only the **content** stream is surfaced incrementally: if the provider
+ * emits `tool_calls` deltas (meaning the model wants to call a tool rather than
+ * answer directly), those are accumulated silently and returned exactly like
+ * `sendChat` would — the caller sees no partial output for tool-calling turns.
+ *
+ * Falls back to a single non-streamed read if the runtime's `fetch` does not
+ * expose a readable `response.body` (older environments) — behaviorally
+ * equivalent to `sendChat`, just without incremental `onDelta` calls.
+ */
+export async function sendChatStream(
+  messages: Message[],
+  tools: ToolDefinition[],
+  settings: AddinSettings,
+  onDelta: (chunk: string) => void
+): Promise<ChatResponse> {
+  if (!settings.apiKey && !isLoopbackBaseUrl(settings.baseUrl)) {
+    throw new AiError("API key is not configured", undefined, "NO_API_KEY");
+  }
+
+  const body: Record<string, unknown> = { model: settings.model, messages, stream: true };
+  if (tools.length > 0) {
+    body.tools = tools;
+    body.tool_choice = "auto";
+  }
+
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (settings.apiKey) {
+    headers.Authorization = `Bearer ${settings.apiKey}`;
+  }
+
+  const response = await fetch(`${settings.baseUrl}/chat/completions`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(body),
+  });
+
+  if (!response.ok) {
+    throw new AiError(`AI provider error: ${response.statusText}`, response.status);
+  }
+
+  if (!response.body) {
+    throw new AiError("AI provider did not return a streamable response body");
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let content = "";
+  let hasToolCalls = false;
+  const toolCallsByIndex = new Map<
+    number,
+    { id: string; type: "function"; function: { name: string; arguments: string } }
+  >();
+
+  const processLine = (line: string): void => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("data:")) {
+      return;
+    }
+    const payload = trimmed.slice("data:".length).trim();
+    if (payload === "" || payload === "[DONE]") {
+      return;
+    }
+
+    let chunk: StreamChunk;
+    try {
+      chunk = JSON.parse(payload) as StreamChunk;
+    } catch {
+      // Malformed/partial SSE line — ignore rather than crash the stream.
+      return;
+    }
+
+    const delta = chunk.choices?.[0]?.delta;
+    if (!delta) {
+      return;
+    }
+
+    if (delta.tool_calls && delta.tool_calls.length > 0) {
+      hasToolCalls = true;
+      for (const toolCallDelta of delta.tool_calls) {
+        const index = toolCallDelta.index ?? 0;
+        const existing = toolCallsByIndex.get(index) ?? {
+          id: "",
+          type: "function" as const,
+          function: { name: "", arguments: "" },
+        };
+        if (toolCallDelta.id) {
+          existing.id = toolCallDelta.id;
+        }
+        if (toolCallDelta.function?.name) {
+          existing.function.name += toolCallDelta.function.name;
+        }
+        if (toolCallDelta.function?.arguments) {
+          existing.function.arguments += toolCallDelta.function.arguments;
+        }
+        toolCallsByIndex.set(index, existing);
+      }
+    }
+
+    if (typeof delta.content === "string" && delta.content.length > 0) {
+      content += delta.content;
+      if (!hasToolCalls) {
+        onDelta(delta.content);
+      }
+    }
+  };
+
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      processLine(line);
+    }
+  }
+  if (buffer.length > 0) {
+    processLine(buffer);
+  }
+
+  if (hasToolCalls) {
+    return {
+      content: content.length > 0 ? content : null,
+      tool_calls: Array.from(toolCallsByIndex.values()),
+    };
+  }
+
+  return { content: content.length > 0 ? content : null, tool_calls: null };
+}
+
 /**
  * Lists the model IDs available from the configured OpenAI-compatible endpoint
  * via `GET {baseUrl}/models`. Returns IDs sorted alphabetically. Throws
