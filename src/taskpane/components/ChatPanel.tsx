@@ -1,10 +1,10 @@
 import React, { useState, useEffect, useRef } from "react";
-import { Button, Text, Tooltip, Badge } from "@fluentui/react-components";
+import { Button, Text, Tooltip, Badge, MessageBar, MessageBarBody, Spinner } from "@fluentui/react-components";
 import { Settings24Regular } from "@fluentui/react-icons";
 import { ChatMessage } from "./ChatMessage";
 import { QuickActions } from "./QuickActions";
 import { getEmailContext, addItemChangedHandler, removeItemChangedHandler } from "../office-mail";
-import { detectAdapter } from "../mailbox-adapter";
+import { detectAdapter, connectGraphAdapter } from "../mailbox-adapter";
 import { runAgentLoop, buildSystemPrompt } from "../agent-loop";
 import { loadSettings } from "../settings";
 import { AiError } from "../ai-client";
@@ -31,6 +31,8 @@ export function ChatPanel({ onSettings }: ChatPanelProps) {
   const [emailContext, setEmailContext] = useState<EmailContext | null>(null);
   const [adapter, setAdapter] = useState<MailboxAdapter | null>(null);
   const [toolStatus, setToolStatus] = useState<string | null>(null);
+  const [connecting, setConnecting] = useState(false);
+  const [connectError, setConnectError] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -95,6 +97,20 @@ export function ChatPanel({ onSettings }: ChatPanelProps) {
     setMessages([]);
     setDisplayMessages([]);
     setToolStatus(null);
+  }
+
+  async function handleConnect() {
+    setConnecting(true);
+    setConnectError(null);
+    try {
+      const next = await connectGraphAdapter(loadSettings());
+      setAdapter(next);
+      if (next.type !== "graph") {
+        setConnectError("Connexion échouée. Réessayez.");
+      }
+    } finally {
+      setConnecting(false);
+    }
   }
 
   return (
@@ -169,6 +185,25 @@ export function ChatPanel({ onSettings }: ChatPanelProps) {
           <Text size={100} truncate style={{ opacity: 0.7 }}>
             {emailContext.subject}
           </Text>
+        </div>
+      )}
+
+      {/* Connect banner */}
+      {adapter?.type === "unavailable" && (
+        <div style={{ padding: "8px 12px", flexShrink: 0 }}>
+          <MessageBar intent="warning">
+            <MessageBarBody>
+              Connect your account to search your mailbox.
+              {connectError && ` ${connectError}`}
+            </MessageBarBody>
+            {connecting ? (
+              <Spinner size="tiny" />
+            ) : (
+              <Button size="small" appearance="primary" onClick={() => void handleConnect()}>
+                Connecter le compte
+              </Button>
+            )}
+          </MessageBar>
         </div>
       )}
 

@@ -12,6 +12,7 @@ vi.mock('../../src/taskpane/office-mail', () => ({
 
 vi.mock('../../src/taskpane/mailbox-adapter', () => ({
   detectAdapter: vi.fn().mockResolvedValue({ type: 'officejs' }),
+  connectGraphAdapter: vi.fn(),
 }));
 
 vi.mock('../../src/taskpane/agent-loop', () => ({
@@ -35,6 +36,7 @@ import {
 } from '../../src/taskpane/office-mail';
 import { runAgentLoop } from '../../src/taskpane/agent-loop';
 import { loadSettings } from '../../src/taskpane/settings';
+import { detectAdapter, connectGraphAdapter } from '../../src/taskpane/mailbox-adapter';
 
 function wrap(ui: React.ReactElement) {
   return render(<FluentProvider theme={webLightTheme}>{ui}</FluentProvider>);
@@ -141,5 +143,35 @@ describe('ChatPanel', () => {
 
     await waitFor(() => expect(screen.queryByText(/Second subject/)).not.toBeNull());
     expect(screen.queryByText(/First subject/)).toBeNull();
+  });
+
+  it('ChatPanel_WhenAdapterUnavailable_ShowsConnectButton', async () => {
+    vi.mocked(detectAdapter).mockResolvedValue({ type: 'unavailable' } as never);
+    wrap(<ChatPanel onSettings={onSettings} />);
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /connecter le compte/i })).not.toBeNull()
+    );
+  });
+
+  it('ChatPanel_WhenConnectSucceeds_ShowsFullAccessBadge', async () => {
+    vi.mocked(detectAdapter).mockResolvedValue({ type: 'unavailable' } as never);
+    vi.mocked(connectGraphAdapter).mockResolvedValue({ type: 'graph' } as never);
+    wrap(<ChatPanel onSettings={onSettings} />);
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /connecter le compte/i })).not.toBeNull()
+    );
+    fireEvent.click(screen.getByRole('button', { name: /connecter le compte/i }));
+    await waitFor(() => expect(screen.queryByText(/full access/i)).not.toBeNull());
+  });
+
+  it('ChatPanel_WhenConnectFails_ShowsError', async () => {
+    vi.mocked(detectAdapter).mockResolvedValue({ type: 'unavailable' } as never);
+    vi.mocked(connectGraphAdapter).mockResolvedValue({ type: 'unavailable' } as never);
+    wrap(<ChatPanel onSettings={onSettings} />);
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /connecter le compte/i })).not.toBeNull()
+    );
+    fireEvent.click(screen.getByRole('button', { name: /connecter le compte/i }));
+    await waitFor(() => expect(screen.queryByText(/connexion échouée/i)).not.toBeNull());
   });
 });
