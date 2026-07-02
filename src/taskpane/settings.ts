@@ -29,6 +29,15 @@ export function isLoopbackHost(hostname: string): boolean {
   return LOOPBACK_HOSTS.has(hostname.toLowerCase());
 }
 
+/** True when a base URL points at a loopback host (secure context, key optional). */
+export function isLoopbackBaseUrl(url: string): boolean {
+  try {
+    return isLoopbackHost(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Validates an AI provider base URL. HTTPS is always allowed; plaintext HTTP is
  * allowed only for loopback hosts (e.g. a local Ollama at http://localhost:11434/v1).

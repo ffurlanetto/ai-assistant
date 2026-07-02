@@ -27,6 +27,13 @@ vi.mock('../../src/taskpane/settings', () => ({
     apiKey: 'sk-test',
     model: 'gpt-4o-mini',
   }),
+  isLoopbackBaseUrl: (url: string) => {
+    try {
+      return ['localhost', '127.0.0.1', '[::1]', '::1'].includes(new URL(url).hostname.toLowerCase());
+    } catch {
+      return false;
+    }
+  },
 }));
 
 import {
@@ -96,6 +103,23 @@ describe('ChatPanel', () => {
 
     await waitFor(() => expect(onSettings).toHaveBeenCalled());
     expect(runAgentLoop).not.toHaveBeenCalled();
+  });
+
+  it('ChatPanel_WhenApiKeyBlankButLoopbackBaseUrl_SendsWithoutOpeningSettings', async () => {
+    vi.mocked(loadSettings).mockReturnValue({
+      baseUrl: 'http://localhost:11434/v1',
+      apiKey: '',
+      model: 'gpt-oss-120b',
+      graphClientId: '',
+    });
+    wrap(<ChatPanel onSettings={onSettings} />);
+    await waitFor(() => screen.queryByRole('textbox') !== null);
+
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Hello' } });
+    fireEvent.click(screen.getByRole('button', { name: /send/i }));
+
+    await waitFor(() => expect(screen.queryByText('Here is your answer.')).not.toBeNull());
+    expect(onSettings).not.toHaveBeenCalled();
   });
 
   it('ChatPanel_WithEmailContext_ShowsContextPill', async () => {

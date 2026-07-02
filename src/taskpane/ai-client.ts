@@ -1,12 +1,4 @@
-import { isLoopbackHost, type AddinSettings } from "./settings";
-
-function isLoopbackBaseUrl(url: string): boolean {
-  try {
-    return isLoopbackHost(new URL(url).hostname);
-  } catch {
-    return false;
-  }
-}
+import { isLoopbackBaseUrl, type AddinSettings } from "./settings";
 
 export interface Message {
   role: "system" | "user" | "assistant" | "tool";

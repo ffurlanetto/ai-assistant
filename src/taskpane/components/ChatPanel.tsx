@@ -6,7 +6,7 @@ import { QuickActions } from "./QuickActions";
 import { getEmailContext, addItemChangedHandler, removeItemChangedHandler } from "../office-mail";
 import { detectAdapter, connectGraphAdapter } from "../mailbox-adapter";
 import { runAgentLoop, buildSystemPrompt } from "../agent-loop";
-import { loadSettings } from "../settings";
+import { loadSettings, isLoopbackBaseUrl } from "../settings";
 import { AiError } from "../ai-client";
 import type { EmailContext } from "../office-mail";
 import type { MailboxAdapter } from "../mailbox-adapter";
@@ -56,7 +56,7 @@ export function ChatPanel({ onSettings }: ChatPanelProps) {
     if (!userText.trim() || isLoading || !adapter) return;
 
     const settings = loadSettings();
-    if (!settings.apiKey) {
+    if (!settings.apiKey && !isLoopbackBaseUrl(settings.baseUrl)) {
       onSettings();
       return;
     }
