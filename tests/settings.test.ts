@@ -1,5 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { isValidBaseUrl, loadSettings, saveSettings, resolveSettings } from '../src/taskpane/settings';
+import {
+  isValidBaseUrl,
+  loadSettings,
+  saveSettings,
+  resolveSettings,
+  loadStyleProfile,
+  saveStyleProfile,
+  type StyleProfile,
+} from '../src/taskpane/settings';
 
 describe('isValidBaseUrl', () => {
   it('IsValidBaseUrl_WithHttpsRemote_ReturnsTrue', () => {
@@ -109,5 +117,82 @@ describe('saveSettings', () => {
     await expect(
       saveSettings({ baseUrl: 'https://api.openai.com/v1', apiKey: 'sk', model: 'gpt-4', graphClientId: '' })
     ).rejects.toThrow('Failed to save settings: Network error');
+  });
+});
+
+describe('loadStyleProfile', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('LoadStyleProfile_WithNoStoredValue_ReturnsNull', () => {
+    vi.mocked(Office.context.roamingSettings.get).mockReturnValue(undefined);
+    expect(loadStyleProfile()).toBeNull();
+  });
+
+  it('LoadStyleProfile_WithStoredJson_ReturnsParsedProfile', () => {
+    const profile: StyleProfile = {
+      tone: 'formal',
+      length: 'short',
+      greeting: 'Dear',
+      signature: 'Best regards, Alex',
+      dosAndDonts: ['Avoid slang'],
+      language: 'en',
+    };
+    vi.mocked(Office.context.roamingSettings.get).mockImplementation((key: string) =>
+      key === 'styleProfile' ? JSON.stringify(profile) : undefined
+    );
+    expect(loadStyleProfile()).toEqual(profile);
+  });
+
+  it('LoadStyleProfile_WithCorruptJson_ReturnsNull', () => {
+    vi.mocked(Office.context.roamingSettings.get).mockImplementation((key: string) =>
+      key === 'styleProfile' ? '{not valid json' : undefined
+    );
+    expect(loadStyleProfile()).toBeNull();
+  });
+});
+
+describe('saveStyleProfile', () => {
+  const profile: StyleProfile = {
+    tone: 'friendly',
+    length: 'medium',
+    greeting: 'Hi',
+    signature: 'Thanks, Alex',
+    dosAndDonts: ['Keep it concise'],
+    language: 'en',
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(Office.context.roamingSettings.saveAsync).mockImplementation(
+      (cb?: (result: { status: string }) => void) => {
+        cb?.({ status: 'succeeded' });
+      }
+    );
+  });
+
+  it('SaveStyleProfile_WithValidProfile_StoresJsonAndSaves', async () => {
+    await saveStyleProfile(profile);
+    expect(Office.context.roamingSettings.set).toHaveBeenCalledWith('styleProfile', JSON.stringify(profile));
+    expect(Office.context.roamingSettings.saveAsync).toHaveBeenCalled();
+  });
+
+  it('SaveStyleProfile_WhenSaveAsyncFails_ThrowsError', async () => {
+    vi.mocked(Office.context.roamingSettings.saveAsync).mockImplementation(
+      (cb?: (result: { status: string; error?: { message: string } }) => void) => {
+        cb?.({ status: 'failed', error: { message: 'Network error' } });
+      }
+    );
+    await expect(saveStyleProfile(profile)).rejects.toThrow('Failed to save style profile: Network error');
+  });
+
+  it('SaveStyleProfile_WithOversizedProfile_ThrowsWithoutSaving', async () => {
+    const oversized: StyleProfile = {
+      ...profile,
+      dosAndDonts: Array.from({ length: 500 }, (_, i) => `Do not repeat rule number ${i} ever again`),
+    };
+    await expect(saveStyleProfile(oversized)).rejects.toThrow(/exceeds/i);
+    expect(Office.context.roamingSettings.set).not.toHaveBeenCalledWith('styleProfile', expect.anything());
   });
 });

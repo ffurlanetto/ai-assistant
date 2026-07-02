@@ -1,7 +1,8 @@
 import { sendChat } from "./ai-client";
 import type { Message, ToolDefinition } from "./ai-client";
 import type { MailboxAdapter, ListFilter, SearchOptions } from "./mailbox-adapter";
-import type { AddinSettings } from "./settings";
+import type { AddinSettings, StyleProfile } from "./settings";
+import { MAX_STYLE_PROFILE_BYTES } from "./settings";
 import type { EmailContext } from "./office-mail";
 import { listAttachments, readAttachmentText } from "./office-mail";
 import { debugLog } from "./debug";
@@ -170,9 +171,31 @@ const TOOL_STATUS_LABELS: Record<string, string> = {
 
 const MAX_ITERATIONS = 6;
 
+/** Renders the persistent `StyleProfile` as a compact prompt block, or "" when absent. */
+function renderStyleProfileBlock(styleProfile: StyleProfile | null | undefined): string {
+  if (!styleProfile) {
+    return "";
+  }
+  const dosAndDonts =
+    styleProfile.dosAndDonts.length > 0
+      ? styleProfile.dosAndDonts.map((rule) => `- ${rule}`).join("\n")
+      : "(none recorded)";
+
+  return `\n\n[STYLE PROFILE]
+Tone: ${styleProfile.tone}
+Length: ${styleProfile.length}
+Greeting: ${styleProfile.greeting}
+Signature: ${styleProfile.signature}
+Language: ${styleProfile.language}
+Do's and don'ts:
+${dosAndDonts}
+[/STYLE PROFILE]`;
+}
+
 export function buildSystemPrompt(
   adapter: MailboxAdapter,
-  emailContext: EmailContext | null
+  emailContext: EmailContext | null,
+  styleProfile?: StyleProfile | null
 ): string {
   const today = new Date().toISOString().split("T")[0];
   const accessDescription =
@@ -183,6 +206,7 @@ export function buildSystemPrompt(
   const emailBlock = emailContext
     ? `\n\n[CURRENT EMAIL]\nSubject: ${emailContext.subject}\nFrom: ${emailContext.from}\n---\n${emailContext.body}\n[/CURRENT EMAIL]`
     : "";
+  const styleBlock = renderStyleProfileBlock(styleProfile);
 
   return `You are an AI email assistant running inside Microsoft Outlook.
 Use tools to retrieve information before answering — do not guess or fabricate email content or names.
@@ -190,10 +214,12 @@ When summarizing multiple emails, call get_email_body for each one before summar
 Use list_calendar_events when the user asks about their schedule or availability (requires Graph access).
 Use list_attachments and read_attachment when reasoning about files attached to the currently open email —
 call list_attachments first to discover IDs, then read_attachment for text-based attachments.
+When a style profile block is provided below, follow its tone, length, greeting, signature, language,
+and do's/don'ts when drafting or rewriting email text.
 
 Mailbox access level: ${accessDescription}
 
-Today's date: ${today}.${emailBlock}`;
+Today's date: ${today}.${emailBlock}${styleBlock}`;
 }
 
 async function executeTool(
@@ -252,6 +278,76 @@ async function executeTool(
     debugLog("tool:error", { name, error: error instanceof Error ? error.message : String(error) });
     return `Tool error: ${error instanceof Error ? error.message : String(error)}`;
   }
+}
+
+const STYLE_DISTILL_INSTRUCTION = `Based on the conversation above, extract a compact writing-style profile as JSON only —
+no prose, no markdown code fence, just the JSON object — matching exactly this shape:
+{"tone": string, "length": string, "greeting": string, "signature": string, "dosAndDonts": string[], "language": string}.
+Keep the entire JSON output under ${MAX_STYLE_PROFILE_BYTES} characters.`;
+
+/** Strips a leading/trailing markdown code fence (```json ... ``` or ``` ... ```), if present. */
+function stripCodeFence(raw: string): string {
+  const trimmed = raw.trim();
+  const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
+  return fenced ? fenced[1] : trimmed;
+}
+
+function isStyleProfileShape(value: unknown): value is StyleProfile {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const candidate = value as Record<string, unknown>;
+  return (
+    typeof candidate.tone === "string" &&
+    typeof candidate.length === "string" &&
+    typeof candidate.greeting === "string" &&
+    typeof candidate.signature === "string" &&
+    typeof candidate.language === "string" &&
+    Array.isArray(candidate.dosAndDonts) &&
+    candidate.dosAndDonts.every((item) => typeof item === "string")
+  );
+}
+
+/** Trims `dosAndDonts` entries (from the end) until the profile fits the size budget. */
+function clampStyleProfile(profile: StyleProfile): StyleProfile {
+  const clamped: StyleProfile = { ...profile, dosAndDonts: [...profile.dosAndDonts] };
+  while (
+    JSON.stringify(clamped).length > MAX_STYLE_PROFILE_BYTES &&
+    clamped.dosAndDonts.length > 0
+  ) {
+    clamped.dosAndDonts.pop();
+  }
+  return clamped;
+}
+
+/**
+ * Distills a compact, persistent `StyleProfile` from an in-session conversation via
+ * an LLM call ("RAG-light" — see docs/superpowers/plans/2026-07-02-gap-2-coaching-memory.md).
+ * Never stores raw history: only this bounded summary is meant to be persisted
+ * (via `saveStyleProfile`). Throws a clear error when the model's response isn't
+ * parseable as a style profile — callers should surface this to the user rather
+ * than silently ignoring it.
+ */
+export async function distillStyleProfile(
+  history: Message[],
+  settings: AddinSettings
+): Promise<StyleProfile> {
+  const instruction: Message = { role: "system", content: STYLE_DISTILL_INSTRUCTION };
+  const response = await sendChat([...history, instruction], [], settings);
+
+  const raw = response.content ?? "";
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stripCodeFence(raw));
+  } catch {
+    throw new Error("Could not extract a style profile from this conversation.");
+  }
+
+  if (!isStyleProfileShape(parsed)) {
+    throw new Error("Could not extract a style profile from this conversation.");
+  }
+
+  return clampStyleProfile(parsed);
 }
 
 export async function runAgentLoop(

@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { runAgentLoop, buildSystemPrompt, EMAIL_TOOLS } from '../src/taskpane/agent-loop';
+import { runAgentLoop, buildSystemPrompt, distillStyleProfile, EMAIL_TOOLS } from '../src/taskpane/agent-loop';
 import type { Message, AddinSettings } from '../src/taskpane/ai-client';
 import type { MailboxAdapter, EmailSummary } from '../src/taskpane/mailbox-adapter';
 import type { EmailContext } from '../src/taskpane/office-mail';
+import type { StyleProfile } from '../src/taskpane/settings';
 
 vi.mock('../src/taskpane/ai-client', () => ({
   sendChat: vi.fn(),
@@ -79,6 +80,32 @@ describe('buildSystemPrompt', () => {
   it('BuildSystemPrompt_WithNullContext_OmitsEmailBlock', () => {
     const prompt = buildSystemPrompt(makeMockAdapter(), null);
     expect(prompt).not.toContain('[CURRENT EMAIL]');
+  });
+
+  it('BuildSystemPrompt_WithStyleProfile_IncludesStyleProfileBlock', () => {
+    const profile: StyleProfile = {
+      tone: 'formal',
+      length: 'short',
+      greeting: 'Dear',
+      signature: 'Best regards, Alex',
+      dosAndDonts: ['Avoid slang', 'Always thank the recipient'],
+      language: 'en',
+    };
+    const prompt = buildSystemPrompt(makeMockAdapter(), null, profile);
+    expect(prompt).toContain('[STYLE PROFILE]');
+    expect(prompt).toContain('[/STYLE PROFILE]');
+    expect(prompt).toContain('formal');
+    expect(prompt).toContain('Avoid slang');
+  });
+
+  it('BuildSystemPrompt_WithoutStyleProfile_OmitsStyleProfileBlock', () => {
+    const prompt = buildSystemPrompt(makeMockAdapter(), null);
+    expect(prompt).not.toContain('[STYLE PROFILE]');
+  });
+
+  it('BuildSystemPrompt_WithNullStyleProfile_OmitsStyleProfileBlock', () => {
+    const prompt = buildSystemPrompt(makeMockAdapter(), null, null);
+    expect(prompt).not.toContain('[STYLE PROFILE]');
   });
 });
 
@@ -295,5 +322,84 @@ describe('runAgentLoop', () => {
     const secondCallMessages = vi.mocked(sendChat).mock.calls[1][0] as Message[];
     const toolResult = secondCallMessages.find(m => m.role === 'tool');
     expect(toolResult?.content).toContain('Tool error: EWS timeout');
+  });
+});
+
+describe('distillStyleProfile', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const HISTORY: Message[] = [
+    { role: 'user', content: 'Make it shorter and more formal.' },
+    { role: 'assistant', content: 'Dear team, ...' },
+  ];
+
+  it('DistillStyleProfile_WithValidJsonResponse_ReturnsParsedProfile', async () => {
+    const profile: StyleProfile = {
+      tone: 'formal',
+      length: 'short',
+      greeting: 'Dear',
+      signature: 'Best regards',
+      dosAndDonts: ['Avoid slang'],
+      language: 'en',
+    };
+    vi.mocked(sendChat).mockResolvedValue({ content: JSON.stringify(profile), tool_calls: null });
+
+    const result = await distillStyleProfile(HISTORY, SETTINGS);
+
+    expect(result).toEqual(profile);
+    expect(sendChat).toHaveBeenCalledTimes(1);
+  });
+
+  it('DistillStyleProfile_WithJsonWrappedInCodeFence_ReturnsParsedProfile', async () => {
+    const profile: StyleProfile = {
+      tone: 'friendly',
+      length: 'medium',
+      greeting: 'Hi',
+      signature: 'Thanks',
+      dosAndDonts: [],
+      language: 'en',
+    };
+    vi.mocked(sendChat).mockResolvedValue({
+      content: '```json\n' + JSON.stringify(profile) + '\n```',
+      tool_calls: null,
+    });
+
+    const result = await distillStyleProfile(HISTORY, SETTINGS);
+
+    expect(result).toEqual(profile);
+  });
+
+  it('DistillStyleProfile_WithInvalidJson_ThrowsExplicitError', async () => {
+    vi.mocked(sendChat).mockResolvedValue({ content: 'Sorry, I cannot do that.', tool_calls: null });
+
+    await expect(distillStyleProfile(HISTORY, SETTINGS)).rejects.toThrow(
+      /could not (extract|parse) a? ?style profile/i
+    );
+  });
+
+  it('DistillStyleProfile_WithMissingFields_ThrowsExplicitError', async () => {
+    vi.mocked(sendChat).mockResolvedValue({ content: JSON.stringify({ tone: 'formal' }), tool_calls: null });
+
+    await expect(distillStyleProfile(HISTORY, SETTINGS)).rejects.toThrow(
+      /could not (extract|parse) a? ?style profile/i
+    );
+  });
+
+  it('DistillStyleProfile_WithOversizedDosAndDonts_ClampsToSizeBudget', async () => {
+    const bloated = {
+      tone: 'formal',
+      length: 'short',
+      greeting: 'Dear',
+      signature: 'Best regards',
+      dosAndDonts: Array.from({ length: 500 }, (_, i) => `Do not repeat rule number ${i} ever again`),
+      language: 'en',
+    };
+    vi.mocked(sendChat).mockResolvedValue({ content: JSON.stringify(bloated), tool_calls: null });
+
+    const result = await distillStyleProfile(HISTORY, SETTINGS);
+
+    expect(JSON.stringify(result).length).toBeLessThanOrEqual(2048);
   });
 });

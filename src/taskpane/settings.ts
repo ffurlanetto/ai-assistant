@@ -78,6 +78,70 @@ export function resolveSettings(policy: OrgPolicy = {}): AddinSettings {
   return applyPolicy(loadSettings(), policy);
 }
 
+/**
+ * Distilled, long-term writing-style profile — persisted in `roamingSettings` as a
+ * single JSON string under the `styleProfile` key. Deliberately small (bounded by
+ * `MAX_STYLE_PROFILE_BYTES`, well under the 32 KB roamingSettings ceiling): we store
+ * a distilled summary, never raw conversation history.
+ */
+export interface StyleProfile {
+  tone: string;
+  length: string;
+  greeting: string;
+  signature: string;
+  dosAndDonts: string[];
+  language: string;
+}
+
+/** Serialized size ceiling for a `StyleProfile`, per the plan's "~2 KB" budget. */
+export const MAX_STYLE_PROFILE_BYTES = 2048;
+
+/**
+ * Loads the persistent style profile from `roamingSettings`. Returns `null` when
+ * absent or when the stored value is not valid JSON — a corrupt entry degrades to
+ * "no profile" rather than throwing, since this is best-effort context, not
+ * critical state.
+ */
+export function loadStyleProfile(): StyleProfile | null {
+  const raw = Office.context.roamingSettings.get("styleProfile") as string | undefined;
+  if (!raw) {
+    return null;
+  }
+  try {
+    return JSON.parse(raw) as StyleProfile;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Persists the style profile to `roamingSettings`. Throws if the serialized
+ * profile exceeds `MAX_STYLE_PROFILE_BYTES` — callers (e.g. `distillStyleProfile`)
+ * should keep the LLM's output compact; this is the last line of defense against
+ * an oversized write eating into the 32 KB roamingSettings budget.
+ */
+export async function saveStyleProfile(profile: StyleProfile): Promise<void> {
+  const json = JSON.stringify(profile);
+  if (json.length > MAX_STYLE_PROFILE_BYTES) {
+    throw new Error(
+      `Style profile exceeds the ${MAX_STYLE_PROFILE_BYTES}-byte limit (${json.length} bytes).`
+    );
+  }
+  const rs = Office.context.roamingSettings;
+  rs.set("styleProfile", json);
+  return new Promise((resolve, reject) => {
+    rs.saveAsync((result: Office.AsyncResult<void>) => {
+      if (result.status === Office.AsyncResultStatus.Succeeded) {
+        resolve();
+      } else {
+        reject(
+          new Error(`Failed to save style profile: ${result.error?.message ?? "unknown error"}`)
+        );
+      }
+    });
+  });
+}
+
 export async function saveSettings(settings: AddinSettings): Promise<void> {
   const rs = Office.context.roamingSettings;
   rs.set("baseUrl", settings.baseUrl);
