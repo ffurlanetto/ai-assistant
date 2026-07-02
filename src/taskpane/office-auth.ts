@@ -11,7 +11,9 @@ import { debugLog } from "./debug";
 
 // Minimum delegated scopes. Mail.Read covers list/search/get-body; User.Read is
 // required so the token request includes a scope beyond openid/profile/email.
-const GRAPH_SCOPES = ["Mail.Read", "User.Read"];
+// Calendars.Read enables read-only calendar grounding (GET /me/calendarView) —
+// see docs/superpowers/plans/2026-07-02-gap-1-grounding-calendar-attachments.md.
+const GRAPH_SCOPES = ["Mail.Read", "User.Read", "Calendars.Read"];
 
 // `common` supports work/school and personal accounts. A multi-tenant app
 // registration means one registration serves every tenant.

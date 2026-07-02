@@ -38,6 +38,14 @@ describe('office-auth token acquisition', () => {
     expect(acquireTokenPopup).not.toHaveBeenCalled();
   });
 
+  it('GetGraphTokenSilent_RequestsMailUserAndCalendarScopes', async () => {
+    const { acquireTokenSilent } = mockPca({ silent: { accessToken: 'silent-token' } });
+    await getGraphTokenSilent('client-123');
+    expect(acquireTokenSilent).toHaveBeenCalledWith(
+      expect.objectContaining({ scopes: ['Mail.Read', 'User.Read', 'Calendars.Read'] })
+    );
+  });
+
   it('GetGraphTokenSilent_WhenAcquireFails_ReturnsNullWithoutPopup', async () => {
     const { acquireTokenPopup } = mockPca({ silent: new Error('no_account_error') });
     const token = await getGraphTokenSilent('client-123');

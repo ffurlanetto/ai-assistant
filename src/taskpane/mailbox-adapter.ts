@@ -40,6 +40,15 @@ export interface SearchOptions {
 
 export type ListFilter = "today" | "unread" | "needs_reply";
 
+export interface CalendarEvent {
+  id: string;
+  subject: string;
+  start: string;
+  end: string;
+  organizer: string;
+  location: string;
+}
+
 export interface MailboxAdapter {
   readonly type: "graph" | "officejs" | "unavailable";
   listEmails(filter: ListFilter, folder?: string): Promise<EmailSummary[]>;
@@ -47,7 +56,13 @@ export interface MailboxAdapter {
   getEmailBody(itemId: string): Promise<string>;
   draftNewEmail(to: string, subject: string, body: string): Promise<void>;
   replyToEmail(itemId: string, body: string): Promise<void>;
+  listCalendarEvents(fromIso: string, toIso: string): Promise<CalendarEvent[]>;
 }
+
+// Read-only calendar grounding requires Graph (Exchange Online). EWS on-premises
+// mailboxes have no calendarView-equivalent wired up in v1 — degrade cleanly
+// with a clear, actionable message rather than a confusing protocol error.
+const CALENDAR_REQUIRES_GRAPH_MESSAGE = "Calendar requires Graph (Exchange Online).";
 
 // ─── EWS helpers ────────────────────────────────────────────────────────────
 
@@ -264,6 +279,12 @@ export class OfficeJsAdapter implements MailboxAdapter {
       htmlBody: `<p>${body.replace(/\n/g, "<br>")}</p>`,
     });
   }
+
+  async listCalendarEvents(): Promise<CalendarEvent[]> {
+    // EWS has a FindItem/CalendarView equivalent, but it is not implemented in
+    // v1 (see plan gap-1) — degrade cleanly instead of a confusing protocol error.
+    throw new Error(CALENDAR_REQUIRES_GRAPH_MESSAGE);
+  }
 }
 
 // ─── GraphAdapter ─────────────────────────────────────────────────────────────
@@ -278,6 +299,15 @@ interface GraphMessage {
   receivedDateTime: string;
   isRead: boolean;
   body: { contentType: string; content: string };
+}
+
+interface GraphCalendarEvent {
+  id: string;
+  subject: string;
+  start: { dateTime: string; timeZone: string };
+  end: { dateTime: string; timeZone: string };
+  organizer: { emailAddress: { name: string; address: string } };
+  location: { displayName: string };
 }
 
 export class GraphAdapter implements MailboxAdapter {
@@ -380,6 +410,30 @@ export class GraphAdapter implements MailboxAdapter {
       htmlBody: `<p>${body.replace(/\n/g, "<br>")}</p>`,
     });
   }
+
+  async listCalendarEvents(fromIso: string, toIso: string): Promise<CalendarEvent[]> {
+    const params = new URLSearchParams({
+      startDateTime: fromIso,
+      endDateTime: toIso,
+      $select: "subject,start,end,organizer,location",
+      $orderby: "start/dateTime",
+      $top: "50",
+    });
+    const url = `${GRAPH_BASE}/me/calendarView?${params.toString()}`;
+    const data = await this.graphGet<{ value: GraphCalendarEvent[] }>(url);
+    return data.value.map((e) => this.toCalendarEvent(e));
+  }
+
+  private toCalendarEvent(event: GraphCalendarEvent): CalendarEvent {
+    return {
+      id: event.id,
+      subject: event.subject ?? "(no subject)",
+      start: event.start?.dateTime ?? "",
+      end: event.end?.dateTime ?? "",
+      organizer: event.organizer?.emailAddress?.address ?? "",
+      location: event.location?.displayName ?? "",
+    };
+  }
 }
 
 // ─── UnavailableMailboxAdapter ────────────────────────────────────────────────
@@ -408,6 +462,10 @@ export class UnavailableMailboxAdapter implements MailboxAdapter {
 
   async replyToEmail(_itemId: string, body: string): Promise<void> {
     openReplyWindow(body);
+  }
+
+  async listCalendarEvents(): Promise<CalendarEvent[]> {
+    throw new Error(CONNECT_ACCOUNT_MESSAGE);
   }
 }
 

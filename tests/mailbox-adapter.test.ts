@@ -165,6 +165,12 @@ describe('OfficeJsAdapter', () => {
         expect.objectContaining({ htmlBody: expect.stringContaining('My reply text') })
           );
        });
+
+  it('ListCalendarEvents_ThrowsGraphRequiredMessage', async () => {
+    await expect(adapter.listCalendarEvents('2026-07-01', '2026-07-08')).rejects.toThrow(
+      /Calendar requires Graph/i
+    );
+  });
 });
 
 describe('detectAdapter', () => {
@@ -343,6 +349,48 @@ describe('GraphAdapter', () => {
     global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 401, statusText: 'Unauthorized' });
     await expect(adapter.listEmails('today')).rejects.toThrow('Graph API error: Unauthorized');
   });
+
+  it('ListCalendarEvents_WithDateRange_CallsCalendarViewAndReturnsEvents', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        value: [
+          {
+            id: 'evt1',
+            subject: 'Team sync',
+            start: { dateTime: '2026-07-03T09:00:00.0000000', timeZone: 'UTC' },
+            end: { dateTime: '2026-07-03T09:30:00.0000000', timeZone: 'UTC' },
+            organizer: { emailAddress: { name: 'Alice', address: 'alice@example.com' } },
+            location: { displayName: 'Room 42' },
+          },
+        ],
+      }),
+    });
+
+    const events = await adapter.listCalendarEvents('2026-07-01', '2026-07-08');
+
+    expect(events).toHaveLength(1);
+    expect(events[0]).toEqual({
+      id: 'evt1',
+      subject: 'Team sync',
+      start: '2026-07-03T09:00:00.0000000',
+      end: '2026-07-03T09:30:00.0000000',
+      organizer: 'alice@example.com',
+      location: 'Room 42',
+    });
+    const url = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
+    expect(url).toContain('/me/calendarView');
+    expect(url).toContain('startDateTime=2026-07-01');
+    expect(url).toContain('endDateTime=2026-07-08');
+    expect(url).toContain('%24orderby=start%2FdateTime');
+  });
+
+  it('ListCalendarEvents_WhenGraphReturnsError_ThrowsError', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 403, statusText: 'Forbidden' });
+    await expect(adapter.listCalendarEvents('2026-07-01', '2026-07-08')).rejects.toThrow(
+      'Graph API error: Forbidden'
+    );
+  });
 });
 
 describe('UnavailableMailboxAdapter', () => {
@@ -359,5 +407,12 @@ describe('UnavailableMailboxAdapter', () => {
     const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: 'client-123' });
     await adapter.draftNewEmail('to@example.com', 'Subject', 'Body');
     expect(Office.context.mailbox.displayNewMessageForm).toHaveBeenCalled();
+  });
+
+  it('ListCalendarEvents_WhenAccountNotConnected_ThrowsConnectMessage', async () => {
+    vi.mocked(isNaaSupported).mockReturnValue(true);
+    vi.mocked(getGraphTokenSilent).mockResolvedValue(null);
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: 'client-123' });
+    await expect(adapter.listCalendarEvents('2026-07-01', '2026-07-08')).rejects.toThrow(/connect/i);
   });
 });
