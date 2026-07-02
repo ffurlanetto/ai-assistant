@@ -38,7 +38,11 @@
 - Consumes: `Office.context.mailbox.addHandlerAsync`, `removeHandlerAsync`, `Office.EventType.ItemChanged` (Office.js).
 - Produces:
   - `addItemChangedHandler(handler: () => void): void`
-  - `removeItemChangedHandler(handler: () => void): void`
+  - `removeItemChangedHandler(): void`
+
+  Note : `Office.context.mailbox.removeHandlerAsync` (surface Mailbox) ne supporte
+  pas de filtre par handler — il retire tous les handlers de l'événement. On ne
+  passe donc pas de handler et `removeItemChangedHandler` ne prend aucun argument.
 
 - [ ] **Step 1: Étendre le mock Office (setup) pour supporter les handlers**
 
@@ -81,13 +85,12 @@ describe('office-mail ItemChanged handlers', () => {
   });
 
   it('removeItemChangedHandler_WhenCalled_UnregistersItemChangedHandler', () => {
-    const handler = vi.fn();
-    removeItemChangedHandler(handler);
+    removeItemChangedHandler();
 
     const removeMock = vi.mocked(Office.context.mailbox.removeHandlerAsync);
     expect(removeMock).toHaveBeenCalledTimes(1);
     expect(removeMock.mock.calls[0][0]).toBe(Office.EventType.ItemChanged);
-    expect(removeMock.mock.calls[0][1]).toEqual({ handler });
+    expect(removeMock.mock.calls[0]).toHaveLength(1);
   });
 });
 ```
@@ -107,9 +110,12 @@ export function addItemChangedHandler(handler: () => void): void {
   Office.context.mailbox.addHandlerAsync(Office.EventType.ItemChanged, handler);
 }
 
-/** Remove a previously registered ItemChanged handler. */
-export function removeItemChangedHandler(handler: () => void): void {
-  Office.context.mailbox.removeHandlerAsync(Office.EventType.ItemChanged, { handler });
+/**
+ * Remove all ItemChanged handlers. The Mailbox API does not support removing a
+ * single handler; since the add-in registers only one, this is equivalent.
+ */
+export function removeItemChangedHandler(): void {
+  Office.context.mailbox.removeHandlerAsync(Office.EventType.ItemChanged);
 }
 ```
 
@@ -141,7 +147,7 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 - Test: `tests/components/ChatPanel.test.tsx`
 
 **Interfaces:**
-- Consumes: `addItemChangedHandler(handler: () => void): void`, `removeItemChangedHandler(handler: () => void): void` (Task 1), `getEmailContext(): Promise<EmailContext | null>` (existant).
+- Consumes: `addItemChangedHandler(handler: () => void): void`, `removeItemChangedHandler(): void` (Task 1), `getEmailContext(): Promise<EmailContext | null>` (existant).
 - Produces: (aucune nouvelle API publique — comportement interne du composant.)
 
 - [ ] **Step 1: Étendre le mock du module office-mail dans le test**
@@ -226,7 +232,7 @@ Remplacer le `useEffect` de montage (lignes 36-41) par :
       void getEmailContext().then(ctx => setEmailContext(ctx));
     };
     addItemChangedHandler(refreshContext);
-    return () => removeItemChangedHandler(refreshContext);
+    return () => removeItemChangedHandler();
   }, []);
 ```
 
