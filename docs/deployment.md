@@ -1,77 +1,77 @@
-# Release & déploiement — ai-assistant
+# Release & deployment — ai-assistant
 
-Guide de mise en production de l'add-in Outlook `ai-assistant`.
+Production deployment guide for the `ai-assistant` Outlook add-in.
 
-> Contexte d'authentification : l'add-in accède à la boîte mail via **Microsoft Graph** avec **Nested App Authentication (NAA)**. L'ancien chemin EWS/callback-token est déprécié (voir [ADR-001](adr/ADR-001-naa-graph-replaces-ews-callback-tokens.md)). L'ID d'application Entra est codé en dur dans `src/taskpane/config.ts` (`GRAPH_CLIENT_ID`) — c'est un identifiant **public**, pas un secret.
+> Authentication context: the add-in accesses the mailbox via **Microsoft Graph** with **Nested App Authentication (NAA)**. The legacy EWS/callback-token path is deprecated (see [ADR-001](adr/ADR-001-naa-graph-replaces-ews-callback-tokens.md)). The Entra application ID is hardcoded in `src/taskpane/config.ts` (`GRAPH_CLIENT_ID`) — it is a **public** identifier, not a secret.
 
 ---
 
-## Vue d'ensemble
+## Overview
 
-Un add-in Office = **des fichiers statiques (HTML/JS/CSS) servis en HTTPS** + **un manifeste** qui pointe vers ces fichiers et est distribué aux utilisateurs. Déployer consiste donc à :
+An Office add-in = **static files (HTML/JS/CSS) served over HTTPS** + **a manifest** that points to these files and is distributed to users. Deploying therefore consists of:
 
-1. Produire le bundle de production (`npm run build` → `dist/`).
-2. Héberger `dist/` derrière un domaine **HTTPS**.
-3. Repointer le manifeste **et** l'app Entra sur ce domaine de production.
-4. Distribuer le manifeste aux utilisateurs.
-5. Valider.
+1. Producing the production bundle (`npm run build` → `dist/`).
+2. Hosting `dist/` behind an **HTTPS** domain.
+3. Repointing the manifest **and** the Entra app to this production domain.
+4. Distributing the manifest to users.
+5. Validating.
 
 ```
-Code → dist/ (build) → Hébergement HTTPS → Manifeste (URLs prod) → Distribution → Utilisateurs
+Code → dist/ (build) → HTTPS hosting → Manifest (prod URLs) → Distribution → Users
                                     ↑
-                          App Entra (redirect URIs prod)
+                          Entra app (prod redirect URIs)
 ```
 
 ---
 
-## Prérequis
+## Prerequisites
 
-- Un **domaine HTTPS** de production (ex. `https://ai-assistant.contoso.com`).
-- Accès à l'**app Entra** `4d32d9e5-7cec-4606-abf0-6bf660e92fef` (portail [entra.microsoft.com](https://entra.microsoft.com)).
-- Selon le canal de distribution :
-  - **Interne** : droits admin sur le **Centre d'administration Microsoft 365**.
-  - **Public** : un compte **Partner Center** (Microsoft Marketplace / AppSource).
+- A production **HTTPS domain** (e.g. `https://ai-assistant.contoso.com`).
+- Access to the **Entra app** `4d32d9e5-7cec-4606-abf0-6bf660e92fef` (portal [entra.microsoft.com](https://entra.microsoft.com)).
+- Depending on the distribution channel:
+  - **Internal**: admin rights on the **Microsoft 365 admin center**.
+  - **Public**: a **Partner Center** account (Microsoft Marketplace / AppSource).
 
 ---
 
-## Renommer l'add-in
+## Renaming the add-in
 
-Le nom « AI Assistant » vit à deux endroits distincts (voir plan
-`docs/superpowers/plans/2026-07-02-app-name-and-logo.md`) :
+The name "AI Assistant" lives in two distinct places (see plan
+`docs/superpowers/plans/2026-07-02-app-name-and-logo.md`):
 
-| Périmètre | Configurable au runtime ? | Mécanisme |
+| Scope | Configurable at runtime? | Mechanism |
 |---|---|---|
-| Nom dans l'UI du volet (en-tête, titre d'onglet) | ✅ oui | `config.json` (`appName`), lu au boot — voir la section [Configuration d'organisation](#configuration-dorganisation-configjson) |
-| Nom au niveau Outlook (ruban, bouton, fiche add-in) | ❌ non | `manifest.json` statique → script de renommage, **avant build** |
+| Name in the task pane UI (header, tab title) | ✅ yes | `config.json` (`appName`), read at boot — see the [Organization configuration](#organization-configuration-configjson) section |
+| Name at the Outlook level (ribbon, button, add-in card) | ❌ no | Static `manifest.json` → rename script, **before build** |
 
-Pour un renommage permanent (marque blanche, fork), lancer avant `npm run build` :
+For a permanent rename (white-labeling, fork), run before `npm run build`:
 
 ```bash
 bash scripts/rename-addin.sh "Acme Mail AI"
 ```
 
-Le script réécrit dans `manifest.json` : `name.short`, `name.full`,
-`description.full`, les labels de groupe du ruban, les libellés et tooltips
-des boutons — et met à jour `DEFAULT_APP_NAME` dans `src/taskpane/config.ts`
-(et `config.json` s'il existe déjà à la racine). Idempotent : relancer avec le
-même nom ne change rien ; relancer avec un nom différent réécrit proprement le
-nom précédent. Valider ensuite avec `npx office-addin-manifest validate manifest.json`.
+The script rewrites in `manifest.json`: `name.short`, `name.full`,
+`description.full`, the ribbon group labels, the button labels and tooltips —
+and updates `DEFAULT_APP_NAME` in `src/taskpane/config.ts`
+(and `config.json` if it already exists at the root). Idempotent: rerunning with the
+same name changes nothing; rerunning with a different name cleanly rewrites the
+previous name. Then validate with `npx office-addin-manifest validate manifest.json`.
 
 ---
 
-## Étape 1 — Build de production
+## Step 1 — Production build
 
 ```bash
 npm run build
 ```
 
-Génère le bundle minifié dans `dist/`. C'est **le contenu de `dist/`** qui est mis en ligne, jamais le code source.
+Generates the minified bundle in `dist/`. It is **the content of `dist/`** that gets deployed, never the source code.
 
 ---
 
-## Étape 2 — Hébergement HTTPS
+## Step 2 — HTTPS hosting
 
-Déposer `dist/` sur n'importe quel hébergement statique **HTTPS** :
+Deploy `dist/` on any **HTTPS** static hosting:
 
 - Azure Static Web Apps
 - Cloudflare Pages
@@ -79,102 +79,102 @@ Déposer `dist/` sur n'importe quel hébergement statique **HTTPS** :
 - AWS S3 + CloudFront
 - …
 
-Contraintes :
+Constraints:
 
-- **HTTPS obligatoire** — Office refuse de charger un add-in en HTTP.
-- **`office.js` reste servi depuis le CDN Microsoft** (`https://appsforoffice.microsoft.com/lib/1/hosted/office.js`) — ne jamais le bundler (CLAUDE.md B6).
-- Définir un en-tête **CSP** côté serveur (éviter `unsafe-inline` si possible, cf. B3).
+- **HTTPS is mandatory** — Office refuses to load an add-in over HTTP.
+- **`office.js` must stay served from the Microsoft CDN** (`https://appsforoffice.microsoft.com/lib/1/hosted/office.js`) — never bundle it (CLAUDE.md B6).
+- Define a **CSP** header server-side (avoid `unsafe-inline` if possible, see B3).
 
 ---
 
-## Étape 3 — Repointer le manifeste et l'app Entra sur la prod
+## Step 3 — Repoint the manifest and Entra app to production
 
 ### 3a. `manifest.json`
 
-Remplacer **toutes** les occurrences de `https://localhost:3000/...` par le domaine de production :
+Replace **all** occurrences of `https://localhost:3000/...` with the production domain:
 
-- Les URLs de source (`sourceLocation`, page de commandes, task pane).
-- Les URLs d'icônes.
-- `validDomains` — conserver les domaines d'auth déjà présents :
+- Source URLs (`sourceLocation`, commands page, task pane).
+- Icon URLs.
+- `validDomains` — keep the auth domains already present:
 
 ```json
 "validDomains": ["your-domain.com", "graph.microsoft.com", "login.microsoftonline.com"]
 ```
 
-### 3b. App Entra — redirect URIs de production
+### 3b. Entra app — production redirect URIs
 
-Portail Entra → l'app `4d32d9e5-…` → **Authentication** → **Single-page application**, ajouter (en plus des URIs localhost) :
+Entra portal → the app `4d32d9e5-…` → **Authentication** → **Single-page application**, add (in addition to the localhost URIs):
 
 ```
-brk-multihub://your-domain.com          ← origine seule, pas de chemin, schéma brk-multihub://
+brk-multihub://your-domain.com          ← origin only, no path, brk-multihub:// scheme
 https://your-domain.com/taskpane.html
 ```
 
-- Garder le type de comptes **multi-tenant**.
-- `GRAPH_CLIENT_ID` (dans le code) **ne change pas** — c'est la même app.
-- Permissions déléguées requises : **`Mail.Read`**, **`User.Read`**.
+- Keep the **multi-tenant** account type.
+- `GRAPH_CLIENT_ID` (in the code) **does not change** — it's the same app.
+- Required delegated permissions: **`Mail.Read`**, **`User.Read`**.
 
 ---
 
-## Étape 4 — Distribution
+## Step 4 — Distribution
 
-| Canal | Quand l'utiliser | Comment |
+| Channel | When to use | How |
 |---|---|---|
-| **Centre d'admin M365 → Applications intégrées** (Centralized Deployment) | Votre organisation / usage interne | L'admin téléverse `manifest.json` et l'affecte à des utilisateurs/groupes |
-| **Microsoft Marketplace (AppSource)** via Partner Center | Public / autres organisations | Soumission à validation : URL de confidentialité, URL de support, captures d'écran requises |
-| **Sideload** | Tests uniquement | Téléversement manuel du manifeste |
+| **M365 admin center → Integrated apps** (Centralized Deployment) | Your organization / internal use | The admin uploads `manifest.json` and assigns it to users/groups |
+| **Microsoft Marketplace (AppSource)** via Partner Center | Public / other organizations | Submission for validation: privacy URL, support URL, screenshots required |
+| **Sideload** | Testing only | Manual manifest upload |
 
-### Consentement (multi-tenant)
+### Consent (multi-tenant)
 
-L'app étant multi-tenant avec la permission **déléguée** `Mail.Read`, chaque utilisateur consent **une fois** à la première utilisation. Le token ne donne accès qu'à la **propre** boîte de l'utilisateur signé.
+Since the app is multi-tenant with the **delegated** permission `Mail.Read`, each user consents **once** on first use. The token only grants access to the signed-in user's **own** mailbox.
 
-Exception : si un tenant a **désactivé le consentement utilisateur**, un **admin** de ce tenant doit accorder le consentement une fois. On peut lui fournir une URL d'admin-consent :
+Exception: if a tenant has **disabled user consent**, an **admin** of that tenant must grant consent once. You can provide them an admin-consent URL:
 
 ```
 https://login.microsoftonline.com/organizations/v2.0/adminconsent?client_id=4d32d9e5-7cec-4606-abf0-6bf660e92fef&scope=offline_access openid profile Mail.Read User.Read&redirect_uri=https://your-domain.com/taskpane.html
 ```
 
-> La page `redirect_uri` doit figurer dans les redirect URIs SPA de l'app, à côté du `brk-multihub`.
+> The `redirect_uri` page must be listed among the app's SPA redirect URIs, alongside the `brk-multihub` one.
 
 ---
 
-## Étape 5 — Validation finale
+## Step 5 — Final validation
 
 ```bash
-npx office-addin-manifest validate manifest.json   # doit passer
+npx office-addin-manifest validate manifest.json   # must pass
 ```
 
-Tester sur les surfaces cibles (CLAUDE.md B6) :
+Test on the target surfaces (CLAUDE.md B6):
 
-- Outlook sur le web (Edge/Chrome)
-- Outlook (new) / Microsoft 365 sous Windows
-- Outlook sous Mac
+- Outlook on the web (Edge/Chrome)
+- Outlook (new) / Microsoft 365 on Windows
+- Outlook on Mac
 
-Vérifier le badge d'accès dans le panneau :
+Check the access badge in the panel:
 
-- **Full access** → NAA/Graph opérationnel.
-- **Not connected** → l'ID client résout mais le token échoue (consentement/redirect).
-- **Limited access** → aucun ID client (repli EWS).
+- **Full access** → NAA/Graph operational.
+- **Not connected** → the client ID resolves but the token fails (consent/redirect).
+- **Limited access** → no client ID (EWS fallback).
 
 ---
 
-## Configuration d'organisation (`config.json`)
+## Organization configuration (`config.json`)
 
-Une entreprise peut **imposer** les paramètres AI provider (URL de base, clé API, modèle) et
-**verrouiller/masquer** les champs correspondants dans Settings, sans rebuild du bundle.
+A company can **enforce** the AI provider settings (base URL, API key, model) and
+**lock/hide** the corresponding fields in Settings, without rebuilding the bundle.
 
-### Comment ça marche
+### How it works
 
-Le manifeste n'offre pas de canal standard pour injecter de la configuration runtime dans le JS
-du task pane. Le mécanisme retenu est une **config d'organisation hébergée à la même origine** que
-l'add-in : au démarrage, le task pane tente `fetch("/config.json")` (voir `src/taskpane/policy.ts`).
-Absence de fichier, erreur réseau ou JSON invalide → repli silencieux sur `{}` (aucune policy), puis
-sur les valeurs par défaut de build (`src/taskpane/config.ts`) — jamais de crash.
+The manifest doesn't offer a standard channel to inject runtime configuration into the task pane's
+JS. The chosen mechanism is an **organization config hosted on the same origin** as
+the add-in: at startup, the task pane attempts `fetch("/config.json")` (see `src/taskpane/policy.ts`).
+Missing file, network error, or invalid JSON → silent fallback to `{}` (no policy), then
+to the build-time defaults (`src/taskpane/config.ts`) — never a crash.
 
-### Déployer une policy
+### Deploying a policy
 
-1. Copier `public/config.json.example` (inclus dans `dist/` par le build) vers `config.json`.
-2. Éditer les champs à imposer :
+1. Copy `public/config.json.example` (included in `dist/` by the build) to `config.json`.
+2. Edit the fields to enforce:
 
 ```json
 {
@@ -185,58 +185,58 @@ sur les valeurs par défaut de build (`src/taskpane/config.ts`) — jamais de cr
 }
 ```
 
-3. Déposer ce `config.json` **à la racine** de l'hébergement, à côté de `taskpane.html`.
+3. Deploy this `config.json` **at the root** of the hosting, next to `taskpane.html`.
 
-### Effets `locked` / `hidden`
+### `locked` / `hidden` effects
 
-| Champ | `locked` | `hidden` |
+| Field | `locked` | `hidden` |
 |---|---|---|
-| Comportement | Champ affiché en lecture seule dans Settings ; valeur imposée conservée à la sauvegarde | Champ non affiché du tout (implique `locked`) |
-| Résolution | policy imposée > override utilisateur (`roamingSettings`) > défaut `config.ts` | idem |
+| Behavior | Field shown read-only in Settings; enforced value is kept on save | Field not shown at all (implies `locked`) |
+| Resolution | enforced policy > user override (`roamingSettings`) > `config.ts` default | same |
 
-Un bandeau « Some settings are managed by your organization » s'affiche dans Settings dès qu'au
-moins un champ est imposé, verrouillé ou masqué.
+A banner "Some settings are managed by your organization" is shown in Settings as soon as at
+least one field is enforced, locked, or hidden.
 
-### Avertissement sécurité
+### Security warning
 
-Un token/clé API imposé via `config.json` reste **visible côté client** (requêtes réseau, DevTools) —
-c'est une commodité de déploiement, pas un secret protégé. Pour un vrai secret, proxifier les appels
-AI via un backend d'entreprise (hors périmètre de cette fonctionnalité).
+A token/API key enforced via `config.json` remains **visible client-side** (network requests, DevTools) —
+it's a deployment convenience, not a protected secret. For a real secret, proxy the
+AI calls through an enterprise backend (out of scope for this feature).
 
 ---
 
-## Versionnage & rollback
+## Versioning & rollback
 
-- Incrémenter `version` dans `manifest.json` à **chaque** release.
-- Le déploiement de nouveau code = republier `dist/` sur l'hébergement (les URLs du manifeste ne changent pas entre deux versions de code sur le même domaine → pas besoin de redistribuer le manifeste sauf si les URLs, permissions ou version changent).
-- **Rollback** : redéployer le `dist/` de la version précédente sur l'hébergement. Si le manifeste a changé (permissions/URLs), redistribuer l'ancien manifeste.
+- Increment `version` in `manifest.json` at **every** release.
+- Deploying new code = republishing `dist/` on the hosting (the manifest URLs don't change between two code versions on the same domain → no need to redistribute the manifest unless URLs, permissions, or version change).
+- **Rollback**: redeploy the previous version's `dist/` on the hosting. If the manifest changed (permissions/URLs), redistribute the old manifest.
 
 ---
 
-## Dépannage
+## Troubleshooting
 
-| Symptôme | Cause probable | Action |
+| Symptom | Likely cause | Action |
 |---|---|---|
-| Badge **Not connected**, « The operation attempt is invalid » | Redirect `brk-multihub://<domaine>` absent, ou host sans support NAA | Ajouter le redirect SPA ; vérifier `Office.context.requirements.isSetSupported("NestedAppAuth","1.1")` |
-| Popup de consentement puis échec | Tenant sans consentement utilisateur | Fournir l'URL d'admin-consent (étape 4) |
-| Badge **Limited access** | `GRAPH_CLIENT_ID` vide dans le build | Renseigner `src/taskpane/config.ts` puis rebuild |
-| Task pane blanc | Certif HTTPS / CSP / mauvaise URL manifeste | Vérifier l'hébergement HTTPS et les URLs du manifeste |
-| Validation manifeste échoue | Propriété `builtInGroupId` invalide | Corriger le groupe de ruban dans `manifest.json` |
+| **Not connected** badge, "The operation attempt is invalid" | `brk-multihub://<domain>` redirect missing, or host without NAA support | Add the SPA redirect; check `Office.context.requirements.isSetSupported("NestedAppAuth","1.1")` |
+| Consent popup then failure | Tenant without user consent | Provide the admin-consent URL (step 4) |
+| **Limited access** badge | `GRAPH_CLIENT_ID` empty in the build | Set `src/taskpane/config.ts` then rebuild |
+| Blank task pane | HTTPS certificate / CSP / wrong manifest URL | Check the HTTPS hosting and the manifest URLs |
+| Manifest validation fails | Invalid `builtInGroupId` property | Fix the ribbon group in `manifest.json` |
 
-Pour du diagnostic fin côté auth : activer les logs dans la console du task pane —
+For fine-grained auth-side diagnostics: enable logs in the task pane console —
 
 ```js
 localStorage.aiAssistantDebug = "1"
 ```
 
-puis recharger et lire les lignes `[ai-assistant:adapter]` / `[ai-assistant:auth:*]`.
+then reload and read the `[ai-assistant:adapter]` / `[ai-assistant:auth:*]` lines.
 
 ---
 
-## Références
+## References
 
-- [ADR-001 — NAA + Graph remplace EWS/callback tokens](adr/ADR-001-naa-graph-replaces-ews-callback-tokens.md)
+- [ADR-001 — NAA + Graph replaces EWS/callback tokens](adr/ADR-001-naa-graph-replaces-ews-callback-tokens.md)
 - [Enable SSO with nested app authentication](https://learn.microsoft.com/office/dev/add-ins/develop/enable-nested-app-authentication-in-your-add-in)
 - [Publish an add-in that requires admin consent](https://learn.microsoft.com/office/dev/add-ins/publish/publish-nested-app-auth-add-in)
 - [Deploy add-ins in the Microsoft 365 admin center](https://learn.microsoft.com/microsoft-365/admin/manage/manage-deployment-of-add-ins)
-- Commandes du projet : CLAUDE.md §B4 · Workflow de déploiement : §B8
+- Project commands: CLAUDE.md §B4 · Deployment workflow: §B8
