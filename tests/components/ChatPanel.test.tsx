@@ -1,8 +1,9 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { FluentProvider, webLightTheme } from '@fluentui/react-components';
+import { FluentProvider } from '@fluentui/react-components';
 import { ChatPanel } from '../../src/taskpane/components/ChatPanel';
+import { bnpLightTheme } from '../../src/taskpane/theme';
 
 vi.mock('../../src/taskpane/office-mail', () => ({
   getEmailContext: vi.fn().mockResolvedValue(null),
@@ -46,7 +47,7 @@ import { loadSettings } from '../../src/taskpane/settings';
 import { detectAdapter, connectGraphAdapter } from '../../src/taskpane/mailbox-adapter';
 
 function wrap(ui: React.ReactElement) {
-  return render(<FluentProvider theme={webLightTheme}>{ui}</FluentProvider>);
+  return render(<FluentProvider theme={bnpLightTheme}>{ui}</FluentProvider>);
 }
 
 describe('ChatPanel', () => {

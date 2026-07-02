@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import { Button, Text, Tooltip, Badge, MessageBar, MessageBarBody, Spinner } from "@fluentui/react-components";
+import { Button, Text, Tooltip, Badge, MessageBar, MessageBarBody, Spinner, tokens } from "@fluentui/react-components";
 import { Settings24Regular } from "@fluentui/react-icons";
 import { ChatMessage } from "./ChatMessage";
 import { QuickActions } from "./QuickActions";
@@ -126,7 +126,7 @@ export function ChatPanel({ onSettings }: ChatPanelProps) {
           alignItems: "center",
           justifyContent: "space-between",
           padding: "8px 12px",
-          borderBottom: "1px solid #e0e0e0",
+          borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
           flexShrink: 0,
         }}
       >
@@ -177,8 +177,8 @@ export function ChatPanel({ onSettings }: ChatPanelProps) {
         <div
           style={{
             padding: "4px 12px",
-            background: "#f3f2f1",
-            borderBottom: "1px solid #e0e0e0",
+            background: tokens.colorNeutralBackground3,
+            borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
             display: "flex",
             alignItems: "center",
             gap: 6,
@@ -243,7 +243,7 @@ export function ChatPanel({ onSettings }: ChatPanelProps) {
       <div
         style={{
           padding: "8px 12px",
-          borderTop: "1px solid #e0e0e0",
+          borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
           flexShrink: 0,
           display: "flex",
           flexDirection: "column",
@@ -274,7 +274,7 @@ export function ChatPanel({ onSettings }: ChatPanelProps) {
               resize: "none",
               padding: "6px 8px",
               borderRadius: 4,
-              border: "1px solid #d0d0d0",
+              border: `1px solid ${tokens.colorNeutralStroke1}`,
               fontFamily: "inherit",
               fontSize: 14,
             }}

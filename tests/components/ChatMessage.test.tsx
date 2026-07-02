@@ -1,11 +1,12 @@
 import React from 'react';
 import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { FluentProvider, webLightTheme } from '@fluentui/react-components';
+import { FluentProvider } from '@fluentui/react-components';
 import { ChatMessage } from '../../src/taskpane/components/ChatMessage';
+import { bnpLightTheme } from '../../src/taskpane/theme';
 
 function wrap(ui: React.ReactElement) {
-  return render(<FluentProvider theme={webLightTheme}>{ui}</FluentProvider>);
+  return render(<FluentProvider theme={bnpLightTheme}>{ui}</FluentProvider>);
 }
 
 describe('ChatMessage', () => {

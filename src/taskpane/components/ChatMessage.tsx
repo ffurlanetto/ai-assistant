@@ -1,5 +1,5 @@
 import React from "react";
-import { Text } from "@fluentui/react-components";
+import { Text, tokens } from "@fluentui/react-components";
 
 interface ChatMessageProps {
   role: "user" | "assistant";
@@ -17,8 +17,12 @@ export function ChatMessage({ role, content, isTyping, isToolStatus }: ChatMessa
     borderRadius: 12,
     whiteSpace: "pre-wrap",
     wordBreak: "break-word",
-    backgroundColor: isUser ? "#0078d4" : isToolStatus ? "transparent" : "#f3f2f1",
-    color: isUser ? "#ffffff" : "#323130",
+    backgroundColor: isUser
+      ? tokens.colorBrandBackground
+      : isToolStatus
+        ? "transparent"
+        : tokens.colorNeutralBackground3,
+    color: isUser ? tokens.colorNeutralForegroundOnBrand : tokens.colorNeutralForeground1,
     alignSelf: isUser ? "flex-end" : "flex-start",
     fontStyle: isToolStatus ? "italic" : "normal",
     fontSize: isToolStatus ? 12 : 14,
@@ -35,7 +39,7 @@ export function ChatMessage({ role, content, isTyping, isToolStatus }: ChatMessa
                 width: 6,
                 height: 6,
                 borderRadius: "50%",
-                backgroundColor: "#605e5c",
+                backgroundColor: tokens.colorNeutralForeground3,
                 display: "inline-block",
                 animation: `bounce 1.2s ease-in-out ${i * 0.2}s infinite`,
               }}
