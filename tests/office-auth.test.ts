@@ -1,14 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createNestablePublicClientApplication } from '@azure/msal-browser';
-import { getGraphToken, __resetMsalForTests } from '../src/taskpane/office-auth';
+import {
+  getGraphTokenSilent,
+  getGraphTokenInteractive,
+  isNaaSupported,
+  __resetMsalForTests,
+} from '../src/taskpane/office-auth';
 
-vi.mock('@azure/msal-browser', () => {
-  class InteractionRequiredAuthError extends Error {}
-  return {
-    createNestablePublicClientApplication: vi.fn(),
-    InteractionRequiredAuthError,
-  };
-});
+vi.mock('@azure/msal-browser', () => ({
+  createNestablePublicClientApplication: vi.fn(),
+}));
 
 function mockPca(overrides: Partial<{ silent: unknown; popup: unknown }>) {
   const acquireTokenSilent = vi.fn();
@@ -24,43 +25,47 @@ function mockPca(overrides: Partial<{ silent: unknown; popup: unknown }>) {
   return { acquireTokenSilent, acquireTokenPopup };
 }
 
-describe('getGraphToken', () => {
+describe('office-auth token acquisition', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     __resetMsalForTests();
   });
 
-  it('GetGraphToken_WithEmptyClientId_ReturnsNullWithoutMsal', async () => {
-    const token = await getGraphToken('');
-    expect(token).toBeNull();
-    expect(createNestablePublicClientApplication).not.toHaveBeenCalled();
-  });
-
-  it('GetGraphToken_WhenSilentSucceeds_ReturnsAccessToken', async () => {
+  it('GetGraphTokenSilent_WhenAcquireSucceeds_ReturnsToken', async () => {
     const { acquireTokenPopup } = mockPca({ silent: { accessToken: 'silent-token' } });
-    const token = await getGraphToken('client-123');
+    const token = await getGraphTokenSilent('client-123');
     expect(token).toBe('silent-token');
     expect(acquireTokenPopup).not.toHaveBeenCalled();
   });
 
-  it('GetGraphToken_WhenSilentFailsForAnyReason_FallsBackToPopup', async () => {
-    // A generic BrowserAuthError (e.g. no cached account) — not InteractionRequired —
-    // must still trigger the interactive popup.
-    const { acquireTokenPopup } = mockPca({
-      silent: new Error('no_account_error'),
-      popup: { accessToken: 'popup-token' },
-    });
-    const token = await getGraphToken('client-123');
-    expect(token).toBe('popup-token');
-    expect(acquireTokenPopup).toHaveBeenCalled();
+  it('GetGraphTokenSilent_WhenAcquireFails_ReturnsNullWithoutPopup', async () => {
+    const { acquireTokenPopup } = mockPca({ silent: new Error('no_account_error') });
+    const token = await getGraphTokenSilent('client-123');
+    expect(token).toBeNull();
+    expect(acquireTokenPopup).not.toHaveBeenCalled();
   });
 
-  it('GetGraphToken_WhenPopupAlsoFails_ReturnsNull', async () => {
-    mockPca({
-      silent: new Error('no_account_error'),
-      popup: new Error('user cancelled'),
-    });
-    const token = await getGraphToken('client-123');
+  it('GetGraphTokenSilent_WhenNoClientId_ReturnsNull', async () => {
+    const token = await getGraphTokenSilent('');
     expect(token).toBeNull();
+    expect(createNestablePublicClientApplication).not.toHaveBeenCalled();
+  });
+
+  it('GetGraphTokenInteractive_WhenPopupSucceeds_ReturnsToken', async () => {
+    mockPca({ popup: { accessToken: 'popup-token' } });
+    const token = await getGraphTokenInteractive('client-123');
+    expect(token).toBe('popup-token');
+  });
+
+  it('GetGraphTokenInteractive_WhenPopupFails_ReturnsNull', async () => {
+    mockPca({ popup: new Error('user cancelled') });
+    const token = await getGraphTokenInteractive('client-123');
+    expect(token).toBeNull();
+  });
+
+  it('IsNaaSupported_DelegatesToIsSetSupported', () => {
+    vi.mocked(Office.context.requirements.isSetSupported).mockReturnValue(true);
+    expect(isNaaSupported()).toBe(true);
+    expect(Office.context.requirements.isSetSupported).toHaveBeenCalledWith('NestedAppAuth', '1.1');
   });
 });

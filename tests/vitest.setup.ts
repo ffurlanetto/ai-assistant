@@ -22,6 +22,9 @@ vi.stubGlobal('Office', {
   CoercionType: { Text: 'text', Html: 'html' },
   AsyncResultStatus: { Succeeded: 'succeeded', Failed: 'failed' },
   context: {
+    requirements: {
+      isSetSupported: vi.fn(() => true),
+    },
     mailbox: {
       item: {
         body: {

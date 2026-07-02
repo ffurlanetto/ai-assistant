@@ -1,10 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { OfficeJsAdapter, GraphAdapter, detectAdapter } from '../src/taskpane/mailbox-adapter';
-import { getGraphToken } from '../src/taskpane/office-auth';
+import { OfficeJsAdapter, GraphAdapter, detectAdapter, connectGraphAdapter } from '../src/taskpane/mailbox-adapter';
+import { getGraphTokenSilent, getGraphTokenInteractive, isNaaSupported } from '../src/taskpane/office-auth';
 import type { AddinSettings } from '../src/taskpane/settings';
 
 vi.mock('../src/taskpane/office-auth', () => ({
-  getGraphToken: vi.fn(),
+  getGraphTokenSilent: vi.fn(),
+  getGraphTokenInteractive: vi.fn(),
+  isNaaSupported: vi.fn(() => true),
 }));
 
 // Mutable mock so tests can simulate a hardcoded GRAPH_CLIENT_ID default.
@@ -169,39 +171,59 @@ describe('detectAdapter', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     configMock.GRAPH_CLIENT_ID = '';
+    vi.mocked(isNaaSupported).mockReturnValue(true);
   });
 
-  it('DetectAdapter_WhenNoClientIdAnywhere_ReturnsOfficeJsAdapter', async () => {
+  it('DetectAdapter_WhenNoClientId_ReturnsOfficeJsAdapter', async () => {
     const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: '' });
     expect(adapter.type).toBe('officejs');
-    expect(getGraphToken).not.toHaveBeenCalled();
+    expect(getGraphTokenSilent).not.toHaveBeenCalled();
   });
 
-  it('DetectAdapter_WhenHardcodedClientIdSet_UsesGraphWithoutSettingsOverride', async () => {
-    configMock.GRAPH_CLIENT_ID = 'hardcoded-app-id';
-    vi.mocked(getGraphToken).mockResolvedValue('graph-token-xyz');
-    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: '' });
+  it('DetectAdapter_WhenNaaUnsupported_ReturnsOfficeJsAdapter', async () => {
+    vi.mocked(isNaaSupported).mockReturnValue(false);
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: 'client-123' });
+    expect(adapter.type).toBe('officejs');
+    expect(getGraphTokenSilent).not.toHaveBeenCalled();
+  });
+
+  it('DetectAdapter_WhenNaaSupportedAndSilentToken_ReturnsGraphAdapter', async () => {
+    vi.mocked(getGraphTokenSilent).mockResolvedValue('graph-token-xyz');
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: 'client-123' });
     expect(adapter.type).toBe('graph');
-    expect(getGraphToken).toHaveBeenCalledWith('hardcoded-app-id');
+    expect(getGraphTokenSilent).toHaveBeenCalledWith('client-123');
+  });
+
+  it('DetectAdapter_WhenNaaSupportedAndNoToken_ReturnsUnavailableAdapter', async () => {
+    vi.mocked(getGraphTokenSilent).mockResolvedValue(null);
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: 'client-123' });
+    expect(adapter.type).toBe('unavailable');
   });
 
   it('DetectAdapter_WhenSettingsOverridePresent_TakesPrecedenceOverHardcoded', async () => {
     configMock.GRAPH_CLIENT_ID = 'hardcoded-app-id';
-    vi.mocked(getGraphToken).mockResolvedValue('graph-token-xyz');
+    vi.mocked(getGraphTokenSilent).mockResolvedValue('graph-token-xyz');
     await detectAdapter({ ...BASE_SETTINGS, graphClientId: 'override-id' });
-    expect(getGraphToken).toHaveBeenCalledWith('override-id');
+    expect(getGraphTokenSilent).toHaveBeenCalledWith('override-id');
+  });
+});
+
+describe('connectGraphAdapter', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    configMock.GRAPH_CLIENT_ID = '';
   });
 
-  it('DetectAdapter_WhenGraphClientIdAndTokenAcquired_ReturnsGraphAdapter', async () => {
-    vi.mocked(getGraphToken).mockResolvedValue('graph-token-xyz');
-    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: 'client-123' });
+  it('ConnectGraphAdapter_WhenInteractiveToken_ReturnsGraphAdapter', async () => {
+    vi.mocked(getGraphTokenInteractive).mockResolvedValue('graph-token-xyz');
+    const adapter = await connectGraphAdapter({ ...BASE_SETTINGS, graphClientId: 'client-123' });
     expect(adapter.type).toBe('graph');
-    expect(getGraphToken).toHaveBeenCalledWith('client-123');
+    expect(getGraphTokenInteractive).toHaveBeenCalledWith('client-123');
   });
 
-  it('DetectAdapter_WhenGraphClientIdButNoToken_ReturnsUnavailableAdapter', async () => {
-    vi.mocked(getGraphToken).mockResolvedValue(null);
-    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: 'client-123' });
+  it('ConnectGraphAdapter_WhenInteractiveFails_ReturnsUnavailableAdapter', async () => {
+    vi.mocked(getGraphTokenInteractive).mockResolvedValue(null);
+    const adapter = await connectGraphAdapter({ ...BASE_SETTINGS, graphClientId: 'client-123' });
     expect(adapter.type).toBe('unavailable');
   });
 });
@@ -289,13 +311,15 @@ describe('GraphAdapter', () => {
 
 describe('UnavailableMailboxAdapter', () => {
   it('ListEmails_WhenAccountNotConnected_ThrowsConnectMessage', async () => {
-    vi.mocked(getGraphToken).mockResolvedValue(null);
+    vi.mocked(isNaaSupported).mockReturnValue(true);
+    vi.mocked(getGraphTokenSilent).mockResolvedValue(null);
     const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: 'client-123' });
     await expect(adapter.listEmails('unread')).rejects.toThrow(/connect/i);
   });
 
   it('DraftNewEmail_WhenAccountNotConnected_StillOpensComposeViaOfficeJs', async () => {
-    vi.mocked(getGraphToken).mockResolvedValue(null);
+    vi.mocked(isNaaSupported).mockReturnValue(true);
+    vi.mocked(getGraphTokenSilent).mockResolvedValue(null);
     const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: 'client-123' });
     await adapter.draftNewEmail('to@example.com', 'Subject', 'Body');
     expect(Office.context.mailbox.displayNewMessageForm).toHaveBeenCalled();

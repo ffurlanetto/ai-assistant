@@ -1,12 +1,11 @@
 import type { AddinSettings } from "./settings";
-import { getGraphToken } from "./office-auth";
+import { getGraphTokenSilent, getGraphTokenInteractive, isNaaSupported } from "./office-auth";
 import { GRAPH_CLIENT_ID } from "./config";
 import { debugLog } from "./debug";
 
 // User-facing message when mailbox-wide access needs an account connection.
 const CONNECT_ACCOUNT_MESSAGE =
-  "Mailbox search is unavailable because your Microsoft account isn't connected. " +
-  "Open Settings and sign in (enter the Graph client ID) to search your inbox. " +
+  "Connect your account to search your mailbox. " +
   "Summarizing, drafting, and replying to the currently open email still work.";
 
 function openComposeWindow(to: string, subject: string, body: string): void {
@@ -406,23 +405,46 @@ export class UnavailableMailboxAdapter implements MailboxAdapter {
 // ─── Capability detection ─────────────────────────────────────────────────────
 
 /**
- * Selects the mailbox adapter. The client ID resolves from the Settings override
- * first, then the hardcoded {@link GRAPH_CLIENT_ID} default:
- *  - A client ID resolves and a delegated token is acquired → GraphAdapter (Exchange Online).
- *  - A client ID resolves but no token → UnavailableMailboxAdapter (graceful degrade).
- *  - No client ID → OfficeJsAdapter (EWS; supports on-premises Exchange).
+ * Selects the mailbox adapter on page load. The client ID resolves from the
+ * Settings override first, then the hardcoded {@link GRAPH_CLIENT_ID} default.
+ * Only silent (non-interactive) token acquisition is attempted here — this
+ * must never pop up a sign-in window on load:
+ *  - No client ID, or the host has no NAA support (on-premises Exchange) →
+ *    OfficeJsAdapter (EWS).
+ *  - A client ID resolves, NAA is supported, and a cached token is acquired
+ *    silently → GraphAdapter (Exchange Online).
+ *  - A client ID resolves and NAA is supported but no cached token →
+ *    UnavailableMailboxAdapter (graceful degrade; user must connect via
+ *    {@link connectGraphAdapter} from a user gesture).
  */
 export async function detectAdapter(settings: AddinSettings): Promise<MailboxAdapter> {
   const clientId = settings.graphClientId || GRAPH_CLIENT_ID;
-  if (clientId) {
-    const token = await getGraphToken(clientId);
-    if (token) {
-      debugLog("adapter", "graph");
-      return new GraphAdapter(`Bearer ${token}`);
-    }
-    debugLog("adapter", "unavailable (client id set but no token)");
-    return new UnavailableMailboxAdapter();
+  // No Graph app configured, or the host has no NAA (on-premises Exchange):
+  // use EWS via Office.js. Never trigger interactive auth here (page load).
+  if (!clientId || !isNaaSupported()) {
+    debugLog("adapter", "officejs (ews)");
+    return new OfficeJsAdapter();
   }
-  debugLog("adapter", "officejs (no client id)");
-  return new OfficeJsAdapter();
+  const token = await getGraphTokenSilent(clientId);
+  if (token) {
+    debugLog("adapter", "graph");
+    return new GraphAdapter(`Bearer ${token}`);
+  }
+  debugLog("adapter", "unavailable (not signed in)");
+  return new UnavailableMailboxAdapter();
+}
+
+/**
+ * Interactive sign-in for Graph. Call ONLY from a user-gesture handler.
+ * Returns a GraphAdapter on success, else UnavailableMailboxAdapter.
+ */
+export async function connectGraphAdapter(settings: AddinSettings): Promise<MailboxAdapter> {
+  const clientId = settings.graphClientId || GRAPH_CLIENT_ID;
+  const token = await getGraphTokenInteractive(clientId);
+  if (token) {
+    debugLog("adapter", "graph (connected)");
+    return new GraphAdapter(`Bearer ${token}`);
+  }
+  debugLog("adapter", "unavailable (connect failed)");
+  return new UnavailableMailboxAdapter();
 }

@@ -32,39 +32,48 @@ async function getMsalInstance(clientId: string): Promise<IPublicClientApplicati
 }
 
 /**
- * Acquires a delegated Graph bearer token for the signed-in user.
- * Tries silent acquisition first; on InteractionRequiredAuthError falls back to
- * an interactive popup (first-run consent, MFA, expired session).
- *
- * @returns the raw access token, or `null` when no client ID is configured or
- *          the user could not be authenticated (caller decides how to degrade).
+ * Acquires a Graph token silently (no UI). Returns null on any failure — the
+ * caller degrades gracefully; interactive sign-in happens only from a user
+ * gesture via {@link getGraphTokenInteractive}.
  */
-export async function getGraphToken(clientId: string): Promise<string | null> {
+export async function getGraphTokenSilent(clientId: string): Promise<string | null> {
   if (!clientId) {
     return null;
   }
   try {
     const pca = await getMsalInstance(clientId);
-    const request = { scopes: GRAPH_SCOPES };
-    try {
-      const result = await pca.acquireTokenSilent(request);
-      debugLog("auth:silent", "token acquired");
-      return result.accessToken;
-    } catch (silentError) {
-      // First run has no cached account, so acquireTokenSilent may throw
-      // BrowserAuthError (no_account_error / no_tokens_found) rather than
-      // InteractionRequiredAuthError. Any silent failure warrants going
-      // interactive — the standard MSAL silent-then-popup pattern.
-      const name = silentError instanceof Error ? silentError.name : "unknown";
-      debugLog("auth:silent-failed", name);
-      const result = await pca.acquireTokenPopup(request);
-      debugLog("auth:popup", "token acquired");
-      return result.accessToken;
-    }
+    const result = await pca.acquireTokenSilent({ scopes: GRAPH_SCOPES });
+    debugLog("auth:silent", "token acquired");
+    return result.accessToken;
   } catch (error) {
-    debugLog("auth:failed", error instanceof Error ? error.name : "unknown");
+    debugLog("auth:silent-failed", error instanceof Error ? error.name : "unknown");
     return null;
   }
+}
+
+/**
+ * Acquires a Graph token via an interactive popup. MUST be called from a
+ * synchronous user-gesture handler (e.g. a button click) or the browser blocks
+ * the popup. Returns null on blocked/cancelled/declined.
+ */
+export async function getGraphTokenInteractive(clientId: string): Promise<string | null> {
+  if (!clientId) {
+    return null;
+  }
+  try {
+    const pca = await getMsalInstance(clientId);
+    const result = await pca.acquireTokenPopup({ scopes: GRAPH_SCOPES });
+    debugLog("auth:popup", "token acquired");
+    return result.accessToken;
+  } catch (error) {
+    debugLog("auth:popup-failed", error instanceof Error ? error.name : "unknown");
+    return null;
+  }
+}
+
+/** True when the host supports Nested App Authentication (Exchange Online). */
+export function isNaaSupported(): boolean {
+  return Office.context.requirements.isSetSupported("NestedAppAuth", "1.1");
 }
 
 // Test seam: reset the memoized MSAL instance between unit tests.
