@@ -20,8 +20,17 @@ vi.mock('../../src/taskpane/policy', async () => {
   };
 });
 
+vi.mock('../../src/taskpane/ai-client', async () => {
+  const actual = await vi.importActual<typeof import('../../src/taskpane/ai-client')>('../../src/taskpane/ai-client');
+  return {
+    ...actual,
+    listModels: vi.fn().mockResolvedValue([]),
+  };
+});
+
 import { loadSettings, saveSettings } from '../../src/taskpane/settings';
 import { loadPolicy } from '../../src/taskpane/policy';
+import { listModels } from '../../src/taskpane/ai-client';
 
 describe('SettingsPanel', () => {
   const onSave = vi.fn();
@@ -31,13 +40,14 @@ describe('SettingsPanel', () => {
     vi.clearAllMocks();
     vi.mocked(loadSettings).mockReturnValue({ baseUrl: 'https://api.openai.com/v1', apiKey: '', model: 'gpt-4o-mini', graphClientId: '' });
     vi.mocked(loadPolicy).mockResolvedValue({});
+    vi.mocked(listModels).mockResolvedValue([]);
   });
 
   it('SettingsPanel_WhenRendered_ShowsAllFields', () => {
     render(<SettingsPanel onSave={onSave} onClose={onClose} />);
     expect(screen.queryByText(/base url/i)).not.toBeNull();
     expect(screen.queryByText(/api key/i)).not.toBeNull();
-    expect(screen.queryByText(/model/i)).not.toBeNull();
+    expect(screen.queryByText(/^model$/i)).not.toBeNull();
   });
 
   it('SettingsPanel_WhenSaveClicked_CallsSaveSettingsAndOnSave', async () => {
@@ -108,5 +118,59 @@ describe('SettingsPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: /save/i }));
     await waitFor(() => expect(saveSettings).toHaveBeenCalled());
     expect(saveSettings).toHaveBeenCalledWith(expect.objectContaining({ baseUrl: 'https://org.example.com/v1' }));
+  });
+
+  it('SettingsPanel_WhenOpened_LoadsModelsAndPopulatesCombobox', async () => {
+    vi.mocked(listModels).mockResolvedValue(['gpt-4o-mini', 'gpt-oss-120b']);
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    await waitFor(() => expect(listModels).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('combobox', { name: /model/i }));
+    expect(await screen.findByRole('option', { name: 'gpt-oss-120b' })).not.toBeNull();
+  });
+
+  it('SettingsPanel_WhenModelOptionSelected_UpdatesSettingsModel', async () => {
+    vi.mocked(listModels).mockResolvedValue(['gpt-4o-mini', 'gpt-oss-120b']);
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    await waitFor(() => expect(listModels).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('combobox', { name: /model/i }));
+    fireEvent.click(await screen.findByRole('option', { name: 'gpt-oss-120b' }));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(saveSettings).toHaveBeenCalledWith(expect.objectContaining({ model: 'gpt-oss-120b' })));
+  });
+
+  it('SettingsPanel_WhenListModelsFails_ShowsDiscreetErrorAndAllowsFreeText', async () => {
+    vi.mocked(listModels).mockRejectedValue(new Error('Not Found'));
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    await waitFor(() => expect(listModels).toHaveBeenCalled());
+    expect(await screen.findByText(/could not load models/i)).not.toBeNull();
+    const combobox = screen.getByRole('combobox', { name: /model/i });
+    fireEvent.change(combobox, { target: { value: 'custom-model' } });
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(saveSettings).toHaveBeenCalledWith(expect.objectContaining({ model: 'custom-model' })));
+  });
+
+  it('SettingsPanel_WhenRefreshClicked_ReloadsModels', async () => {
+    vi.mocked(listModels).mockResolvedValue(['gpt-4o-mini']);
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    await waitFor(() => expect(listModels).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: /refresh models/i }));
+    await waitFor(() => expect(listModels).toHaveBeenCalledTimes(2));
+  });
+
+  it('SettingsPanel_WhenModelFieldLocked_DisablesCombobox', async () => {
+    vi.mocked(loadPolicy).mockResolvedValue({ model: 'org-model', locked: ['model'] });
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    await waitFor(() => expect(screen.queryByText(/managed by your organization/i)).not.toBeNull());
+    const combobox = screen.getByRole('combobox', { name: /model/i });
+    expect(combobox).toBeDisabled();
+    expect(listModels).not.toHaveBeenCalled();
+  });
+
+  it('SettingsPanel_WhenModelFieldHidden_DoesNotRenderComboboxOrFetch', async () => {
+    vi.mocked(loadPolicy).mockResolvedValue({ model: 'org-model', hidden: ['model'] });
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    await waitFor(() => expect(screen.queryByText(/managed by your organization/i)).not.toBeNull());
+    expect(screen.queryByRole('combobox', { name: /model/i })).toBeNull();
+    expect(listModels).not.toHaveBeenCalled();
   });
 });

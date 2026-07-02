@@ -1,13 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import {
   Button,
+  Combobox,
   Field,
   Input,
   MessageBar,
   MessageBarBody,
+  Option,
   Spinner,
 } from '@fluentui/react-components';
 import { AddinSettings, isValidBaseUrl, loadSettings, saveSettings } from '../settings';
+import { listModels } from '../ai-client';
 import {
   OrgPolicy,
   PolicyField,
@@ -26,8 +29,12 @@ export interface SettingsPanelProps {
 export function SettingsPanel({ onSave, onClose }: SettingsPanelProps) {
   const [settings, setSettings] = useState<AddinSettings>(loadSettings());
   const [policy, setPolicy] = useState<OrgPolicy>({});
+  const [policyLoaded, setPolicyLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [models, setModels] = useState<string[]>([]);
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [modelsError, setModelsError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -35,6 +42,7 @@ export function SettingsPanel({ onSave, onClose }: SettingsPanelProps) {
       if (cancelled) return;
       setPolicy(orgPolicy);
       setSettings((current) => applyPolicy(current, orgPolicy));
+      setPolicyLoaded(true);
     });
     return () => {
       cancelled = true;
@@ -45,6 +53,29 @@ export function SettingsPanel({ onSave, onClose }: SettingsPanelProps) {
   const hiddenFields = getHiddenFields(policy);
   const isLocked = (field: PolicyField) => lockedFields.includes(field);
   const isHidden = (field: PolicyField) => hiddenFields.includes(field);
+
+  const loadModels = async () => {
+    setLoadingModels(true);
+    setModelsError(null);
+    try {
+      const list = await listModels(settings);
+      setModels(list);
+    } catch (e) {
+      setModelsError(e instanceof Error ? e.message : 'Unknown error');
+    } finally {
+      setLoadingModels(false);
+    }
+  };
+
+  // Lazy load: only fetch /models once Settings is open (this component is
+  // mounted) and the policy has resolved — never at app boot, and never for
+  // a locked/hidden model field (no point, the value is fixed).
+  useEffect(() => {
+    if (!policyLoaded) return;
+    if (isLocked('model') || isHidden('model')) return;
+    loadModels();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [policyLoaded]);
 
   const handleSave = async () => {
     setSaving(true);
@@ -101,11 +132,49 @@ export function SettingsPanel({ onSave, onClose }: SettingsPanelProps) {
       )}
       {!isHidden('model') && (
         <Field label="Model">
-          <Input
-            value={settings.model}
-            disabled={isLocked('model')}
-            onChange={(_, d) => setSettings((s) => ({ ...s, model: d.value }))}
-          />
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+            <Combobox
+              aria-label="Model"
+              freeform
+              disabled={isLocked('model')}
+              value={settings.model}
+              selectedOptions={[settings.model]}
+              onOptionSelect={(_, data) => {
+                // Freeform typing that no longer matches any option fires this
+                // with both fields undefined (internal clearSelection) — the
+                // free-text value is already tracked via onChange, so ignore it.
+                if (data.optionValue === undefined && data.optionText === undefined) {
+                  return;
+                }
+                setSettings((s) => ({ ...s, model: data.optionText ?? (data.optionValue as string) ?? '' }));
+              }}
+              onChange={(e) =>
+                setSettings((s) => ({ ...s, model: (e.target as HTMLInputElement).value }))
+              }
+            >
+              {models.map((m) => (
+                <Option key={m} value={m}>
+                  {m}
+                </Option>
+              ))}
+            </Combobox>
+            {loadingModels ? (
+              <Spinner size="tiny" />
+            ) : (
+              <Button
+                size="small"
+                disabled={isLocked('model')}
+                onClick={loadModels}
+              >
+                Refresh models
+              </Button>
+            )}
+          </div>
+          {modelsError && (
+            <MessageBar intent="warning">
+              <MessageBarBody>Could not load models: {modelsError}</MessageBarBody>
+            </MessageBar>
+          )}
         </Field>
       )}
       <Field
