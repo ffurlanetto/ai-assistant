@@ -135,12 +135,11 @@ describe('office-mail ItemChanged handlers', () => {
   });
 
   it('removeItemChangedHandler_WhenCalled_UnregistersItemChangedHandler', () => {
-    const handler = vi.fn();
-    removeItemChangedHandler(handler);
+    removeItemChangedHandler();
 
     const removeMock = vi.mocked(Office.context.mailbox.removeHandlerAsync);
     expect(removeMock).toHaveBeenCalledTimes(1);
     expect(removeMock.mock.calls[0][0]).toBe(Office.EventType.ItemChanged);
-    expect(removeMock.mock.calls[0][1]).toEqual({ handler });
+    expect(removeMock.mock.calls[0]).toHaveLength(1);
   });
 });

@@ -81,7 +81,10 @@ export function addItemChangedHandler(handler: () => void): void {
   Office.context.mailbox.addHandlerAsync(Office.EventType.ItemChanged, handler);
 }
 
-/** Remove a previously registered ItemChanged handler. */
-export function removeItemChangedHandler(handler: () => void): void {
-  Office.context.mailbox.removeHandlerAsync(Office.EventType.ItemChanged, { handler } as any);
+/**
+ * Remove all ItemChanged handlers. The Mailbox API does not support removing a
+ * single handler; since the add-in registers only one, this is equivalent.
+ */
+export function removeItemChangedHandler(): void {
+  Office.context.mailbox.removeHandlerAsync(Office.EventType.ItemChanged);
 }
