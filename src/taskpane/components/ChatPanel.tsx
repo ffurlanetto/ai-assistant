@@ -17,6 +17,7 @@ import { ChatMessage } from "./ChatMessage";
 import { Citations } from "./Citations";
 import type { CitationSource } from "./Citations";
 import { QuickActions } from "./QuickActions";
+import { RulesPanel } from "./RulesPanel";
 import { getEmailContext, addItemChangedHandler, removeItemChangedHandler } from "../office-mail";
 import { detectAdapter, connectGraphAdapter } from "../mailbox-adapter";
 import { runAgentLoop, buildSystemPrompt, distillStyleProfile } from "../agent-loop";
@@ -70,6 +71,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME }: ChatPanelP
   const [styleFeedback, setStyleFeedback] = useState<{ intent: "success" | "error"; text: string } | null>(
     null
   );
+  const [showRules, setShowRules] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const hasDraft = messages.some(m => m.role === "assistant");
 
@@ -212,6 +214,10 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME }: ChatPanelP
     }
   }
 
+  if (showRules) {
+    return <RulesPanel adapter={adapter} onClose={() => setShowRules(false)} />;
+  }
+
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100vh", fontFamily: "Segoe UI, sans-serif" }}>
       {/* Header */}
@@ -247,6 +253,15 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME }: ChatPanelP
                   : "Limited access"}
             </Badge>
           )}
+          <Tooltip content="Triage rules" relationship="label">
+            <Button
+              appearance="subtle"
+              onClick={() => setShowRules(true)}
+              aria-label="Triage rules"
+            >
+              Rules
+            </Button>
+          </Tooltip>
           <Tooltip content="Settings" relationship="label">
             <Button
               appearance="subtle"

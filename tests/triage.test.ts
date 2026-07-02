@@ -1,5 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { classifyEmail, runTriage, confirmBatchAction } from "../src/taskpane/triage";
+import {
+  classifyEmail,
+  runTriage,
+  applyProposals,
+  confirmBatchAction,
+} from "../src/taskpane/triage";
+import type { TriageProposal } from "../src/taskpane/triage";
 import type { Rule } from "../src/taskpane/triage-rules";
 import type { MailboxAdapter, EmailSummary } from "../src/taskpane/mailbox-adapter";
 import type { AddinSettings } from "../src/taskpane/settings";
@@ -278,6 +284,73 @@ describe("runTriage", () => {
     expect(result.applied[0].itemId).toBe("msg2");
     expect(result.errors).toHaveLength(1);
     expect(result.errors[0].itemId).toBe("msg1");
+  });
+});
+
+describe("applyProposals", () => {
+  const PROPOSAL: TriageProposal = {
+    itemId: "msg1",
+    subject: "Invoice #4471 from Acme Corp",
+    ruleId: "rule-invoice",
+    ruleName: "Vendor invoices",
+    folder: "Finance",
+    categories: ["Invoice"],
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("ApplyProposals_WithEmptyList_ReturnsImmediatelyWithoutConfirming", async () => {
+    const adapter = makeMockAdapter();
+    const confirm = vi.fn();
+
+    const result = await applyProposals([], adapter, { confirm });
+
+    expect(result).toEqual({ applied: [], cancelled: false, errors: [] });
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("ApplyProposals_WhenConfirmed_WritesCategoriesAndMovesEmail", async () => {
+    const adapter = makeMockAdapter();
+    const confirm = vi.fn().mockResolvedValue(true);
+
+    const result = await applyProposals([PROPOSAL], adapter, { confirm });
+
+    expect(adapter.applyCategories).toHaveBeenCalledWith("msg1", ["Invoice"]);
+    expect(adapter.moveEmail).toHaveBeenCalledWith("msg1", "folder-finance");
+    expect(result.applied).toEqual([PROPOSAL]);
+    expect(result.cancelled).toBe(false);
+  });
+
+  it("ApplyProposals_WhenDeclined_WritesNothing", async () => {
+    const adapter = makeMockAdapter();
+    const confirm = vi.fn().mockResolvedValue(false);
+
+    const result = await applyProposals([PROPOSAL], adapter, { confirm });
+
+    expect(adapter.applyCategories).not.toHaveBeenCalled();
+    expect(adapter.moveEmail).not.toHaveBeenCalled();
+    expect(result.applied).toEqual([]);
+    expect(result.cancelled).toBe(true);
+  });
+
+  it("ApplyProposals_WithoutConfirmOverride_UsesConfirmBatchActionByDefault", async () => {
+    vi.mocked(Office.context.ui.displayDialogAsync).mockImplementation(
+      (
+        _url: string,
+        _opts: unknown,
+        cb: (r: { status: string; error?: { code: number } }) => void
+      ) => {
+        cb({ status: "failed", error: { code: 12007 } });
+      }
+    );
+    const adapter = makeMockAdapter();
+
+    const result = await applyProposals([PROPOSAL], adapter);
+
+    expect(result.cancelled).toBe(true);
+    expect(adapter.moveEmail).not.toHaveBeenCalled();
   });
 });
 

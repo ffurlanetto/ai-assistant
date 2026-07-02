@@ -144,14 +144,80 @@ function describeProposal(proposal: TriageProposal): string {
   return `"${proposal.subject}" (rule: ${proposal.ruleName}) — ${parts.join("; ") || "no action"}`;
 }
 
+export interface ApplyProposalsOptions {
+  /** Injected confirmation hook, mainly for tests. Defaults to `confirmBatchAction`. */
+  confirm?: (message: string) => Promise<boolean>;
+}
+
+export interface ApplyProposalsResult {
+  applied: TriageProposal[];
+  /** True when the user declined the confirmation dialog — nothing was written. */
+  cancelled: boolean;
+  errors: TriageError[];
+}
+
+/**
+ * Applies a set of already-classified proposals — no LLM call here, just the
+ * confirm-then-write step — after a grouped `displayDialogAsync` confirmation
+ * (anti-clickjacking, outside the iframe; see CLAUDE.md B3). Exported
+ * separately from `runTriage` so a UI that already has reviewed proposals
+ * (e.g. `RulesPanel`'s review-mode "Apply" action) can apply them directly
+ * without re-running classification. A per-proposal write failure is
+ * recorded in `errors` and does not abort the rest of the batch.
+ */
+export async function applyProposals(
+  proposals: TriageProposal[],
+  adapter: MailboxAdapter,
+  options: ApplyProposalsOptions = {}
+): Promise<ApplyProposalsResult> {
+  const errors: TriageError[] = [];
+  if (proposals.length === 0) {
+    return { applied: [], cancelled: false, errors };
+  }
+
+  const confirm = options.confirm ?? confirmBatchAction;
+  const message = `Apply triage to ${proposals.length} email(s)?\n${proposals
+    .map(describeProposal)
+    .join("\n")}`;
+  const confirmed = await confirm(message);
+  if (!confirmed) {
+    return { applied: [], cancelled: true, errors };
+  }
+
+  const applied: TriageProposal[] = [];
+  for (const proposal of proposals) {
+    try {
+      if (proposal.categories && proposal.categories.length > 0) {
+        await adapter.applyCategories(proposal.itemId, proposal.categories);
+      }
+      if (proposal.folder) {
+        const folders = await adapter.listFolders();
+        const target = folders.find((f) => f.displayName === proposal.folder);
+        if (!target) {
+          throw new Error(`Folder not found: ${proposal.folder}`);
+        }
+        await adapter.moveEmail(proposal.itemId, target.id);
+      }
+      applied.push(proposal);
+    } catch (error) {
+      errors.push({
+        itemId: proposal.itemId,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  return { applied, cancelled: false, errors };
+}
+
 /**
  * Classifies a batch of emails against `rules`, then — only when `autoApply`
- * is true and the user confirms via a grouped `displayDialogAsync` dialog
- * (anti-clickjacking, outside the iframe) — applies each proposal's move
- * and/or category write. In review mode (`autoApply: false`, the default UI
- * behavior), nothing is ever written: the caller renders `proposals` for the
- * user to accept manually. A per-email classification failure is recorded in
- * `errors` and does not abort the rest of the batch.
+ * is true — hands the resulting proposals to {@link applyProposals} (which
+ * gates the actual writes behind a grouped confirmation dialog). In review
+ * mode (`autoApply: false`, the default UI behavior), nothing is ever
+ * written: the caller renders `proposals` for the user to accept manually.
+ * A per-email classification failure is recorded in `errors` and does not
+ * abort the rest of the batch.
  */
 export async function runTriage(
   items: EmailSummary[],
@@ -190,39 +256,15 @@ export async function runTriage(
     return { proposals, applied: [], cancelled: false, errors };
   }
 
-  const confirm = options.confirm ?? confirmBatchAction;
-  const message = `Apply triage to ${proposals.length} email(s)?\n${proposals
-    .map(describeProposal)
-    .join("\n")}`;
-  const confirmed = await confirm(message);
-  if (!confirmed) {
-    return { proposals, applied: [], cancelled: true, errors };
-  }
+  const {
+    applied,
+    cancelled,
+    errors: applyErrors,
+  } = await applyProposals(proposals, adapter, {
+    confirm: options.confirm,
+  });
 
-  const applied: TriageProposal[] = [];
-  for (const proposal of proposals) {
-    try {
-      if (proposal.categories && proposal.categories.length > 0) {
-        await adapter.applyCategories(proposal.itemId, proposal.categories);
-      }
-      if (proposal.folder) {
-        const folders = await adapter.listFolders();
-        const target = folders.find((f) => f.displayName === proposal.folder);
-        if (!target) {
-          throw new Error(`Folder not found: ${proposal.folder}`);
-        }
-        await adapter.moveEmail(proposal.itemId, target.id);
-      }
-      applied.push(proposal);
-    } catch (error) {
-      errors.push({
-        itemId: proposal.itemId,
-        message: error instanceof Error ? error.message : String(error),
-      });
-    }
-  }
-
-  return { proposals, applied, cancelled: false, errors };
+  return { proposals, applied, cancelled, errors: [...errors, ...applyErrors] };
 }
 
 /**
