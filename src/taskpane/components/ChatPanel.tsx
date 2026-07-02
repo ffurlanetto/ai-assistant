@@ -108,6 +108,10 @@ export function ChatPanel({ onSettings }: ChatPanelProps) {
       if (next.type !== "graph") {
         setConnectError("Connexion échouée. Réessayez.");
       }
+    } catch {
+      // connectGraphAdapter degrades to Unavailable rather than throwing today;
+      // guard defensively so an unexpected rejection can't leave a stuck spinner.
+      setConnectError("Connexion échouée. Réessayez.");
     } finally {
       setConnecting(false);
     }
