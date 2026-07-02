@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { readCurrentEmail, insertReplyBody, applyCategories, getEmailContext } from '../src/taskpane/office-mail';
+import { readCurrentEmail, insertReplyBody, applyCategories, getEmailContext, addItemChangedHandler, removeItemChangedHandler } from '../src/taskpane/office-mail';
 
 describe('readCurrentEmail', () => {
   beforeEach(() => {
@@ -117,4 +117,30 @@ describe('getEmailContext', () => {
 
     expect(result).toBeNull();
     });
+});
+
+describe('office-mail ItemChanged handlers', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('addItemChangedHandler_WhenCalled_RegistersItemChangedHandler', () => {
+    const handler = vi.fn();
+    addItemChangedHandler(handler);
+
+    const addMock = vi.mocked(Office.context.mailbox.addHandlerAsync);
+    expect(addMock).toHaveBeenCalledTimes(1);
+    expect(addMock.mock.calls[0][0]).toBe(Office.EventType.ItemChanged);
+    expect(addMock.mock.calls[0][1]).toBe(handler);
+  });
+
+  it('removeItemChangedHandler_WhenCalled_UnregistersItemChangedHandler', () => {
+    const handler = vi.fn();
+    removeItemChangedHandler(handler);
+
+    const removeMock = vi.mocked(Office.context.mailbox.removeHandlerAsync);
+    expect(removeMock).toHaveBeenCalledTimes(1);
+    expect(removeMock.mock.calls[0][0]).toBe(Office.EventType.ItemChanged);
+    expect(removeMock.mock.calls[0][1]).toEqual({ handler });
+  });
 });

@@ -75,3 +75,13 @@ export async function getEmailContext(): Promise<EmailContext | null> {
     return null;
    }
 }
+
+/** Register a handler fired when the selected/opened mail item changes. */
+export function addItemChangedHandler(handler: () => void): void {
+  Office.context.mailbox.addHandlerAsync(Office.EventType.ItemChanged, handler);
+}
+
+/** Remove a previously registered ItemChanged handler. */
+export function removeItemChangedHandler(handler: () => void): void {
+  Office.context.mailbox.removeHandlerAsync(Office.EventType.ItemChanged, { handler } as any);
+}

@@ -18,6 +18,7 @@ vi.stubGlobal('Office', {
   onReady: (cb: (info: { host: string; platform: string }) => void) =>
     cb({ host: 'Outlook', platform: 'PC' }),
   HostType: { Outlook: 'Outlook', Excel: 'Excel', Word: 'Word' },
+  EventType: { ItemChanged: 'olkItemSelectedChanged' },
   CoercionType: { Text: 'text', Html: 'html' },
   AsyncResultStatus: { Succeeded: 'succeeded', Failed: 'failed' },
   context: {
@@ -39,6 +40,8 @@ vi.stubGlobal('Office', {
       makeEwsRequestAsync: vi.fn(),
       getCallbackTokenAsync: vi.fn(),
       displayNewMessageForm: vi.fn(),
+      addHandlerAsync: vi.fn(),
+      removeHandlerAsync: vi.fn(),
      },
     roamingSettings: {
       get: vi.fn(),
