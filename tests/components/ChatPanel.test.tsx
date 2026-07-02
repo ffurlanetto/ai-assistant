@@ -19,6 +19,7 @@ vi.mock('../../src/taskpane/mailbox-adapter', () => ({
 vi.mock('../../src/taskpane/agent-loop', () => ({
   runAgentLoop: vi.fn().mockResolvedValue('Here is your answer.'),
   buildSystemPrompt: vi.fn().mockReturnValue('System prompt'),
+  distillStyleProfile: vi.fn(),
   EMAIL_TOOLS: [],
 }));
 
@@ -28,6 +29,8 @@ vi.mock('../../src/taskpane/settings', () => ({
     apiKey: 'sk-test',
     model: 'gpt-4o-mini',
   }),
+  loadStyleProfile: vi.fn().mockReturnValue(null),
+  saveStyleProfile: vi.fn().mockResolvedValue(undefined),
   isLoopbackBaseUrl: (url: string) => {
     try {
       return ['localhost', '127.0.0.1', '[::1]', '::1'].includes(new URL(url).hostname.toLowerCase());
@@ -42,8 +45,8 @@ import {
   addItemChangedHandler,
   removeItemChangedHandler,
 } from '../../src/taskpane/office-mail';
-import { runAgentLoop } from '../../src/taskpane/agent-loop';
-import { loadSettings } from '../../src/taskpane/settings';
+import { runAgentLoop, distillStyleProfile } from '../../src/taskpane/agent-loop';
+import { loadSettings, loadStyleProfile, saveStyleProfile } from '../../src/taskpane/settings';
 import { detectAdapter, connectGraphAdapter } from '../../src/taskpane/mailbox-adapter';
 
 function wrap(ui: React.ReactElement) {
@@ -63,6 +66,8 @@ describe('ChatPanel', () => {
       model: 'gpt-4o-mini',
       graphClientId: '',
     });
+    vi.mocked(loadStyleProfile).mockReturnValue(null);
+    vi.mocked(saveStyleProfile).mockResolvedValue(undefined);
   });
 
   it('ChatPanel_OnMount_ShowsAccessBadge', async () => {
@@ -209,5 +214,59 @@ describe('ChatPanel', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: /connect account/i }));
     await waitFor(() => expect(screen.queryByText(/connection failed/i)).not.toBeNull());
+  });
+
+  describe('style coaching and memory', () => {
+    async function sendAndAwaitReply() {
+      await waitFor(() => screen.queryByRole('textbox') !== null);
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Draft a reply' } });
+      fireEvent.click(screen.getByRole('button', { name: /send/i }));
+      await waitFor(() => expect(screen.queryByText('Here is your answer.')).not.toBeNull());
+    }
+
+    it('ChatPanel_BeforeAnyDraft_HidesRememberStyleButton', async () => {
+      wrap(<ChatPanel onSettings={onSettings} />);
+      await waitFor(() => screen.queryByRole('textbox') !== null);
+      expect(screen.queryByRole('button', { name: /remember this style/i })).toBeNull();
+    });
+
+    it('ChatPanel_AfterADraftExists_ShowsRememberStyleButton', async () => {
+      wrap(<ChatPanel onSettings={onSettings} />);
+      await sendAndAwaitReply();
+      expect(screen.queryByRole('button', { name: /remember this style/i })).not.toBeNull();
+    });
+
+    it('ChatPanel_WhenRememberStyleClicked_DistillsAndSavesProfile', async () => {
+      const profile = {
+        tone: 'formal',
+        length: 'short',
+        greeting: 'Dear',
+        signature: 'Best regards',
+        dosAndDonts: ['Avoid slang'],
+        language: 'en',
+      };
+      vi.mocked(distillStyleProfile).mockResolvedValue(profile);
+
+      wrap(<ChatPanel onSettings={onSettings} />);
+      await sendAndAwaitReply();
+
+      fireEvent.click(screen.getByRole('button', { name: /remember this style/i }));
+
+      await waitFor(() => expect(saveStyleProfile).toHaveBeenCalledWith(profile));
+      expect(distillStyleProfile).toHaveBeenCalled();
+      await waitFor(() => expect(screen.queryByText(/style saved/i)).not.toBeNull());
+    });
+
+    it('ChatPanel_WhenDistillFails_ShowsErrorFeedback', async () => {
+      vi.mocked(distillStyleProfile).mockRejectedValue(new Error('bad json'));
+
+      wrap(<ChatPanel onSettings={onSettings} />);
+      await sendAndAwaitReply();
+
+      fireEvent.click(screen.getByRole('button', { name: /remember this style/i }));
+
+      await waitFor(() => expect(screen.queryByText(/couldn't save/i)).not.toBeNull());
+      expect(saveStyleProfile).not.toHaveBeenCalled();
+    });
   });
 });
