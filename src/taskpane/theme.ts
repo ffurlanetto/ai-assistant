@@ -1,7 +1,7 @@
 import { BrandVariants, createLightTheme, Theme } from "@fluentui/react-components";
 
-// Vert BNP Paribas (#00965E) comme key color. Rampe générée avec le Fluent UI
-// Theme Designer ; régénérer ici si la couleur de marque évolue.
+// BNP Paribas green (#00965E) as the key color. Ramp generated with the Fluent UI
+// Theme Designer; regenerate here if the brand color changes.
 export const bnpBrand: BrandVariants = {
   10: "#020403",
   20: "#101F18",
@@ -21,5 +21,5 @@ export const bnpBrand: BrandVariants = {
   160: "#F3FBF8",
 };
 
-/** Thème clair corporate. Un seul thème (mode clair uniquement). */
+/** Corporate light theme. Single theme (light mode only). */
 export const bnpLightTheme: Theme = createLightTheme(bnpBrand);

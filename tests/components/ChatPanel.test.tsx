@@ -185,7 +185,7 @@ describe('ChatPanel', () => {
     vi.mocked(detectAdapter).mockResolvedValue({ type: 'unavailable' } as never);
     wrap(<ChatPanel onSettings={onSettings} />);
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: /connecter le compte/i })).not.toBeNull()
+      expect(screen.queryByRole('button', { name: /connect account/i })).not.toBeNull()
     );
   });
 
@@ -194,9 +194,9 @@ describe('ChatPanel', () => {
     vi.mocked(connectGraphAdapter).mockResolvedValue({ type: 'graph' } as never);
     wrap(<ChatPanel onSettings={onSettings} />);
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: /connecter le compte/i })).not.toBeNull()
+      expect(screen.queryByRole('button', { name: /connect account/i })).not.toBeNull()
     );
-    fireEvent.click(screen.getByRole('button', { name: /connecter le compte/i }));
+    fireEvent.click(screen.getByRole('button', { name: /connect account/i }));
     await waitFor(() => expect(screen.queryByText(/full access/i)).not.toBeNull());
   });
 
@@ -205,9 +205,9 @@ describe('ChatPanel', () => {
     vi.mocked(connectGraphAdapter).mockResolvedValue({ type: 'unavailable' } as never);
     wrap(<ChatPanel onSettings={onSettings} />);
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: /connecter le compte/i })).not.toBeNull()
+      expect(screen.queryByRole('button', { name: /connect account/i })).not.toBeNull()
     );
-    fireEvent.click(screen.getByRole('button', { name: /connecter le compte/i }));
-    await waitFor(() => expect(screen.queryByText(/connexion échouée/i)).not.toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: /connect account/i }));
+    await waitFor(() => expect(screen.queryByText(/connection failed/i)).not.toBeNull());
   });
 });

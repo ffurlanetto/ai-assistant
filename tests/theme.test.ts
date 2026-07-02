@@ -3,7 +3,7 @@ import { bnpBrand, bnpLightTheme } from '../src/taskpane/theme';
 
 describe('bnp theme', () => {
   it('BnpBrand_PrimaryShade_IsBnpGreen', () => {
-    // La graine de marque (#00965E) doit apparaître dans la rampe.
+    // The brand seed color (#00965E) must appear in the ramp.
     const values = Object.values(bnpBrand).map(v => v.toLowerCase());
     expect(values).toContain('#00965e');
   });

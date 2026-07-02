@@ -109,12 +109,12 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME }: ChatPanelP
       const next = await connectGraphAdapter(loadSettings());
       setAdapter(next);
       if (next.type !== "graph") {
-        setConnectError("Connexion échouée. Réessayez.");
+        setConnectError("Connection failed. Please try again.");
       }
     } catch {
       // connectGraphAdapter degrades to Unavailable rather than throwing today;
       // guard defensively so an unexpected rejection can't leave a stuck spinner.
-      setConnectError("Connexion échouée. Réessayez.");
+      setConnectError("Connection failed. Please try again.");
     } finally {
       setConnecting(false);
     }
@@ -207,7 +207,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME }: ChatPanelP
               <Spinner size="tiny" />
             ) : (
               <Button size="small" appearance="primary" onClick={() => void handleConnect()}>
-                Connecter le compte
+                Connect account
               </Button>
             )}
           </MessageBar>
