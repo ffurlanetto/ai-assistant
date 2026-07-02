@@ -1,3 +1,5 @@
+import { DEFAULT_BASE_URL, DEFAULT_API_KEY, DEFAULT_MODEL } from "./config";
+
 export interface AddinSettings {
   baseUrl: string;
   apiKey: string;
@@ -11,9 +13,9 @@ export interface AddinSettings {
 }
 
 const DEFAULTS: AddinSettings = {
-  baseUrl: "https://api.openai.com/v1",
-  apiKey: "",
-  model: "gpt-4o-mini",
+  baseUrl: DEFAULT_BASE_URL,
+  apiKey: DEFAULT_API_KEY,
+  model: DEFAULT_MODEL,
   graphClientId: "",
 };
 

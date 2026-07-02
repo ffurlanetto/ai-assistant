@@ -10,3 +10,14 @@
 // Exchange). The Settings "Graph client ID" field still overrides this value
 // when set, for anyone who needs to point at a different registration.
 export const GRAPH_CLIENT_ID = "4d32d9e5-7cec-4606-abf0-6bf660e92fef";
+
+// Default AI provider configuration (build-time, overridable per-user via
+// Settings). Mirrors GRAPH_CLIENT_ID: paste deploy-wide defaults here so users
+// get a working setup with no manual configuration.
+//
+// Defaults target a local Ollama server exposing the OpenAI-compatible API.
+// Ollama needs no API key, and http is fine because localhost is a secure
+// context (see isValidBaseUrl / isLoopbackHost in settings.ts).
+export const DEFAULT_BASE_URL = "http://localhost:11434/v1";
+export const DEFAULT_API_KEY = "";
+export const DEFAULT_MODEL = "gpt-oss-120b";

@@ -31,9 +31,9 @@ describe('loadSettings', () => {
   it('LoadSettings_WithNoStoredValues_ReturnsDefaults', () => {
     vi.mocked(Office.context.roamingSettings.get).mockReturnValue(undefined);
     const settings = loadSettings();
-    expect(settings.baseUrl).toBe('https://api.openai.com/v1');
+    expect(settings.baseUrl).toBe('http://localhost:11434/v1');
     expect(settings.apiKey).toBe('');
-    expect(settings.model).toBe('gpt-4o-mini');
+    expect(settings.model).toBe('gpt-oss-120b');
     expect(settings.graphClientId).toBe('');
   });
 
