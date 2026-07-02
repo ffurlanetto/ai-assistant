@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { isValidBaseUrl, loadSettings, saveSettings } from '../src/taskpane/settings';
+import { isValidBaseUrl, loadSettings, saveSettings, resolveSettings } from '../src/taskpane/settings';
 
 describe('isValidBaseUrl', () => {
   it('IsValidBaseUrl_WithHttpsRemote_ReturnsTrue', () => {
@@ -50,6 +50,43 @@ describe('loadSettings', () => {
     expect(settings.baseUrl).toBe('https://custom.api.com/v1');
     expect(settings.apiKey).toBe('sk-test-123');
     expect(settings.model).toBe('gpt-4');
+  });
+});
+
+describe('resolveSettings', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('ResolveSettings_WithImposedField_IgnoresUserOverride', () => {
+    vi.mocked(Office.context.roamingSettings.get).mockImplementation((key: string) => {
+      const store: Record<string, string> = { baseUrl: 'https://user.example.com/v1' };
+      return store[key];
+    });
+    const settings = resolveSettings({ baseUrl: 'https://org.example.com/v1' });
+    expect(settings.baseUrl).toBe('https://org.example.com/v1');
+  });
+
+  it('ResolveSettings_WithFieldNotImposed_KeepsUserOverride', () => {
+    vi.mocked(Office.context.roamingSettings.get).mockImplementation((key: string) => {
+      const store: Record<string, string> = { model: 'user-model' };
+      return store[key];
+    });
+    const settings = resolveSettings({ baseUrl: 'https://org.example.com/v1' });
+    expect(settings.model).toBe('user-model');
+  });
+
+  it('ResolveSettings_WithNoStoredValueAndNoPolicy_ReturnsBuildTimeDefault', () => {
+    vi.mocked(Office.context.roamingSettings.get).mockReturnValue(undefined);
+    const settings = resolveSettings({});
+    expect(settings.baseUrl).toBe('http://localhost:11434/v1');
+    expect(settings.model).toBe('gpt-oss-120b');
+  });
+
+  it('ResolveSettings_WithNoPolicyArgument_DefaultsToEmptyPolicy', () => {
+    vi.mocked(Office.context.roamingSettings.get).mockReturnValue(undefined);
+    const settings = resolveSettings();
+    expect(settings.baseUrl).toBe('http://localhost:11434/v1');
   });
 });
 

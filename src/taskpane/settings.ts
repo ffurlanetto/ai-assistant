@@ -1,4 +1,5 @@
 import { DEFAULT_BASE_URL, DEFAULT_API_KEY, DEFAULT_MODEL } from "./config";
+import { OrgPolicy, applyPolicy } from "./policy";
 
 export interface AddinSettings {
   baseUrl: string;
@@ -66,6 +67,15 @@ export function loadSettings(): AddinSettings {
     model: (rs.get("model") as string | undefined) ?? DEFAULTS.model,
     graphClientId: (rs.get("graphClientId") as string | undefined) ?? DEFAULTS.graphClientId,
   };
+}
+
+/**
+ * Resolves effective settings under an org policy: imposed policy fields win
+ * over the user's stored override, which wins over the build-time default.
+ * `policy` defaults to `{}` (no org policy configured / not yet loaded).
+ */
+export function resolveSettings(policy: OrgPolicy = {}): AddinSettings {
+  return applyPolicy(loadSettings(), policy);
 }
 
 export async function saveSettings(settings: AddinSettings): Promise<void> {
