@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { loadPolicy, applyPolicy } from '../src/taskpane/policy';
+import { loadPolicy, applyPolicy, loadAppName } from '../src/taskpane/policy';
 import { AddinSettings } from '../src/taskpane/settings';
+import { DEFAULT_APP_NAME } from '../src/taskpane/config';
 
 const BASE_SETTINGS: AddinSettings = {
   baseUrl: 'https://user.example.com/v1',
@@ -43,6 +44,38 @@ describe('loadPolicy', () => {
       },
     });
     await expect(loadPolicy()).resolves.toEqual({});
+  });
+});
+
+describe('loadAppName', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('LoadAppName_WithConfigJsonAppName_ReturnsConfiguredName', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ appName: 'Acme Mail AI' }),
+    });
+    await expect(loadAppName()).resolves.toBe('Acme Mail AI');
+  });
+
+  it('LoadAppName_WithConfigJsonMissingAppName_ReturnsDefault', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ baseUrl: 'https://org.example.com/v1' }),
+    });
+    await expect(loadAppName()).resolves.toBe(DEFAULT_APP_NAME);
+  });
+
+  it('LoadAppName_WithConfigJsonAbsent_ReturnsDefaultWithoutThrowing', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 404 });
+    await expect(loadAppName()).resolves.toBe(DEFAULT_APP_NAME);
+  });
+
+  it('LoadAppName_WithNetworkError_ReturnsDefaultWithoutThrowing', async () => {
+    global.fetch = vi.fn().mockRejectedValue(new Error('network down'));
+    await expect(loadAppName()).resolves.toBe(DEFAULT_APP_NAME);
   });
 });
 

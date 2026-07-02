@@ -21,3 +21,10 @@ export const GRAPH_CLIENT_ID = "4d32d9e5-7cec-4606-abf0-6bf660e92fef";
 export const DEFAULT_BASE_URL = "http://localhost:11434/v1";
 export const DEFAULT_API_KEY = "";
 export const DEFAULT_MODEL = "gpt-oss-120b";
+
+// Default application name shown in the task pane header and browser tab title.
+// Overridable at runtime via `appName` in `config.json` (see policy.ts) without
+// a rebuild. `scripts/rename-addin.sh` rewrites this constant at build time for
+// deployments that want a permanent rename (it also updates manifest.json,
+// which has no runtime configuration channel — see gap-5).
+export const DEFAULT_APP_NAME = "AI Assistant";

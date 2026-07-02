@@ -13,6 +13,7 @@
 // A genuinely protected secret requires proxying through an organization backend.
 
 import { AddinSettings } from "./settings";
+import { DEFAULT_APP_NAME } from "./config";
 
 export type PolicyField = "baseUrl" | "apiKey" | "model";
 
@@ -22,6 +23,8 @@ export interface OrgPolicy {
   model?: string;
   locked?: PolicyField[];
   hidden?: PolicyField[];
+  /** Deployment-wide override for the app name shown in the task pane UI (header, tab title). */
+  appName?: string;
 }
 
 const POLICY_URL = "/config.json";
@@ -67,6 +70,16 @@ export function getLockedFields(policy: OrgPolicy): PolicyField[] {
 /** Fields that must not be rendered in Settings. */
 export function getHiddenFields(policy: OrgPolicy): PolicyField[] {
   return policy.hidden ?? [];
+}
+
+/**
+ * Resolves the app name shown in the task pane UI: `config.json`'s `appName`
+ * when present, otherwise the build-time default. Reuses `loadPolicy`'s
+ * fail-safe fetch, so a missing/invalid `config.json` never crashes the UI.
+ */
+export async function loadAppName(): Promise<string> {
+  const policy = await loadPolicy();
+  return policy.appName ?? DEFAULT_APP_NAME;
 }
 
 /** True when the policy imposes, locks, or hides at least one field. */

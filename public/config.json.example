@@ -1,5 +1,6 @@
 {
-  "_comment": "Org policy for ai-assistant. Copy this file to config.json and host it at the add-in's root (same origin as taskpane.html) to impose deployment-wide AI provider settings. All fields are optional; omit a field to leave it fully user-configurable. Never commit a real config.json with a production API key to source control.",
+  "_comment": "Org policy for ai-assistant. Copy this file to config.json and host it at the add-in's root (same origin as taskpane.html) to impose deployment-wide AI provider settings and/or the task pane app name. All fields are optional; omit a field to leave it fully user-configurable/defaulted. Never commit a real config.json with a production API key to source control.",
+  "appName": "Acme Mail AI",
   "baseUrl": "https://api.your-org.com/v1",
   "model": "gpt-4o-mini",
   "locked": ["baseUrl", "model"],
