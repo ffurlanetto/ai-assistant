@@ -408,6 +408,24 @@ describe("GraphAdapter", () => {
     expect(decoded).not.toContain("$orderby");
   });
 
+  it("SearchEmails_WithQueryAndDateRange_IncludesReceivedInKql", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => makeGraphMessagesResponse([]),
+    });
+
+    await adapter.searchEmails({ query: "budget", dateFrom: "2026-06-01", dateTo: "2026-06-30" });
+
+    const decoded = decodeURIComponent(
+      (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0] as string
+    );
+    expect(decoded).toContain("$search=");
+    expect(decoded).toContain("received>=2026-06-01");
+    expect(decoded).toContain("received<=2026-06-30");
+    expect(decoded).not.toContain("$filter");
+    expect(decoded).not.toContain("$orderby");
+  });
+
   it("SearchEmails_WithoutQuery_UsesFilterAndOrderby", async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,

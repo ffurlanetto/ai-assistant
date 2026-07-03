@@ -416,11 +416,14 @@ export class GraphAdapter implements MailboxAdapter {
 
     if (options.query) {
       // Graph /me/messages rejects $search combined with $orderby or $filter
-      // (400 InvalidRequest). Use a KQL $search phrase only, folding the sender
-      // into it via the `from:` property restriction. Graph orders search
-      // results by relevance/date automatically.
+      // (400 InvalidRequest). Use a KQL $search phrase only, folding the
+      // sender and date bounds into it via KQL property restrictions
+      // (`from:`, `received>=`/`received<=`). Graph orders search results by
+      // relevance/date automatically.
       const terms = [options.query];
       if (options.from) terms.push(`from:${options.from}`);
+      if (isIsoDate(options.dateFrom)) terms.push(`received>=${options.dateFrom}`);
+      if (isIsoDate(options.dateTo)) terms.push(`received<=${options.dateTo}`);
       params.set("$search", `"${escapeODataQuoted(terms.join(" "))}"`);
     } else {
       params.set("$orderby", "receivedDateTime desc");
