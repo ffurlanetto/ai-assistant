@@ -8,7 +8,12 @@ const CONNECT_ACCOUNT_MESSAGE =
   "Connect your account to search your mailbox. " +
   "Summarizing, drafting, and replying to the currently open email still work.";
 
-function openComposeWindow(to: string, subject: string, body: string): void {
+// Shared by every adapter: compose/reply always goes through Office.js
+// (ADR-001), regardless of whether the adapter reads mail via EWS or Graph.
+// Centralizing here means the `<br>` line-break conversion is fixed in one
+// place instead of drifting across OfficeJsAdapter / GraphAdapter /
+// UnavailableMailboxAdapter.
+export function openComposeWindow(to: string, subject: string, body: string): void {
   Office.context.mailbox.displayNewMessageForm({
     toRecipients: [to],
     subject,
@@ -16,7 +21,7 @@ function openComposeWindow(to: string, subject: string, body: string): void {
   });
 }
 
-function openReplyWindow(body: string): void {
+export function openReplyWindow(body: string): void {
   const item = Office.context.mailbox.item;
   if (!item) throw new Error("No active mail item");
   item.displayReplyForm({ htmlBody: `<p>${body.replace(/\n/g, "<br>")}</p>` });
@@ -303,22 +308,14 @@ export class OfficeJsAdapter implements MailboxAdapter {
   }
 
   async draftNewEmail(to: string, subject: string, body: string): Promise<void> {
-    Office.context.mailbox.displayNewMessageForm({
-      toRecipients: [to],
-      subject,
-      htmlBody: `<p>${body.replace(/\n/g, "<br>")}</p>`,
-    });
+    openComposeWindow(to, subject, body);
   }
 
   async replyToEmail(_itemId: string, body: string): Promise<void> {
     // displayReplyForm is on the current item, not on Mailbox — Office.js reply
     // always targets the currently selected item. _itemId is accepted for
     // interface consistency with GraphAdapter.
-    const item = Office.context.mailbox.item;
-    if (!item) throw new Error("No active mail item");
-    item.displayReplyForm({
-      htmlBody: `<p>${body.replace(/\n/g, "<br>")}</p>`,
-    });
+    openReplyWindow(body);
   }
 
   async listCalendarEvents(): Promise<CalendarEvent[]> {
@@ -449,19 +446,11 @@ export class GraphAdapter implements MailboxAdapter {
   }
 
   async draftNewEmail(to: string, subject: string, body: string): Promise<void> {
-    Office.context.mailbox.displayNewMessageForm({
-      toRecipients: [to],
-      subject,
-      htmlBody: `<p>${body.replace(/\n/g, "<br>")}</p>`,
-    });
+    openComposeWindow(to, subject, body);
   }
 
   async replyToEmail(_itemId: string, body: string): Promise<void> {
-    const item = Office.context.mailbox.item;
-    if (!item) throw new Error("No active mail item");
-    item.displayReplyForm({
-      htmlBody: `<p>${body.replace(/\n/g, "<br>")}</p>`,
-    });
+    openReplyWindow(body);
   }
 
   async listCalendarEvents(fromIso: string, toIso: string): Promise<CalendarEvent[]> {

@@ -4,6 +4,8 @@ import {
   GraphAdapter,
   detectAdapter,
   connectGraphAdapter,
+  openComposeWindow,
+  openReplyWindow,
 } from "../src/taskpane/mailbox-adapter";
 import {
   getGraphTokenSilent,
@@ -93,6 +95,39 @@ function makeGetItemResponse(body: string): string {
    </soap:Body>
 </soap:Envelope>`;
 }
+
+describe("shared compose/reply helpers", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("OpenComposeWindow_WithMultilineBody_ConvertsNewlinesToBrTagsInHtmlBody", () => {
+    openComposeWindow("to@example.com", "Subject", "Line one\nLine two\nLine three");
+    expect(Office.context.mailbox.displayNewMessageForm).toHaveBeenCalledWith({
+      toRecipients: ["to@example.com"],
+      subject: "Subject",
+      htmlBody: "<p>Line one<br>Line two<br>Line three</p>",
+    });
+  });
+
+  it("OpenReplyWindow_WithMultilineBody_ConvertsNewlinesToBrTagsInHtmlBody", () => {
+    openReplyWindow("First line\nSecond line");
+    expect(Office.context.mailbox.item.displayReplyForm).toHaveBeenCalledWith({
+      htmlBody: "<p>First line<br>Second line</p>",
+    });
+  });
+
+  it("OpenReplyWindow_WhenNoActiveItem_ThrowsError", () => {
+    const originalItem = Office.context.mailbox.item;
+    // @ts-expect-error simulating no active mail item
+    Office.context.mailbox.item = undefined;
+    try {
+      expect(() => openReplyWindow("body")).toThrow("No active mail item");
+    } finally {
+      Office.context.mailbox.item = originalItem;
+    }
+  });
+});
 
 describe("OfficeJsAdapter", () => {
   let adapter: OfficeJsAdapter;
