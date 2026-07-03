@@ -8,8 +8,11 @@ import {
   MessageBarBody,
   Option,
   Spinner,
+  Text,
 } from '@fluentui/react-components';
 import { AddinSettings, isValidBaseUrl, loadSettings, saveSettings } from '../settings';
+import { reconnectGraphAdapter, getConnectedAccountName } from '../mailbox-adapter';
+import type { ReconnectIntent } from '../mailbox-adapter';
 import { listModels } from '../ai-client';
 import {
   OrgPolicy,
@@ -35,6 +38,28 @@ export function SettingsPanel({ onSave, onClose }: SettingsPanelProps) {
   const [models, setModels] = useState<string[]>([]);
   const [loadingModels, setLoadingModels] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
+  const [accountName, setAccountName] = useState<string | null>(null);
+  const [reconnecting, setReconnecting] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getConnectedAccountName(loadSettings()).then((name) => {
+      if (!cancelled) setAccountName(name);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function handleReconnect(intent: ReconnectIntent) {
+    setReconnecting(true);
+    try {
+      await reconnectGraphAdapter(loadSettings(), intent);
+      setAccountName(await getConnectedAccountName(loadSettings()));
+    } finally {
+      setReconnecting(false);
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -177,15 +202,37 @@ export function SettingsPanel({ onSave, onClose }: SettingsPanelProps) {
           )}
         </Field>
       )}
-      <Field
-        label="Graph client ID (optional)"
-        hint="Overrides the built-in Entra app registration. Leave empty to use the default."
-      >
-        <Input
-          value={settings.graphClientId}
-          onChange={(_, d) => setSettings((s) => ({ ...s, graphClientId: d.value }))}
-        />
-      </Field>
+      <div style={{ marginTop: '16px' }}>
+        <h3>Mailbox access</h3>
+        {accountName ? (
+          <Text size={200} style={{ opacity: 0.8 }}>Connected as {accountName}</Text>
+        ) : (
+          <Text size={200} style={{ opacity: 0.8 }}>No account connected</Text>
+        )}
+        <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
+          {reconnecting ? (
+            <Spinner size="small" />
+          ) : (
+            <>
+              <Button onClick={() => void handleReconnect('switch_account')}>
+                Switch account
+              </Button>
+              <Button onClick={() => void handleReconnect('expand_permissions')}>
+                Re-grant permissions
+              </Button>
+            </>
+          )}
+        </div>
+        <Field
+          label="Graph client ID (optional)"
+          hint="Overrides the built-in Entra app registration. Leave empty to use the default."
+        >
+          <Input
+            value={settings.graphClientId}
+            onChange={(_, d) => setSettings((s) => ({ ...s, graphClientId: d.value }))}
+          />
+        </Field>
+      </div>
       <div style={{ marginTop: '12px', display: 'flex', gap: '8px' }}>
         {saving ? (
           <Spinner size="small" />

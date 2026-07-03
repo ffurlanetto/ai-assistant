@@ -9,8 +9,15 @@ vi.mock('../../src/taskpane/settings', async () => {
     ...actual,
     loadSettings: vi.fn(() => ({ baseUrl: 'https://api.openai.com/v1', apiKey: '', model: 'gpt-4o-mini', graphClientId: '' })),
     saveSettings: vi.fn().mockResolvedValue(undefined),
+    loadStyleProfile: vi.fn(() => null),
+    saveStyleProfile: vi.fn().mockResolvedValue(undefined),
   };
 });
+
+vi.mock('../../src/taskpane/mailbox-adapter', () => ({
+  reconnectGraphAdapter: vi.fn().mockResolvedValue({ type: 'graph' }),
+  getConnectedAccountName: vi.fn().mockResolvedValue('user@corp.com'),
+}));
 
 vi.mock('../../src/taskpane/policy', async () => {
   const actual = await vi.importActual<typeof import('../../src/taskpane/policy')>('../../src/taskpane/policy');
@@ -28,9 +35,10 @@ vi.mock('../../src/taskpane/ai-client', async () => {
   };
 });
 
-import { loadSettings, saveSettings } from '../../src/taskpane/settings';
+import { loadSettings, saveSettings, loadStyleProfile, saveStyleProfile } from '../../src/taskpane/settings';
 import { loadPolicy } from '../../src/taskpane/policy';
 import { listModels } from '../../src/taskpane/ai-client';
+import { reconnectGraphAdapter, getConnectedAccountName } from '../../src/taskpane/mailbox-adapter';
 
 describe('SettingsPanel', () => {
   const onSave = vi.fn();
@@ -172,5 +180,50 @@ describe('SettingsPanel', () => {
     await waitFor(() => expect(screen.queryByText(/managed by your organization/i)).not.toBeNull());
     expect(screen.queryByRole('combobox', { name: /model/i })).toBeNull();
     expect(listModels).not.toHaveBeenCalled();
+  });
+});
+
+describe('SettingsPanel mailbox access', () => {
+  const onSave = vi.fn();
+  const onClose = vi.fn();
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(loadSettings).mockReturnValue({ baseUrl: 'https://api.openai.com/v1', apiKey: '', model: 'gpt-4o-mini', graphClientId: '' });
+    vi.mocked(loadPolicy).mockResolvedValue({});
+    vi.mocked(listModels).mockResolvedValue([]);
+    vi.mocked(loadStyleProfile).mockReturnValue(null);
+    vi.mocked(saveStyleProfile).mockResolvedValue(undefined);
+    vi.mocked(getConnectedAccountName).mockResolvedValue('user@corp.com');
+    vi.mocked(reconnectGraphAdapter).mockResolvedValue({ type: 'graph' } as never);
+  });
+
+  it('SettingsPanel_WhenRendered_ShowsMailboxAccessSection', async () => {
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    expect(await screen.findByText(/mailbox access/i)).not.toBeNull();
+    expect(screen.getByRole('button', { name: /switch account/i })).not.toBeNull();
+    expect(screen.getByRole('button', { name: /re-grant permissions/i })).not.toBeNull();
+  });
+
+  it('SettingsPanel_WhenConnected_ShowsAccountName', async () => {
+    vi.mocked(getConnectedAccountName).mockResolvedValue('user@corp.com');
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    expect(await screen.findByText(/user@corp\.com/)).not.toBeNull();
+  });
+
+  it('SettingsPanel_WhenSwitchAccountClicked_CallsReconnectSwitch', async () => {
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(await screen.findByRole('button', { name: /switch account/i }));
+    await waitFor(() =>
+      expect(reconnectGraphAdapter).toHaveBeenCalledWith(expect.anything(), 'switch_account')
+    );
+  });
+
+  it('SettingsPanel_WhenRegrantClicked_CallsReconnectExpand', async () => {
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(await screen.findByRole('button', { name: /re-grant permissions/i }));
+    await waitFor(() =>
+      expect(reconnectGraphAdapter).toHaveBeenCalledWith(expect.anything(), 'expand_permissions')
+    );
   });
 });
