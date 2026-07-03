@@ -1,13 +1,52 @@
 import { isLoopbackBaseUrl, type AddinSettings } from "./settings";
 
+/** A single tool invocation requested by the model. Shared by `Message` (what we
+ * send back) and `ChatResponse` (what a provider returns) — the one boundary
+ * shape the agent loop trusts to drive tool execution. */
+export interface ToolCallPayload {
+  id: string;
+  type: "function";
+  function: { name: string; arguments: string };
+}
+
+/** Runtime shape guard for a single tool call, used to filter out malformed
+ * entries from an untrusted provider response instead of casting through `any`. */
+function isToolCallPayload(value: unknown): value is ToolCallPayload {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const candidate = value as Record<string, unknown>;
+  if (typeof candidate.id !== "string" || candidate.type !== "function") {
+    return false;
+  }
+  const fn = candidate.function as Record<string, unknown> | undefined;
+  return (
+    typeof fn === "object" &&
+    fn !== null &&
+    typeof fn.name === "string" &&
+    typeof fn.arguments === "string"
+  );
+}
+
+/**
+ * Validates and narrows an untrusted `tool_calls` value from a provider
+ * response. Returns `null` when the value isn't an array, and silently drops
+ * any entry that doesn't match {@link ToolCallPayload} — a malformed entry
+ * must not reach the agent loop, which trusts this shape to drive tool
+ * execution.
+ */
+function parseToolCalls(value: unknown): ToolCallPayload[] | null {
+  if (!Array.isArray(value)) {
+    return null;
+  }
+  const valid = value.filter(isToolCallPayload);
+  return valid.length > 0 ? valid : null;
+}
+
 export interface Message {
   role: "system" | "user" | "assistant" | "tool";
   content: string;
-  tool_calls?: Array<{
-    id: string;
-    type: "function";
-    function: { name: string; arguments: string };
-  }>;
+  tool_calls?: ToolCallPayload[];
   tool_call_id?: string;
   name?: string;
 }
@@ -27,11 +66,7 @@ export interface ToolDefinition {
 
 export interface ChatResponse {
   content: string | null;
-  tool_calls: Array<{
-    id: string;
-    type: "function";
-    function: { name: string; arguments: string };
-  }> | null;
+  tool_calls: ToolCallPayload[] | null;
 }
 
 export class AiError extends Error {
@@ -79,16 +114,7 @@ export async function sendChat(
   }
 
   const data = (await response.json()) as {
-    choices: Array<{
-      message: {
-        content: string | null;
-        tool_calls?: Array<{
-          id: string;
-          type: "function";
-          function: { name: string; arguments: string };
-        }>;
-      };
-    }>;
+    choices?: Array<{ message?: { content: string | null; tool_calls?: unknown } }>;
   };
   const message = data.choices?.[0]?.message;
   if (!message) {
@@ -97,7 +123,7 @@ export async function sendChat(
 
   return {
     content: message.content ?? null,
-    tool_calls: (message.tool_calls as any) ?? null,
+    tool_calls: parseToolCalls(message.tool_calls),
   };
 }
 

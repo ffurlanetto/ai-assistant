@@ -57,6 +57,36 @@ describe('sendChat', () => {
     expect(result.tool_calls).toEqual([toolCall]);
   });
 
+  it('SendChat_WithMalformedToolCallsShape_ReturnsNullInsteadOfPassingThroughInvalidPayload', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      // Malformed provider payload: not an array of well-formed tool-call
+      // objects. This must be filtered out rather than cast through `any`
+      // and handed to the agent loop, which trusts tool_calls to drive
+      // tool execution.
+      json: async () => ({ choices: [{ message: { content: null, tool_calls: 'not-an-array' } }] }),
+    });
+    const result = await sendChat(MESSAGES as any, [], SETTINGS);
+    expect(result.tool_calls).toBeNull();
+  });
+
+  it('SendChat_WithPartiallyMalformedToolCallEntries_DropsInvalidEntriesOnly', async () => {
+    const validCall = {
+      id: 'call_1',
+      type: 'function' as const,
+      function: { name: 'list_emails', arguments: '{}' },
+    };
+    const invalidCall = { id: 'call_2', type: 'function', function: { name: 'x' } }; // missing arguments
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        choices: [{ message: { content: null, tool_calls: [validCall, invalidCall] } }],
+      }),
+    });
+    const result = await sendChat(MESSAGES as any, [], SETTINGS);
+    expect(result.tool_calls).toEqual([validCall]);
+  });
+
   it('SendChat_WithTools_IncludesToolsAndToolChoiceInRequest', async () => {
     const tools: Array<{type:string;function:{name:string;description:string;parameters:{type:string;properties:Record<string,{type:string}>}}}> = [{
       type: 'function',
