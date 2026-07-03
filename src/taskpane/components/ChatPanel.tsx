@@ -90,6 +90,10 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   const [connecting, setConnecting] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const [accountName, setAccountName] = useState<string | null>(null);
+  const [reconnectFeedback, setReconnectFeedback] = useState<{
+    intent: "success" | "error";
+    text: string;
+  } | null>(null);
   const [connectError, setConnectError] = useState<string | null>(null);
   const [needsConsent, setNeedsConsent] = useState(false);
   const [consentScopes, setConsentScopes] = useState<string[]>([]);
@@ -236,6 +240,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   async function handleReconnect(intent: ReconnectIntent) {
     setReconnecting(true);
     setConnectError(null);
+    setReconnectFeedback(null);
     try {
       const next = await reconnectGraphAdapter(resolveSettings(policy), intent);
       setAdapter(next);
@@ -247,11 +252,20 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
         ]);
         setEmailContext(ctx);
         setAccountName(name);
+        // Under NAA the token often comes back silently (no popup) — always give
+        // explicit confirmation so the action never feels like it did nothing.
+        setReconnectFeedback({
+          intent: "success",
+          text:
+            intent === "expand_permissions"
+              ? `Mailbox permissions granted${name ? ` for ${name}` : ""}.`
+              : `Reconnected${name ? ` as ${name}` : ""}.`,
+        });
       } else {
-        setConnectError("Reconnection failed. Please try again.");
+        setReconnectFeedback({ intent: "error", text: "Reconnection failed. Please try again." });
       }
     } catch {
-      setConnectError("Reconnection failed. Please try again.");
+      setReconnectFeedback({ intent: "error", text: "Reconnection failed. Please try again." });
     } finally {
       setReconnecting(false);
     }
@@ -475,6 +489,15 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
                 Connect account
               </Button>
             )}
+          </MessageBar>
+        </div>
+      )}
+
+      {/* Reconnect feedback: NAA reconnection completes silently, so confirm it */}
+      {reconnectFeedback && (
+        <div style={{ padding: "8px 12px", flexShrink: 0 }}>
+          <MessageBar intent={reconnectFeedback.intent}>
+            <MessageBarBody>{reconnectFeedback.text}</MessageBarBody>
           </MessageBar>
         </div>
       )}

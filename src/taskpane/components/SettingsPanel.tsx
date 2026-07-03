@@ -49,6 +49,10 @@ export function SettingsPanel({ onSave, onClose }: SettingsPanelProps) {
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [accountName, setAccountName] = useState<string | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
+  const [mailboxFeedback, setMailboxFeedback] = useState<{
+    intent: 'success' | 'error';
+    text: string;
+  } | null>(null);
   const [styleProfile, setStyleProfile] = useState<StyleProfile | null>(() => loadStyleProfile());
 
   useEffect(() => {
@@ -63,9 +67,26 @@ export function SettingsPanel({ onSave, onClose }: SettingsPanelProps) {
 
   async function handleReconnect(intent: ReconnectIntent) {
     setReconnecting(true);
+    setMailboxFeedback(null);
     try {
-      await reconnectGraphAdapter(loadSettings(), intent);
-      setAccountName(await getConnectedAccountName(loadSettings()));
+      const next = await reconnectGraphAdapter(loadSettings(), intent);
+      const name = await getConnectedAccountName(loadSettings());
+      setAccountName(name);
+      // NAA reconnection frequently returns silently (no popup); confirm the
+      // outcome explicitly so the button never appears to do nothing.
+      if (next.type === 'graph') {
+        setMailboxFeedback({
+          intent: 'success',
+          text:
+            intent === 'expand_permissions'
+              ? `Mailbox permissions granted${name ? ` for ${name}` : ''}.`
+              : `Reconnected${name ? ` as ${name}` : ''}.`,
+        });
+      } else {
+        setMailboxFeedback({ intent: 'error', text: 'Reconnection failed. Please try again.' });
+      }
+    } catch {
+      setMailboxFeedback({ intent: 'error', text: 'Reconnection failed. Please try again.' });
     } finally {
       setReconnecting(false);
     }
@@ -238,6 +259,13 @@ export function SettingsPanel({ onSave, onClose }: SettingsPanelProps) {
             </>
           )}
         </div>
+        {mailboxFeedback && (
+          <div style={{ marginTop: '8px' }}>
+            <MessageBar intent={mailboxFeedback.intent}>
+              <MessageBarBody>{mailboxFeedback.text}</MessageBarBody>
+            </MessageBar>
+          </div>
+        )}
         <Field
           label="Graph client ID (optional)"
           hint="Overrides the built-in Entra app registration. Leave empty to use the default."

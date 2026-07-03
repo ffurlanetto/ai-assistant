@@ -524,4 +524,19 @@ describe('ChatPanel account menu', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: /manage in settings/i }));
     expect(onSettings).toHaveBeenCalled();
   });
+
+  it('ChatPanel_WhenReconnectSucceeds_ShowsConfirmationFeedback', async () => {
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: /account menu/i }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /switch account/i }));
+    expect(await screen.findByText(/reconnected/i)).not.toBeNull();
+  });
+
+  it('ChatPanel_WhenReconnectFails_ShowsErrorFeedback', async () => {
+    vi.mocked(reconnectGraphAdapter).mockResolvedValue({ type: 'unavailable' } as never);
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: /account menu/i }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /switch account/i }));
+    expect(await screen.findByText(/reconnection failed/i)).not.toBeNull();
+  });
 });

@@ -226,6 +226,19 @@ describe('SettingsPanel mailbox access', () => {
       expect(reconnectGraphAdapter).toHaveBeenCalledWith(expect.anything(), 'expand_permissions')
     );
   });
+
+  it('SettingsPanel_WhenReconnectSucceeds_ShowsConfirmationFeedback', async () => {
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(await screen.findByRole('button', { name: /switch account/i }));
+    expect(await screen.findByText(/reconnected/i)).not.toBeNull();
+  });
+
+  it('SettingsPanel_WhenReconnectFails_ShowsErrorFeedback', async () => {
+    vi.mocked(reconnectGraphAdapter).mockResolvedValue({ type: 'unavailable' } as never);
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(await screen.findByRole('button', { name: /switch account/i }));
+    expect(await screen.findByText(/reconnection failed/i)).not.toBeNull();
+  });
 });
 
 describe('SettingsPanel writing style', () => {
