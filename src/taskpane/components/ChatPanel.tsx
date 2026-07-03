@@ -245,6 +245,21 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME }: ChatPanelP
                     : "warning"
               }
               size="small"
+              {...(adapter.type === "unavailable"
+                ? {
+                    role: "button" as const,
+                    tabIndex: 0,
+                    onClick: () => void handleConnect(),
+                    onKeyDown: (e: React.KeyboardEvent) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        void handleConnect();
+                      }
+                    },
+                    style: { cursor: "pointer" },
+                    "aria-label": "Not connected. Click to connect your account.",
+                  }
+                : {})}
             >
               {adapter.type === "graph"
                 ? "Full access"

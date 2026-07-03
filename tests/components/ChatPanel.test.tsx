@@ -251,6 +251,18 @@ describe('ChatPanel', () => {
     await waitFor(() => expect(screen.queryByText(/full access/i)).not.toBeNull());
   });
 
+  it('ChatPanel_WhenBadgeClickedWhileUnavailable_TriggersConnect', async () => {
+    vi.mocked(detectAdapter).mockResolvedValue({ type: 'unavailable' } as never);
+    vi.mocked(connectGraphAdapter).mockResolvedValue({ type: 'graph' } as never);
+    wrap(<ChatPanel onSettings={onSettings} />);
+    await waitFor(() => expect(screen.queryByText(/not connected/i)).not.toBeNull());
+
+    fireEvent.click(screen.getByText(/not connected/i));
+
+    await waitFor(() => expect(connectGraphAdapter).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByText(/full access/i)).not.toBeNull());
+  });
+
   it('ChatPanel_WhenConnectFails_ShowsError', async () => {
     vi.mocked(detectAdapter).mockResolvedValue({ type: 'unavailable' } as never);
     vi.mocked(connectGraphAdapter).mockResolvedValue({ type: 'unavailable' } as never);
