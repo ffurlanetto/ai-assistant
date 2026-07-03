@@ -20,7 +20,7 @@ export const GRAPH_CLIENT_ID = "4d32d9e5-7cec-4606-abf0-6bf660e92fef";
 // context (see isValidBaseUrl / isLoopbackHost in settings.ts).
 export const DEFAULT_BASE_URL = "http://localhost:11434/v1";
 export const DEFAULT_API_KEY = "";
-export const DEFAULT_MODEL = "gpt-oss-120b";
+export const DEFAULT_MODEL = "gpt-oss:120b-cloud";
 
 // Default application name shown in the task pane header and browser tab title.
 // Overridable at runtime via `appName` in `config.json` (see policy.ts) without

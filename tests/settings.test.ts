@@ -41,7 +41,7 @@ describe('loadSettings', () => {
     const settings = loadSettings();
     expect(settings.baseUrl).toBe('http://localhost:11434/v1');
     expect(settings.apiKey).toBe('');
-    expect(settings.model).toBe('gpt-oss-120b');
+    expect(settings.model).toBe('gpt-oss:120b-cloud');
     expect(settings.graphClientId).toBe('');
   });
 
@@ -88,7 +88,7 @@ describe('resolveSettings', () => {
     vi.mocked(Office.context.roamingSettings.get).mockReturnValue(undefined);
     const settings = resolveSettings({});
     expect(settings.baseUrl).toBe('http://localhost:11434/v1');
-    expect(settings.model).toBe('gpt-oss-120b');
+    expect(settings.model).toBe('gpt-oss:120b-cloud');
   });
 
   it('ResolveSettings_WithNoPolicyArgument_DefaultsToEmptyPolicy', () => {
