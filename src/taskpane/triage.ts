@@ -283,7 +283,7 @@ export function confirmBatchAction(message: string): Promise<boolean> {
     )}`;
     Office.context.ui.displayDialogAsync(
       url,
-      { height: 40, width: 40, displayInIframe: true },
+      { height: 40, width: 40, displayInIframe: false },
       (asyncResult: Office.AsyncResult<Office.Dialog>) => {
         if (asyncResult.status === Office.AsyncResultStatus.Failed) {
           debugLog("triage:dialog-failed", { code: asyncResult.error?.code });

@@ -359,6 +359,23 @@ describe("confirmBatchAction", () => {
     vi.clearAllMocks();
   });
 
+  it("ConfirmBatchAction_WhenOpened_DoesNotRenderInsideIframe", async () => {
+    vi.mocked(Office.context.ui.displayDialogAsync).mockImplementation(
+      (
+        _url: string,
+        _opts: unknown,
+        cb: (r: { status: string; error?: { code: number } }) => void
+      ) => {
+        cb({ status: "failed", error: { code: 12007 } });
+      }
+    );
+
+    await confirmBatchAction("Apply triage to 1 email?");
+
+    const [, options] = vi.mocked(Office.context.ui.displayDialogAsync).mock.calls[0];
+    expect((options as { displayInIframe?: boolean }).displayInIframe).not.toBe(true);
+  });
+
   it("ConfirmBatchAction_WhenDialogFailsToOpen_ResolvesFalse", async () => {
     vi.mocked(Office.context.ui.displayDialogAsync).mockImplementation(
       (
