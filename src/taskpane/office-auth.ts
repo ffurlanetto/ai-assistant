@@ -142,18 +142,44 @@ export async function getGraphTokenSilent(
  */
 export async function getGraphTokenInteractive(
   clientId: string,
-  scopes: string[] = BASELINE_SCOPES
+  scopes: string[] = BASELINE_SCOPES,
+  prompt?: "select_account" | "consent" | "login"
 ): Promise<string | null> {
   if (!clientId) {
     return null;
   }
   try {
     const pca = await getMsalInstance(clientId);
-    const result = await pca.acquireTokenPopup({ scopes });
+    const request: { scopes: string[]; prompt?: string } = { scopes };
+    // Only set `prompt` when asked — an undefined prompt must not appear in the
+    // request (MSAL treats a present-but-undefined prompt differently from an
+    // absent one, and existing connect/elevate flows rely on the default).
+    if (prompt) {
+      request.prompt = prompt;
+    }
+    const result = await pca.acquireTokenPopup(request);
     debugLog("auth:popup", "token acquired");
     return result.accessToken;
   } catch (error) {
     debugLog("auth:popup-failed", error instanceof Error ? error.name : "unknown");
+    return null;
+  }
+}
+
+/**
+ * Best-effort read of the signed-in account's username (email) for display in
+ * the UI (header account menu, Settings mailbox section). Never throws and
+ * never triggers auth — returns null when no client id, no cached account, or
+ * MSAL isn't ready. `username` is shown to the user only, never logged (A5).
+ */
+export async function getActiveGraphAccountName(clientId: string): Promise<string | null> {
+  if (!clientId) {
+    return null;
+  }
+  try {
+    const pca = await getMsalInstance(clientId);
+    return pca.getAllAccounts()[0]?.username ?? null;
+  } catch {
     return null;
   }
 }

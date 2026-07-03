@@ -3,6 +3,7 @@ import { createNestablePublicClientApplication } from "@azure/msal-browser";
 import {
   getGraphTokenSilent,
   getGraphTokenInteractive,
+  getActiveGraphAccountName,
   ensureGraphToken,
   isNaaSupported,
   BASELINE_SCOPES,
@@ -165,5 +166,53 @@ describe("GraphConsentRequiredError", () => {
       "MailboxSettings.ReadWrite",
     ]);
     expect(error.scopes).toEqual(["MailboxSettings.ReadWrite"]);
+  });
+});
+
+describe("office-auth interactive prompt + account name", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    __resetMsalForTests();
+  });
+
+  it("GetGraphTokenInteractive_WithPrompt_PassesPromptToAcquireTokenPopup", async () => {
+    const { acquireTokenPopup } = mockPca({ popup: { accessToken: "popup-token" } });
+    await getGraphTokenInteractive("client-123", BASELINE_SCOPES, "select_account");
+    expect(acquireTokenPopup).toHaveBeenCalledWith(
+      expect.objectContaining({ scopes: BASELINE_SCOPES, prompt: "select_account" })
+    );
+  });
+
+  it("GetGraphTokenInteractive_WithoutPrompt_OmitsPromptField", async () => {
+    const { acquireTokenPopup } = mockPca({ popup: { accessToken: "popup-token" } });
+    await getGraphTokenInteractive("client-123");
+    const arg = acquireTokenPopup.mock.calls[0][0];
+    expect(arg).not.toHaveProperty("prompt");
+  });
+
+  it("GetActiveGraphAccountName_WhenAccountExists_ReturnsUsername", async () => {
+    const getAllAccounts = vi.fn(() => [{ username: "user@corp.com" }]);
+    vi.mocked(createNestablePublicClientApplication).mockResolvedValue({
+      acquireTokenSilent: vi.fn(),
+      acquireTokenPopup: vi.fn(),
+      getAllAccounts,
+    } as never);
+    const name = await getActiveGraphAccountName("client-123");
+    expect(name).toBe("user@corp.com");
+  });
+
+  it("GetActiveGraphAccountName_WhenNoAccounts_ReturnsNull", async () => {
+    vi.mocked(createNestablePublicClientApplication).mockResolvedValue({
+      acquireTokenSilent: vi.fn(),
+      acquireTokenPopup: vi.fn(),
+      getAllAccounts: vi.fn(() => []),
+    } as never);
+    const name = await getActiveGraphAccountName("client-123");
+    expect(name).toBeNull();
+  });
+
+  it("GetActiveGraphAccountName_WithEmptyClientId_ReturnsNull", async () => {
+    const name = await getActiveGraphAccountName("");
+    expect(name).toBeNull();
   });
 });
