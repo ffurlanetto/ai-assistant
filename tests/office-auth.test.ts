@@ -73,6 +73,22 @@ describe("office-auth token acquisition", () => {
     expect(token).toBeNull();
   });
 
+  it("GetGraphTokenInteractive_AfterPriorSilentCallWithSameClientId_ReusesWarmedMsalInstance", async () => {
+    // The nominal "Connect" flow: detectAdapter's silent call at mount already
+    // resolved createNestablePublicClientApplication for this clientId. The
+    // interactive popup must reuse that memoized instance rather than
+    // re-awaiting construction after the user gesture — an async gap there
+    // is what risks the browser blocking the popup.
+    mockPca({ silent: null, popup: { accessToken: "popup-token" } });
+    await getGraphTokenSilent("client-123");
+    expect(createNestablePublicClientApplication).toHaveBeenCalledTimes(1);
+
+    const token = await getGraphTokenInteractive("client-123");
+
+    expect(token).toBe("popup-token");
+    expect(createNestablePublicClientApplication).toHaveBeenCalledTimes(1);
+  });
+
   it("IsNaaSupported_DelegatesToIsSetSupported", () => {
     vi.mocked(Office.context.requirements.isSetSupported).mockReturnValue(true);
     expect(isNaaSupported()).toBe(true);

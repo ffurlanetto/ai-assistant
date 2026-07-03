@@ -60,6 +60,15 @@ export async function getGraphTokenSilent(clientId: string): Promise<string | nu
  * Acquires a Graph token via an interactive popup. MUST be called from a
  * synchronous user-gesture handler (e.g. a button click) or the browser blocks
  * the popup. Returns null on blocked/cancelled/declined.
+ *
+ * Relies on {@link getMsalInstance}'s memoization for warmup: the silent call
+ * at mount ({@link getGraphTokenSilent}, via `detectAdapter`) already resolves
+ * `createNestablePublicClientApplication` for the configured clientId, so this
+ * call reuses the cached instance instead of awaiting construction after the
+ * click — keeping the async gap before `acquireTokenPopup` minimal so the
+ * popup isn't blocked. If the clientId changes (e.g. updated in Settings),
+ * `ChatPanel` remounts and re-runs `detectAdapter`, re-warming the instance
+ * before the "Connect" affordance can be clicked again.
  */
 export async function getGraphTokenInteractive(clientId: string): Promise<string | null> {
   if (!clientId) {
