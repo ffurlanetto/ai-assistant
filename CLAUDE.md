@@ -161,6 +161,13 @@ Location: `docs/adr/ADR-NNN-short-title.md` — create via `/adr [decision]`
 - Define performance budgets in B6 **before** coding (typical: API P99 < 500ms, bundle < 500KB, LCP < 2.5s)
 - Any regression detected in `/review` is a blocker
 
+> **Accepted exception (2026-07-02):** the production `taskpane.js` bundle is ~756 KiB, above the
+> < 500 KB budget. This is a deliberate, signed-off exception: the rich-text chat renderer
+> (`react-markdown` + `remark-gfm` + `rehype-sanitize`, gap-3) pulls in the Markdown/HAST toolchain.
+> Office add-ins load from an HTTPS host (not a cold mobile network), so the load-time impact is
+> acceptable for v1. Revisit via lazy-loading/code-splitting the Markdown stack if the bundle grows
+> materially further.
+
 Performance anti-patterns checklist: see `/review` grid.
 
 ---

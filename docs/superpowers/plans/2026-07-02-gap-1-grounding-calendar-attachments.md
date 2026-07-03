@@ -20,6 +20,10 @@ Two new sources, exposed as agent **tools** (like `list_emails`):
 
 - **Attachment extraction**: v1 = **text/PDF** attachments (extractable text) only; images/binary
   → return name + type, no content. (OCR is out of scope.)
+  - **Implemented scope (signed off 2026-07-02):** v1 extracts **plain-text formats only**
+    (`.txt/.md/.json/.csv/.log`). **PDF text extraction is deferred** — PDFs return metadata
+    (name + type) with no text, same as images/binary, because real PDF parsing requires a new
+    pinned dependency. Accepted as a v1 scope reduction; PDF text extraction is a separate follow-up.
 - **Calendar**: read-only (no event creation in v1).
 
 ## Files
