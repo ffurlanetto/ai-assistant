@@ -3,7 +3,12 @@ import { createNestablePublicClientApplication } from "@azure/msal-browser";
 import {
   getGraphTokenSilent,
   getGraphTokenInteractive,
+  ensureGraphToken,
   isNaaSupported,
+  BASELINE_SCOPES,
+  FEATURE_SCOPES,
+  NEEDS_CONSENT,
+  GraphConsentRequiredError,
   __resetMsalForTests,
 } from "../src/taskpane/office-auth";
 
@@ -38,13 +43,20 @@ describe("office-auth token acquisition", () => {
     expect(acquireTokenPopup).not.toHaveBeenCalled();
   });
 
-  it("GetGraphTokenSilent_RequestsMailUserAndCalendarScopes", async () => {
+  it("GetGraphTokenSilent_WithDefaultScopes_RequestsOnlyBaselineScopes", async () => {
     const { acquireTokenSilent } = mockPca({ silent: { accessToken: "silent-token" } });
     await getGraphTokenSilent("client-123");
     expect(acquireTokenSilent).toHaveBeenCalledWith(
-      expect.objectContaining({
-        scopes: ["Mail.Read", "Mail.ReadWrite", "User.Read", "Calendars.Read"],
-      })
+      expect.objectContaining({ scopes: BASELINE_SCOPES })
+    );
+    expect(BASELINE_SCOPES).toEqual(["Mail.Read", "User.Read"]);
+  });
+
+  it("GetGraphTokenSilent_WithExplicitScopes_RequestsThoseScopesInstead", async () => {
+    const { acquireTokenSilent } = mockPca({ silent: { accessToken: "silent-token" } });
+    await getGraphTokenSilent("client-123", FEATURE_SCOPES.calendarsRead);
+    expect(acquireTokenSilent).toHaveBeenCalledWith(
+      expect.objectContaining({ scopes: ["Calendars.Read"] })
     );
   });
 
@@ -65,6 +77,22 @@ describe("office-auth token acquisition", () => {
     mockPca({ popup: { accessToken: "popup-token" } });
     const token = await getGraphTokenInteractive("client-123");
     expect(token).toBe("popup-token");
+  });
+
+  it("GetGraphTokenInteractive_WithDefaultScopes_RequestsOnlyBaselineScopes", async () => {
+    const { acquireTokenPopup } = mockPca({ popup: { accessToken: "popup-token" } });
+    await getGraphTokenInteractive("client-123");
+    expect(acquireTokenPopup).toHaveBeenCalledWith(
+      expect.objectContaining({ scopes: BASELINE_SCOPES })
+    );
+  });
+
+  it("GetGraphTokenInteractive_WithExplicitScopes_RequestsThoseScopesInstead", async () => {
+    const { acquireTokenPopup } = mockPca({ popup: { accessToken: "popup-token" } });
+    await getGraphTokenInteractive("client-123", FEATURE_SCOPES.mailReadWrite);
+    expect(acquireTokenPopup).toHaveBeenCalledWith(
+      expect.objectContaining({ scopes: ["Mail.ReadWrite"] })
+    );
   });
 
   it("GetGraphTokenInteractive_WhenPopupFails_ReturnsNull", async () => {
@@ -93,5 +121,42 @@ describe("office-auth token acquisition", () => {
     vi.mocked(Office.context.requirements.isSetSupported).mockReturnValue(true);
     expect(isNaaSupported()).toBe(true);
     expect(Office.context.requirements.isSetSupported).toHaveBeenCalledWith("NestedAppAuth", "1.1");
+  });
+});
+
+describe("ensureGraphToken (elevated scope acquisition)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    __resetMsalForTests();
+  });
+
+  it("EnsureGraphToken_WhenScopeAlreadyConsented_ReturnsTokenSilently", async () => {
+    const { acquireTokenSilent, acquireTokenPopup } = mockPca({
+      silent: { accessToken: "elevated-token" },
+    });
+    const token = await ensureGraphToken("client-123", FEATURE_SCOPES.mailReadWrite);
+    expect(token).toBe("elevated-token");
+    expect(acquireTokenSilent).toHaveBeenCalledWith(
+      expect.objectContaining({ scopes: ["Mail.ReadWrite"] })
+    );
+    // Elevation is never interactive from this path — the caller decides
+    // whether to prompt, from a user gesture, if this resolves null.
+    expect(acquireTokenPopup).not.toHaveBeenCalled();
+  });
+
+  it("EnsureGraphToken_WhenScopeNotYetConsented_ReturnsNullWithoutPopup", async () => {
+    const { acquireTokenPopup } = mockPca({ silent: new Error("consent_required") });
+    const token = await ensureGraphToken("client-123", FEATURE_SCOPES.calendarsRead);
+    expect(token).toBeNull();
+    expect(acquireTokenPopup).not.toHaveBeenCalled();
+  });
+});
+
+describe("GraphConsentRequiredError", () => {
+  it("GraphConsentRequiredError_WhenConstructed_CarriesNeedsConsentCode", () => {
+    const error = new GraphConsentRequiredError("needs more permission");
+    expect(error.code).toBe(NEEDS_CONSENT);
+    expect(error.message).toBe("needs more permission");
+    expect(error).toBeInstanceOf(Error);
   });
 });

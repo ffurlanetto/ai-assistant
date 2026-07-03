@@ -9,18 +9,61 @@ import {
 } from "@azure/msal-browser";
 import { debugLog } from "./debug";
 
-// Minimum delegated scopes. Mail.Read covers list/search/get-body; User.Read is
-// required so the token request includes a scope beyond openid/profile/email.
-// Calendars.Read enables read-only calendar grounding (GET /me/calendarView) —
-// see docs/superpowers/plans/2026-07-02-gap-1-grounding-calendar-attachments.md.
-// Mail.ReadWrite elevates mailbox access for triage: moving a message between
-// folders and writing categories both require write access — see
-// docs/superpowers/plans/2026-07-02-gap-4-triage-auto-categorization.md.
-const GRAPH_SCOPES = ["Mail.Read", "Mail.ReadWrite", "User.Read", "Calendars.Read"];
+// Baseline delegated scopes requested by the connect flow (detectAdapter's
+// silent check at mount, connectGraphAdapter's interactive popup). Mail.Read
+// covers list/search/get-body; User.Read is required so the token request
+// includes a scope beyond openid/profile/email. Keeping this minimal means a
+// tenant/app registration that has only granted these two scopes still gets
+// a working "Connect" experience — see
+// docs/superpowers/plans/2026-07-02-gap-1-grounding-calendar-attachments.md
+// and docs/superpowers/plans/2026-07-02-gap-4-triage-auto-categorization.md
+// for why the elevated scopes below are requested on demand instead.
+export const BASELINE_SCOPES = ["Mail.Read", "User.Read"];
+
+/**
+ * Registry of Graph delegated scopes beyond the connect-time baseline.
+ * Each feature scope is acquired lazily, at the point of use, via
+ * {@link ensureGraphToken} — this is incremental consent: connecting an
+ * account never requires more than {@link BASELINE_SCOPES}, and an elevated
+ * operation degrades with an actionable "needs consent" error instead of
+ * silently failing the whole connect flow when admin/tenant consent for the
+ * wider scope hasn't been granted yet.
+ */
+export const FEATURE_SCOPES = {
+  /** Mailbox writes: move message between folders, write categories. */
+  mailReadWrite: ["Mail.ReadWrite"],
+  /** Read-only calendar grounding (list events for `[[calendar]]` context). */
+  calendarsRead: ["Calendars.Read"],
+  /** Outlook categories / masterCategories management — not yet used. */
+  mailboxSettingsReadWrite: ["MailboxSettings.ReadWrite"],
+  /** Purview retention labels — not yet used. */
+  recordsManagementReadWriteAll: ["RecordsManagement.ReadWrite.All"],
+} as const satisfies Record<string, string[]>;
 
 // `common` supports work/school and personal accounts. A multi-tenant app
 // registration means one registration serves every tenant.
 const AUTHORITY = "https://login.microsoftonline.com/common";
+
+// Marker surfaced to callers (and, transitively, the UI) when an elevated
+// scope has not been consented to yet. Exported so a caller can distinguish
+// "needs consent" from any other failure without inspecting MSAL internals.
+export const NEEDS_CONSENT = "NEEDS_CONSENT";
+
+/**
+ * Thrown by callers (e.g. `GraphAdapter`) when an elevated Graph scope could
+ * not be acquired silently. Never wraps or logs the raw MSAL error — only
+ * `error.name` is ever recorded, via `debugLog`, per CLAUDE.md A3/A5 (no
+ * secrets/PII in logs).
+ */
+export class GraphConsentRequiredError extends Error {
+  readonly code = NEEDS_CONSENT;
+  readonly cause?: unknown;
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message);
+    this.name = "GraphConsentRequiredError";
+    this.cause = options?.cause;
+  }
+}
 
 let msalInstance: IPublicClientApplication | null = null;
 let cachedClientId: string | null = null;
@@ -37,17 +80,21 @@ async function getMsalInstance(clientId: string): Promise<IPublicClientApplicati
 }
 
 /**
- * Acquires a Graph token silently (no UI). Returns null on any failure — the
- * caller degrades gracefully; interactive sign-in happens only from a user
- * gesture via {@link getGraphTokenInteractive}.
+ * Acquires a Graph token silently (no UI) for the given `scopes` (default:
+ * {@link BASELINE_SCOPES}). Returns null on any failure — the caller degrades
+ * gracefully; interactive sign-in happens only from a user gesture via
+ * {@link getGraphTokenInteractive}.
  */
-export async function getGraphTokenSilent(clientId: string): Promise<string | null> {
+export async function getGraphTokenSilent(
+  clientId: string,
+  scopes: string[] = BASELINE_SCOPES
+): Promise<string | null> {
   if (!clientId) {
     return null;
   }
   try {
     const pca = await getMsalInstance(clientId);
-    const result = await pca.acquireTokenSilent({ scopes: GRAPH_SCOPES });
+    const result = await pca.acquireTokenSilent({ scopes });
     debugLog("auth:silent", "token acquired");
     return result.accessToken;
   } catch (error) {
@@ -57,9 +104,10 @@ export async function getGraphTokenSilent(clientId: string): Promise<string | nu
 }
 
 /**
- * Acquires a Graph token via an interactive popup. MUST be called from a
- * synchronous user-gesture handler (e.g. a button click) or the browser blocks
- * the popup. Returns null on blocked/cancelled/declined.
+ * Acquires a Graph token via an interactive popup for the given `scopes`
+ * (default: {@link BASELINE_SCOPES}). MUST be called from a synchronous
+ * user-gesture handler (e.g. a button click) or the browser blocks the
+ * popup. Returns null on blocked/cancelled/declined.
  *
  * Relies on {@link getMsalInstance}'s memoization for warmup: the silent call
  * at mount ({@link getGraphTokenSilent}, via `detectAdapter`) already resolves
@@ -70,19 +118,36 @@ export async function getGraphTokenSilent(clientId: string): Promise<string | nu
  * `ChatPanel` remounts and re-runs `detectAdapter`, re-warming the instance
  * before the "Connect" affordance can be clicked again.
  */
-export async function getGraphTokenInteractive(clientId: string): Promise<string | null> {
+export async function getGraphTokenInteractive(
+  clientId: string,
+  scopes: string[] = BASELINE_SCOPES
+): Promise<string | null> {
   if (!clientId) {
     return null;
   }
   try {
     const pca = await getMsalInstance(clientId);
-    const result = await pca.acquireTokenPopup({ scopes: GRAPH_SCOPES });
+    const result = await pca.acquireTokenPopup({ scopes });
     debugLog("auth:popup", "token acquired");
     return result.accessToken;
   } catch (error) {
     debugLog("auth:popup-failed", error instanceof Error ? error.name : "unknown");
     return null;
   }
+}
+
+/**
+ * Acquires a token for an arbitrary (typically elevated) scope set without
+ * ever popping a sign-in window. Used by `GraphAdapter` to fetch a scope
+ * on demand, at the point an elevated operation is invoked: if the account
+ * already consented to `scopes` (e.g. in a prior interactive session, or via
+ * admin consent), MSAL returns a cached/refreshed token silently; otherwise
+ * this resolves null and the caller surfaces a "needs consent" error rather
+ * than throwing a raw MSAL error or triggering an unexpected popup outside a
+ * user gesture.
+ */
+export async function ensureGraphToken(clientId: string, scopes: string[]): Promise<string | null> {
+  return getGraphTokenSilent(clientId, scopes);
 }
 
 /** True when the host supports Nested App Authentication (Exchange Online). */
