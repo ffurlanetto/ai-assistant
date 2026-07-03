@@ -32,6 +32,12 @@ export default [
     },
   },
   {
-    ignores: ["dist/**", "node_modules/**"],
+    // office-addin-lint's `check` command targets src/**/* by default, so
+    // tests/** isn't linted today regardless of this ignore. Make that
+    // explicit (matching the old eslint.config.js behavior) rather than
+    // leaving it implicit: a direct `eslint` invocation against tests/**
+    // would otherwise apply the office-addins React/TS rules to Vitest
+    // spec files, which were never written against them.
+    ignores: ["dist/**", "node_modules/**", "tests/**"],
   },
 ];
