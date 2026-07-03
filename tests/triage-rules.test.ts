@@ -109,6 +109,38 @@ describe("saveRules", () => {
   it("MaxRulesBytes_IsUnderRoamingSettingsCeiling", () => {
     expect(MAX_RULES_BYTES).toBeLessThan(32 * 1024);
   });
+
+  it("MaxRulesBytes_LeavesRealHeadroomForOtherRoamingSettingsKeys", () => {
+    // Rules share the 32 KB roamingSettings ceiling with base settings
+    // (baseUrl/apiKey/model/graphClientId) and the style profile. Budgets
+    // must compose: MAX_RULES_BYTES alone should leave several KB of
+    // headroom rather than "generously" eating the whole ceiling.
+    expect(MAX_RULES_BYTES).toBeLessThanOrEqual(20 * 1024);
+  });
+
+  it("SaveRules_WithMultiByteContentOverByteLimitButUnderCodeUnitLimit_Throws", async () => {
+    // A single BMP CJK character is 1 UTF-16 code unit (`.length` counts 1)
+    // but 3 UTF-8 bytes. Build a rule list whose `.length` is comfortably
+    // under MAX_RULES_BYTES while its real UTF-8 byte size exceeds it —
+    // proving the guard measures bytes, not UTF-16 code units.
+    const rules: Rule[] = [
+      {
+        id: "rule-multibyte",
+        name: "漢".repeat(Math.ceil(MAX_RULES_BYTES / 3) + 500),
+        when: "condition",
+        action: { folder: "Folder" },
+      },
+    ];
+    const json = JSON.stringify(rules);
+    expect(json.length).toBeLessThan(MAX_RULES_BYTES);
+    expect(new TextEncoder().encode(json).length).toBeGreaterThan(MAX_RULES_BYTES);
+
+    await expect(saveRules(rules)).rejects.toThrow(/exceed/i);
+    expect(Office.context.roamingSettings.set).not.toHaveBeenCalledWith(
+      "triageRules",
+      expect.anything()
+    );
+  });
 });
 
 describe("generateRuleId", () => {

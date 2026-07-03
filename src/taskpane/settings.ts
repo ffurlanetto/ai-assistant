@@ -122,9 +122,13 @@ export function loadStyleProfile(): StyleProfile | null {
  */
 export async function saveStyleProfile(profile: StyleProfile): Promise<void> {
   const json = JSON.stringify(profile);
-  if (json.length > MAX_STYLE_PROFILE_BYTES) {
+  // `.length` counts UTF-16 code units, not bytes — multi-byte content (non-ASCII
+  // names, emoji, CJK) would understate the real cost against roamingSettings'
+  // byte-based ceiling. Measure the actual UTF-8 byte size instead.
+  const byteLength = new TextEncoder().encode(json).length;
+  if (byteLength > MAX_STYLE_PROFILE_BYTES) {
     throw new Error(
-      `Style profile exceeds the ${MAX_STYLE_PROFILE_BYTES}-byte limit (${json.length} bytes).`
+      `Style profile exceeds the ${MAX_STYLE_PROFILE_BYTES}-byte limit (${byteLength} bytes).`
     );
   }
   const rs = Office.context.roamingSettings;

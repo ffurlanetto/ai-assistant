@@ -22,9 +22,11 @@ export interface Rule {
 const RULES_KEY = "triageRules";
 
 // roamingSettings has a hard 32 KB ceiling shared with other keys (settings,
-// styleProfile). Budget rules generously under that so a handful of other
-// small keys always fit alongside them.
-export const MAX_RULES_BYTES = 24 * 1024;
+// styleProfile). Per-key budgets don't compose automatically: this key's
+// ceiling must leave real headroom for the style profile (<= 2 KB) and the
+// base settings (baseUrl/apiKey/model/graphClientId, plus Office's own
+// serialization overhead) so the combined footprint doesn't breach 32 KB.
+export const MAX_RULES_BYTES = 20 * 1024;
 
 function isRuleActionShape(value: unknown): value is RuleAction {
   if (typeof value !== "object" || value === null) {
@@ -86,9 +88,13 @@ export function loadRules(): Rule[] {
  */
 export async function saveRules(rules: Rule[]): Promise<void> {
   const json = JSON.stringify(rules);
-  if (json.length > MAX_RULES_BYTES) {
+  // `.length` counts UTF-16 code units, not bytes — multi-byte rule text
+  // (non-ASCII names/conditions) would understate the real cost against
+  // roamingSettings' byte-based ceiling. Measure the actual UTF-8 byte size.
+  const byteLength = new TextEncoder().encode(json).length;
+  if (byteLength > MAX_RULES_BYTES) {
     throw new Error(
-      `Triage rules exceed the ${MAX_RULES_BYTES}-byte limit (${json.length} bytes). ` +
+      `Triage rules exceed the ${MAX_RULES_BYTES}-byte limit (${byteLength} bytes). ` +
         "Remove or shorten some rules."
     );
   }

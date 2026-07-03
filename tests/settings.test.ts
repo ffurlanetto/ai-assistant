@@ -195,4 +195,24 @@ describe('saveStyleProfile', () => {
     await expect(saveStyleProfile(oversized)).rejects.toThrow(/exceeds/i);
     expect(Office.context.roamingSettings.set).not.toHaveBeenCalledWith('styleProfile', expect.anything());
   });
+
+  it('SaveStyleProfile_WithMultiByteContentOverByteLimitButUnderCodeUnitLimit_Throws', async () => {
+    // Each '🎉' is 1 UTF-16 code unit... no — it's a surrogate pair (2 code
+    // units) encoding to 4 UTF-8 bytes. Use a BMP CJK character instead: 1
+    // UTF-16 code unit (counted by `.length`) but 3 UTF-8 bytes. A profile
+    // sized so `.length` reports comfortably under MAX_STYLE_PROFILE_BYTES,
+    // while the real UTF-8 byte count exceeds it, must still be rejected —
+    // proving the guard measures bytes, not UTF-16 code units.
+    const multiByte: StyleProfile = {
+      ...profile,
+      signature: '漢'.repeat(900), // .length === 900, UTF-8 bytes === 2700
+    };
+    const codeUnitLength = JSON.stringify(multiByte).length;
+    const byteLength = new TextEncoder().encode(JSON.stringify(multiByte)).length;
+    expect(codeUnitLength).toBeLessThan(2048);
+    expect(byteLength).toBeGreaterThan(2048);
+
+    await expect(saveStyleProfile(multiByte)).rejects.toThrow(/exceeds/i);
+    expect(Office.context.roamingSettings.set).not.toHaveBeenCalledWith('styleProfile', expect.anything());
+  });
 });
