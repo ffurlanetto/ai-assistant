@@ -12,7 +12,7 @@ import {
   tokens,
 } from "@fluentui/react-components";
 import type { OptionOnSelectData, SelectionEvents } from "@fluentui/react-components";
-import { Settings24Regular } from "@fluentui/react-icons";
+import { Settings24Regular, TextBulletListSquare24Regular, Dismiss24Regular } from "@fluentui/react-icons";
 import { ChatMessage } from "./ChatMessage";
 import { Citations } from "./Citations";
 import type { CitationSource } from "./Citations";
@@ -241,15 +241,26 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          padding: "8px 12px",
+          gap: 8,
+          padding: "10px 12px",
           borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
           flexShrink: 0,
         }}
       >
-        <Text weight="semibold" size={400}>
+        <Text
+          weight="semibold"
+          size={400}
+          style={{
+            minWidth: 0,
+            flex: "1 1 auto",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+          }}
+        >
           {appName}
         </Text>
-        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
           {adapter && (
             <Badge
               color={
@@ -259,7 +270,8 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
                     ? "danger"
                     : "warning"
               }
-              size="small"
+              appearance="tint"
+              size="medium"
               {...(adapter.type === "unavailable"
                 ? {
                     role: "button" as const,
@@ -286,11 +298,10 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
           <Tooltip content="Triage rules" relationship="label">
             <Button
               appearance="subtle"
+              icon={<TextBulletListSquare24Regular />}
               onClick={() => setShowRules(true)}
               aria-label="Triage rules"
-            >
-              Rules
-            </Button>
+            />
           </Tooltip>
           <Tooltip content="Settings" relationship="label">
             <Button
@@ -303,11 +314,10 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
           <Tooltip content="Clear chat" relationship="label">
             <Button
               appearance="subtle"
+              icon={<Dismiss24Regular />}
               onClick={clearChat}
               aria-label="Clear chat"
-            >
-              ✕
-            </Button>
+            />
           </Tooltip>
         </div>
       </div>
