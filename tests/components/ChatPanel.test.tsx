@@ -14,6 +14,8 @@ vi.mock('../../src/taskpane/office-mail', () => ({
 vi.mock('../../src/taskpane/mailbox-adapter', () => ({
   detectAdapter: vi.fn().mockResolvedValue({ type: 'officejs' }),
   connectGraphAdapter: vi.fn(),
+  elevateGraphAdapter: vi.fn(),
+  isGraphConsentError: vi.fn(() => false),
 }));
 
 vi.mock('../../src/taskpane/agent-loop', () => ({
@@ -66,7 +68,12 @@ import {
 } from '../../src/taskpane/office-mail';
 import { runAgentLoop, distillStyleProfile } from '../../src/taskpane/agent-loop';
 import { loadSettings, resolveSettings, loadStyleProfile, saveStyleProfile } from '../../src/taskpane/settings';
-import { detectAdapter, connectGraphAdapter } from '../../src/taskpane/mailbox-adapter';
+import {
+  detectAdapter,
+  connectGraphAdapter,
+  elevateGraphAdapter,
+  isGraphConsentError,
+} from '../../src/taskpane/mailbox-adapter';
 
 function wrap(ui: React.ReactElement) {
   return render(<FluentProvider theme={bnpLightTheme}>{ui}</FluentProvider>);
@@ -87,6 +94,7 @@ describe('ChatPanel', () => {
     });
     vi.mocked(loadStyleProfile).mockReturnValue(null);
     vi.mocked(saveStyleProfile).mockResolvedValue(undefined);
+    vi.mocked(isGraphConsentError).mockReturnValue(false);
   });
 
   it('ChatPanel_OnMount_ShowsAccessBadge', async () => {
@@ -317,6 +325,28 @@ describe('ChatPanel', () => {
 
     await waitFor(() => expect(connectGraphAdapter).toHaveBeenCalled());
     await waitFor(() => expect(screen.queryByText(/full access/i)).not.toBeNull());
+  });
+
+  it('ChatPanel_WhenToolNeedsConsent_ShowsGrantPermissionButtonThenElevates', async () => {
+    vi.mocked(isGraphConsentError).mockReturnValue(true);
+    vi.mocked(runAgentLoop).mockRejectedValue(new Error('needs consent'));
+    vi.mocked(elevateGraphAdapter).mockResolvedValue({ type: 'graph' } as never);
+    wrap(<ChatPanel onSettings={onSettings} />);
+    await waitFor(() => screen.queryByRole('textbox') !== null);
+
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Label this email' } });
+    fireEvent.click(screen.getByRole('button', { name: /send/i }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /grant permission/i })).not.toBeNull()
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /grant permission/i }));
+
+    await waitFor(() => expect(elevateGraphAdapter).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /grant permission/i })).toBeNull()
+    );
   });
 
   it('ChatPanel_WhenConnectFails_ShowsError', async () => {

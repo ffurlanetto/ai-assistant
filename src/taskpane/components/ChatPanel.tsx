@@ -19,7 +19,12 @@ import type { CitationSource } from "./Citations";
 import { QuickActions } from "./QuickActions";
 import { RulesPanel } from "./RulesPanel";
 import { getEmailContext, addItemChangedHandler, removeItemChangedHandler } from "../office-mail";
-import { detectAdapter, connectGraphAdapter } from "../mailbox-adapter";
+import {
+  detectAdapter,
+  connectGraphAdapter,
+  elevateGraphAdapter,
+  isGraphConsentError,
+} from "../mailbox-adapter";
 import { runAgentLoop, buildSystemPrompt, distillStyleProfile } from "../agent-loop";
 import { resolveSettings, isLoopbackBaseUrl, loadStyleProfile, saveStyleProfile } from "../settings";
 import { AiError } from "../ai-client";
@@ -75,6 +80,8 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   const [streamingContent, setStreamingContent] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
+  const [needsConsent, setNeedsConsent] = useState(false);
+  const [elevating, setElevating] = useState(false);
   const [styleProfile, setStyleProfile] = useState<StyleProfile | null>(() => loadStyleProfile());
   const [isRemembering, setIsRemembering] = useState(false);
   const [styleFeedback, setStyleFeedback] = useState<{ intent: "success" | "error"; text: string } | null>(
@@ -145,12 +152,23 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
         { role: "assistant", content: reply.text, sources: reply.sources },
       ]);
     } catch (error) {
-      const errorText =
-        error instanceof AiError
-          ? `Something went wrong: ${error.message}`
-          : "Something went wrong. Please try again.";
-      setMessages(prev => [...prev, { role: "assistant", content: errorText }]);
-      setDisplayMessages(prev => [...prev, { role: "assistant", content: errorText }]);
+      if (isGraphConsentError(error)) {
+        // A tool needed an elevated scope that hasn't been consented to yet.
+        // Surface an actionable re-consent affordance (MessageBar below) rather
+        // than a generic failure the user can't act on.
+        setNeedsConsent(true);
+        const consentText =
+          "This action needs additional mailbox permission. Grant it below to continue.";
+        setMessages(prev => [...prev, { role: "assistant", content: consentText }]);
+        setDisplayMessages(prev => [...prev, { role: "assistant", content: consentText }]);
+      } else {
+        const errorText =
+          error instanceof AiError
+            ? `Something went wrong: ${error.message}`
+            : "Something went wrong. Please try again.";
+        setMessages(prev => [...prev, { role: "assistant", content: errorText }]);
+        setDisplayMessages(prev => [...prev, { role: "assistant", content: errorText }]);
+      }
     } finally {
       setIsLoading(false);
       setToolStatus(null);
@@ -185,6 +203,31 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
       setConnectError("Connection failed. Please try again.");
     } finally {
       setConnecting(false);
+    }
+  }
+
+  /**
+   * Interactively grants the elevated Graph scope a tool asked for, from the
+   * user gesture (button click) required by MSAL. Requests all feature scopes
+   * at once so a single consent covers labels, retention, calendar, and writes;
+   * on success the fresh adapter replaces the current one and the re-consent
+   * banner clears. Degrades quietly (banner stays) if consent is declined.
+   */
+  async function handleGrantConsent() {
+    setElevating(true);
+    try {
+      const next = await elevateGraphAdapter(resolveSettings(policy));
+      setAdapter(next);
+      if (next.type === "graph") {
+        setNeedsConsent(false);
+        const ctx = await getEmailContext();
+        setEmailContext(ctx);
+      }
+    } catch {
+      // elevateGraphAdapter degrades to Unavailable rather than throwing; guard
+      // defensively so an unexpected rejection can't leave a stuck spinner.
+    } finally {
+      setElevating(false);
     }
   }
 
@@ -355,6 +398,22 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
             ) : (
               <Button size="small" appearance="primary" onClick={() => void handleConnect()}>
                 Connect account
+              </Button>
+            )}
+          </MessageBar>
+        </div>
+      )}
+
+      {/* Re-consent banner: a tool needed an elevated Graph scope not yet granted */}
+      {needsConsent && (
+        <div style={{ padding: "8px 12px", flexShrink: 0 }}>
+          <MessageBar intent="warning">
+            <MessageBarBody>This action needs additional mailbox permission.</MessageBarBody>
+            {elevating ? (
+              <Spinner size="tiny" />
+            ) : (
+              <Button size="small" appearance="primary" onClick={() => void handleGrantConsent()}>
+                Grant permission
               </Button>
             )}
           </MessageBar>

@@ -4,6 +4,7 @@ import {
   getGraphTokenInteractive,
   ensureGraphToken,
   isNaaSupported,
+  BASELINE_SCOPES,
   FEATURE_SCOPES,
   GraphConsentRequiredError,
 } from "./office-auth";
@@ -958,4 +959,35 @@ export async function connectGraphAdapter(settings: AddinSettings): Promise<Mail
   }
   debugLog("adapter", "unavailable (connect failed)");
   return new UnavailableMailboxAdapter();
+}
+
+/**
+ * Interactive elevation for Graph. Call ONLY from a user-gesture handler (e.g.
+ * a "Grant permission" button). Unlike {@link connectGraphAdapter}, this
+ * requests the baseline scopes PLUS every registered feature scope in one
+ * popup, so once the user consents, subsequent silent `ensureGraphToken`
+ * acquisitions for any elevated operation (labels, retention, calendar, writes)
+ * succeed without another prompt. Returns a fresh GraphAdapter on success, else
+ * UnavailableMailboxAdapter — never throws.
+ */
+export async function elevateGraphAdapter(settings: AddinSettings): Promise<MailboxAdapter> {
+  const clientId = settings.graphClientId || GRAPH_CLIENT_ID;
+  const featureScopes = Object.values(FEATURE_SCOPES).flat();
+  const scopes = Array.from(new Set([...BASELINE_SCOPES, ...featureScopes]));
+  const token = await getGraphTokenInteractive(clientId, scopes);
+  if (token) {
+    debugLog("adapter", "graph (elevated)");
+    return new GraphAdapter(`Bearer ${token}`, clientId);
+  }
+  debugLog("adapter", "unavailable (elevation failed)");
+  return new UnavailableMailboxAdapter();
+}
+
+/**
+ * True when `error` signals that an elevated Graph scope hasn't been consented
+ * to yet ({@link GraphConsentRequiredError}). Exposed here so UI components can
+ * offer a re-consent affordance without importing the auth/MSAL layer directly.
+ */
+export function isGraphConsentError(error: unknown): boolean {
+  return error instanceof GraphConsentRequiredError;
 }
