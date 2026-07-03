@@ -250,6 +250,18 @@ describe("OfficeJsAdapter", () => {
     await expect(adapter.moveEmail("msg1", "folder1")).rejects.toThrow(/requires Graph/i);
   });
 
+  it("CreateFolder_ThrowsGraphRequiredMessage", async () => {
+    await expect(adapter.createFolder("Projects")).rejects.toThrow(/requires Graph/i);
+  });
+
+  it("DeleteFolder_ThrowsGraphRequiredMessage", async () => {
+    await expect(adapter.deleteFolder("folder1")).rejects.toThrow(/requires Graph/i);
+  });
+
+  it("DeleteEmail_ThrowsGraphRequiredMessage", async () => {
+    await expect(adapter.deleteEmail("msg1")).rejects.toThrow(/requires Graph/i);
+  });
+
   it("ApplyCategories_ForCurrentItem_CallsCategoriesAddAsync", async () => {
     vi.mocked(Office.context.mailbox.item.categories.addAsync).mockImplementation(
       (_cats: string[], cb: (r: { status: string }) => void) => cb({ status: "succeeded" })
@@ -663,6 +675,127 @@ describe("GraphAdapter", () => {
     // never need to fetch an elevated scope.
     expect(ensureGraphToken).not.toHaveBeenCalled();
   });
+
+  it("CreateFolder_WithNoParent_PostsToMailFoldersRoot", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ id: "new-folder-1", displayName: "Projects" }),
+    });
+
+    const folder = await adapter.createFolder("Projects");
+
+    expect(folder).toEqual({ id: "new-folder-1", displayName: "Projects" });
+    const [url, init] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0] as [
+      string,
+      { method: string; body: string },
+    ];
+    expect(url).toContain("/me/mailFolders");
+    expect(url).not.toContain("childFolders");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body)).toEqual({ displayName: "Projects" });
+  });
+
+  it("CreateFolder_WithParentFolderId_PostsToChildFoldersEndpoint", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ id: "new-folder-2", displayName: "Sub" }),
+    });
+
+    const folder = await adapter.createFolder("Sub", "parent-1");
+
+    expect(folder).toEqual({ id: "new-folder-2", displayName: "Sub" });
+    const [url] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0] as [string];
+    expect(url).toContain("/me/mailFolders/parent-1/childFolders");
+  });
+
+  it("CreateFolder_RequestsMailReadWriteScopeOnDemand", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ id: "f1", displayName: "Projects" }),
+    });
+    await adapter.createFolder("Projects");
+    expect(ensureGraphToken).toHaveBeenCalledWith(CLIENT_ID, FEATURE_SCOPES.mailReadWrite);
+  });
+
+  it("CreateFolder_WhenGraphReturnsError_ThrowsError", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 400, statusText: "Bad Request" });
+    await expect(adapter.createFolder("Projects")).rejects.toThrow("Graph API error: Bad Request");
+  });
+
+  it("CreateFolder_WhenScopeNotYetConsented_ThrowsNeedsPermissionError", async () => {
+    vi.mocked(ensureGraphToken).mockResolvedValue(null);
+    global.fetch = vi.fn();
+    await expect(adapter.createFolder("Projects")).rejects.toThrow(
+      /needs additional mailbox permission/i
+    );
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it("DeleteFolder_SendsDeleteToMailFolderEndpoint", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+
+    await adapter.deleteFolder("folder1");
+
+    const [url, init] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0] as [
+      string,
+      { method: string },
+    ];
+    expect(url).toContain("/me/mailFolders/folder1");
+    expect(init.method).toBe("DELETE");
+  });
+
+  it("DeleteFolder_RequestsMailReadWriteScopeOnDemand", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+    await adapter.deleteFolder("folder1");
+    expect(ensureGraphToken).toHaveBeenCalledWith(CLIENT_ID, FEATURE_SCOPES.mailReadWrite);
+  });
+
+  it("DeleteFolder_WhenGraphReturnsError_ThrowsError", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 404, statusText: "Not Found" });
+    await expect(adapter.deleteFolder("folder1")).rejects.toThrow("Graph API error: Not Found");
+  });
+
+  it("DeleteFolder_WhenScopeNotYetConsented_ThrowsNeedsPermissionError", async () => {
+    vi.mocked(ensureGraphToken).mockResolvedValue(null);
+    global.fetch = vi.fn();
+    await expect(adapter.deleteFolder("folder1")).rejects.toThrow(
+      /needs additional mailbox permission/i
+    );
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it("DeleteEmail_SendsDeleteToMessageEndpoint", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+
+    await adapter.deleteEmail("msg1");
+
+    const [url, init] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0] as [
+      string,
+      { method: string },
+    ];
+    expect(url).toContain("/me/messages/msg1");
+    expect(init.method).toBe("DELETE");
+  });
+
+  it("DeleteEmail_RequestsMailReadWriteScopeOnDemand", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+    await adapter.deleteEmail("msg1");
+    expect(ensureGraphToken).toHaveBeenCalledWith(CLIENT_ID, FEATURE_SCOPES.mailReadWrite);
+  });
+
+  it("DeleteEmail_WhenGraphReturnsError_ThrowsError", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 404, statusText: "Not Found" });
+    await expect(adapter.deleteEmail("msg1")).rejects.toThrow("Graph API error: Not Found");
+  });
+
+  it("DeleteEmail_WhenScopeNotYetConsented_ThrowsNeedsPermissionError", async () => {
+    vi.mocked(ensureGraphToken).mockResolvedValue(null);
+    global.fetch = vi.fn();
+    await expect(adapter.deleteEmail("msg1")).rejects.toThrow(
+      /needs additional mailbox permission/i
+    );
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
 });
 
 describe("UnavailableMailboxAdapter", () => {
@@ -702,6 +835,27 @@ describe("UnavailableMailboxAdapter", () => {
     vi.mocked(getGraphTokenSilent).mockResolvedValue(null);
     const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: "client-123" });
     await expect(adapter.moveEmail("msg1", "folder1")).rejects.toThrow(/connect/i);
+  });
+
+  it("CreateFolder_WhenAccountNotConnected_ThrowsConnectMessage", async () => {
+    vi.mocked(isNaaSupported).mockReturnValue(true);
+    vi.mocked(getGraphTokenSilent).mockResolvedValue(null);
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: "client-123" });
+    await expect(adapter.createFolder("Projects")).rejects.toThrow(/connect/i);
+  });
+
+  it("DeleteFolder_WhenAccountNotConnected_ThrowsConnectMessage", async () => {
+    vi.mocked(isNaaSupported).mockReturnValue(true);
+    vi.mocked(getGraphTokenSilent).mockResolvedValue(null);
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: "client-123" });
+    await expect(adapter.deleteFolder("folder1")).rejects.toThrow(/connect/i);
+  });
+
+  it("DeleteEmail_WhenAccountNotConnected_ThrowsConnectMessage", async () => {
+    vi.mocked(isNaaSupported).mockReturnValue(true);
+    vi.mocked(getGraphTokenSilent).mockResolvedValue(null);
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: "client-123" });
+    await expect(adapter.deleteEmail("msg1")).rejects.toThrow(/connect/i);
   });
 
   it("ApplyCategories_WhenAccountNotConnected_StillAppliesViaOfficeJsForCurrentItem", async () => {

@@ -77,6 +77,9 @@ export interface MailboxAdapter {
   listFolders(): Promise<MailFolder[]>;
   moveEmail(itemId: string, folderId: string): Promise<void>;
   applyCategories(itemId: string, categories: string[]): Promise<void>;
+  createFolder(name: string, parentFolderId?: string): Promise<MailFolder>;
+  deleteFolder(folderId: string): Promise<void>;
+  deleteEmail(messageId: string): Promise<void>;
 }
 
 // Read-only calendar grounding requires Graph (Exchange Online). EWS on-premises
@@ -88,6 +91,13 @@ const CALENDAR_REQUIRES_GRAPH_MESSAGE = "Calendar requires Graph (Exchange Onlin
 // plan gap-4) — EWS move/folder-listing is not implemented.
 const FOLDERS_REQUIRE_GRAPH_MESSAGE = "Listing folders requires Graph (Exchange Online).";
 const MOVE_REQUIRES_GRAPH_MESSAGE = "Moving email requires Graph (Exchange Online).";
+
+// Creating/deleting folders and deleting messages are also Graph-only in v1 —
+// EWS has no equivalent wired up, so degrade with the same clear message
+// pattern rather than a confusing protocol error.
+const CREATE_FOLDER_REQUIRES_GRAPH_MESSAGE = "Creating folders requires Graph (Exchange Online).";
+const DELETE_FOLDER_REQUIRES_GRAPH_MESSAGE = "Deleting folders requires Graph (Exchange Online).";
+const DELETE_EMAIL_REQUIRES_GRAPH_MESSAGE = "Deleting email requires Graph (Exchange Online).";
 
 // Office.js can only apply categories to the currently open mail item — it has
 // no API to write categories on an arbitrary message by ID.
@@ -342,6 +352,18 @@ export class OfficeJsAdapter implements MailboxAdapter {
   async applyCategories(itemId: string, categories: string[]): Promise<void> {
     return applyCategoriesToCurrentItem(itemId, categories);
   }
+
+  async createFolder(): Promise<MailFolder> {
+    throw new Error(CREATE_FOLDER_REQUIRES_GRAPH_MESSAGE);
+  }
+
+  async deleteFolder(): Promise<void> {
+    throw new Error(DELETE_FOLDER_REQUIRES_GRAPH_MESSAGE);
+  }
+
+  async deleteEmail(): Promise<void> {
+    throw new Error(DELETE_EMAIL_REQUIRES_GRAPH_MESSAGE);
+  }
 }
 
 // ─── GraphAdapter ─────────────────────────────────────────────────────────────
@@ -526,18 +548,30 @@ export class GraphAdapter implements MailboxAdapter {
 
   private async graphWrite(
     url: string,
-    method: "POST" | "PATCH",
-    body: unknown,
+    method: "POST" | "PATCH" | "DELETE",
+    body: unknown | undefined,
     authHeader: string
   ): Promise<void> {
     const response = await fetch(url, {
       method,
+      headers: { Authorization: authHeader, "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    if (!response.ok) {
+      throw new Error(`Graph API error: ${response.statusText}`);
+    }
+  }
+
+  private async graphPostJson<T>(url: string, body: unknown, authHeader: string): Promise<T> {
+    const response = await fetch(url, {
+      method: "POST",
       headers: { Authorization: authHeader, "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
     if (!response.ok) {
       throw new Error(`Graph API error: ${response.statusText}`);
     }
+    return (await response.json()) as T;
   }
 
   async moveEmail(itemId: string, folderId: string): Promise<void> {
@@ -550,6 +584,37 @@ export class GraphAdapter implements MailboxAdapter {
     const url = `${GRAPH_BASE}/me/messages/${encodeURIComponent(itemId)}`;
     const authHeader = await this.elevatedAuthHeader(FEATURE_SCOPES.mailReadWrite);
     await this.graphWrite(url, "PATCH", { categories }, authHeader);
+  }
+
+  // NON-destructive — creates a new mailbox folder, at the root or nested
+  // under `parentFolderId`. Never requires user confirmation (agent-loop.ts).
+  async createFolder(name: string, parentFolderId?: string): Promise<MailFolder> {
+    const url = parentFolderId
+      ? `${GRAPH_BASE}/me/mailFolders/${encodeURIComponent(parentFolderId)}/childFolders`
+      : `${GRAPH_BASE}/me/mailFolders`;
+    const authHeader = await this.elevatedAuthHeader(FEATURE_SCOPES.mailReadWrite);
+    const data = await this.graphPostJson<{ id: string; displayName: string }>(
+      url,
+      { displayName: name },
+      authHeader
+    );
+    return { id: data.id, displayName: data.displayName };
+  }
+
+  // DESTRUCTIVE (soft delete) — moves the folder to Deleted Items, recoverable
+  // by the user. Callers (agent-loop.ts) must confirm before invoking this.
+  async deleteFolder(folderId: string): Promise<void> {
+    const url = `${GRAPH_BASE}/me/mailFolders/${encodeURIComponent(folderId)}`;
+    const authHeader = await this.elevatedAuthHeader(FEATURE_SCOPES.mailReadWrite);
+    await this.graphWrite(url, "DELETE", undefined, authHeader);
+  }
+
+  // DESTRUCTIVE (soft delete) — moves the message to Deleted Items, recoverable
+  // by the user. Callers (agent-loop.ts) must confirm before invoking this.
+  async deleteEmail(messageId: string): Promise<void> {
+    const url = `${GRAPH_BASE}/me/messages/${encodeURIComponent(messageId)}`;
+    const authHeader = await this.elevatedAuthHeader(FEATURE_SCOPES.mailReadWrite);
+    await this.graphWrite(url, "DELETE", undefined, authHeader);
   }
 }
 
@@ -595,6 +660,18 @@ export class UnavailableMailboxAdapter implements MailboxAdapter {
 
   async applyCategories(itemId: string, categories: string[]): Promise<void> {
     return applyCategoriesToCurrentItem(itemId, categories);
+  }
+
+  async createFolder(): Promise<MailFolder> {
+    throw new Error(CONNECT_ACCOUNT_MESSAGE);
+  }
+
+  async deleteFolder(): Promise<void> {
+    throw new Error(CONNECT_ACCOUNT_MESSAGE);
+  }
+
+  async deleteEmail(): Promise<void> {
+    throw new Error(CONNECT_ACCOUNT_MESSAGE);
   }
 }
 
