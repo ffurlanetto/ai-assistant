@@ -1070,9 +1070,22 @@ export async function reconnectGraphAdapter(
 ): Promise<MailboxAdapter> {
   const clientId = settings.graphClientId || GRAPH_CLIENT_ID;
   const prompt = intent === "expand_permissions" ? "consent" : "select_account";
+  // "Grant more permissions" pre-consents the user-consentable mailbox write
+  // features in one popup: Mail.ReadWrite (move/categorize/delete + apply/remove
+  // label) and MailboxSettings.ReadWrite (list/create labels via
+  // masterCategories). Deliberately excludes RecordsManagement.* — those are
+  // admin-consent-only in most tenants, and bundling an admin-only scope makes
+  // Azure block the whole popup for a non-admin user (see elevateGraphAdapter,
+  // I1). Retention labels keep their own per-operation incremental consent.
   const scopes =
     intent === "expand_permissions"
-      ? Array.from(new Set([...BASELINE_SCOPES, ...FEATURE_SCOPES.mailReadWrite]))
+      ? Array.from(
+          new Set([
+            ...BASELINE_SCOPES,
+            ...FEATURE_SCOPES.mailReadWrite,
+            ...FEATURE_SCOPES.mailboxSettingsReadWrite,
+          ])
+        )
       : BASELINE_SCOPES;
   const token = await getGraphTokenInteractive(clientId, scopes, prompt);
   if (token) {

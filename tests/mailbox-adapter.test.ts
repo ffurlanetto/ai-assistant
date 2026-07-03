@@ -1202,12 +1202,12 @@ describe("reconnectGraphAdapter", () => {
     );
   });
 
-  it("ReconnectGraphAdapter_ExpandPermissions_UsesConsentPromptAndMailReadWrite", async () => {
+  it("ReconnectGraphAdapter_ExpandPermissions_UsesConsentPromptAndWriteScopes", async () => {
     vi.mocked(getGraphTokenInteractive).mockResolvedValue("fresh-token");
     await reconnectGraphAdapter({ ...BASE_SETTINGS, graphClientId: "cid" }, "expand_permissions");
     expect(getGraphTokenInteractive).toHaveBeenCalledWith(
       "cid",
-      ["Mail.Read", "User.Read", "Mail.ReadWrite"],
+      ["Mail.Read", "User.Read", "Mail.ReadWrite", "MailboxSettings.ReadWrite"],
       "consent"
     );
   });
