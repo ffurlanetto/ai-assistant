@@ -170,7 +170,13 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
     try {
       const next = await connectGraphAdapter(resolveSettings(policy));
       setAdapter(next);
-      if (next.type !== "graph") {
+      if (next.type === "graph") {
+        // Refresh the email context now that the mailbox is connected — without
+        // this, the panel could keep showing stale/no context until the next
+        // ItemChanged event, even though the badge already reads "Full access".
+        const ctx = await getEmailContext();
+        setEmailContext(ctx);
+      } else {
         setConnectError("Connection failed. Please try again.");
       }
     } catch {
