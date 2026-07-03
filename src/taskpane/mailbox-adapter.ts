@@ -2,6 +2,7 @@ import type { AddinSettings } from "./settings";
 import {
   getGraphTokenSilent,
   getGraphTokenInteractive,
+  getActiveGraphAccountName,
   ensureGraphToken,
   isNaaSupported,
   BASELINE_SCOPES,
@@ -1046,6 +1047,48 @@ export async function elevateGraphAdapter(
   }
   debugLog("adapter", "unavailable (elevation failed)");
   return new UnavailableMailboxAdapter();
+}
+
+/**
+ * A user-initiated reconnection intent, mapped here (inside the boundary) to
+ * the MSAL prompt + scope set it needs, so React components pass a semantic
+ * choice and never touch FEATURE_SCOPES/prompt strings directly (CLAUDE.md B3):
+ *  - "switch_account"     → account picker, baseline scopes only.
+ *  - "expand_permissions" → re-consent screen requesting Mail.ReadWrite.
+ */
+export type ReconnectIntent = "switch_account" | "expand_permissions";
+
+/**
+ * Interactive Graph reconnection for an already-connected (or limited) account.
+ * Call ONLY from a user-gesture handler. Returns a fresh GraphAdapter on
+ * success, else UnavailableMailboxAdapter — never throws.
+ */
+export async function reconnectGraphAdapter(
+  settings: AddinSettings,
+  intent: ReconnectIntent
+): Promise<MailboxAdapter> {
+  const clientId = settings.graphClientId || GRAPH_CLIENT_ID;
+  const prompt = intent === "expand_permissions" ? "consent" : "select_account";
+  const scopes =
+    intent === "expand_permissions"
+      ? Array.from(new Set([...BASELINE_SCOPES, ...FEATURE_SCOPES.mailReadWrite]))
+      : BASELINE_SCOPES;
+  const token = await getGraphTokenInteractive(clientId, scopes, prompt);
+  if (token) {
+    debugLog("adapter", `graph (reconnected: ${intent})`);
+    return new GraphAdapter(`Bearer ${token}`, clientId);
+  }
+  debugLog("adapter", "unavailable (reconnect failed)");
+  return new UnavailableMailboxAdapter();
+}
+
+/**
+ * Best-effort display name (email) of the connected Graph account, or null.
+ * Wraps {@link getActiveGraphAccountName} so components stay off the auth layer.
+ */
+export async function getConnectedAccountName(settings: AddinSettings): Promise<string | null> {
+  const clientId = settings.graphClientId || GRAPH_CLIENT_ID;
+  return getActiveGraphAccountName(clientId);
 }
 
 /**

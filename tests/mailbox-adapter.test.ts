@@ -5,6 +5,8 @@ import {
   detectAdapter,
   connectGraphAdapter,
   elevateGraphAdapter,
+  reconnectGraphAdapter,
+  getConnectedAccountName,
   getConsentScopes,
   openComposeWindow,
   openReplyWindow,
@@ -13,6 +15,7 @@ import { GraphConsentRequiredError } from "../src/taskpane/office-auth";
 import {
   getGraphTokenSilent,
   getGraphTokenInteractive,
+  getActiveGraphAccountName,
   ensureGraphToken,
   isNaaSupported,
   FEATURE_SCOPES,
@@ -27,6 +30,7 @@ vi.mock("../src/taskpane/office-auth", async () => {
     ...actual,
     getGraphTokenSilent: vi.fn(),
     getGraphTokenInteractive: vi.fn(),
+    getActiveGraphAccountName: vi.fn(),
     ensureGraphToken: vi.fn(),
     isNaaSupported: vi.fn(() => true),
   };
@@ -1172,5 +1176,59 @@ describe("UnavailableMailboxAdapter", () => {
     vi.mocked(getGraphTokenSilent).mockResolvedValue(null);
     const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: "client-123" });
     await expect(adapter.applyRetentionLabel("msg1", "ret1")).rejects.toThrow(/connect/i);
+  });
+});
+
+describe("reconnectGraphAdapter", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    configMock.GRAPH_CLIENT_ID = "";
+  });
+
+  it("ReconnectGraphAdapter_SwitchAccount_UsesSelectAccountPromptAndBaselineScopes", async () => {
+    vi.mocked(getGraphTokenInteractive).mockResolvedValue("fresh-token");
+    const adapter = await reconnectGraphAdapter(
+      { ...BASE_SETTINGS, graphClientId: "cid" },
+      "switch_account"
+    );
+    expect(adapter.type).toBe("graph");
+    expect(getGraphTokenInteractive).toHaveBeenCalledWith(
+      "cid",
+      ["Mail.Read", "User.Read"],
+      "select_account"
+    );
+  });
+
+  it("ReconnectGraphAdapter_ExpandPermissions_UsesConsentPromptAndMailReadWrite", async () => {
+    vi.mocked(getGraphTokenInteractive).mockResolvedValue("fresh-token");
+    await reconnectGraphAdapter({ ...BASE_SETTINGS, graphClientId: "cid" }, "expand_permissions");
+    expect(getGraphTokenInteractive).toHaveBeenCalledWith(
+      "cid",
+      ["Mail.Read", "User.Read", "Mail.ReadWrite"],
+      "consent"
+    );
+  });
+
+  it("ReconnectGraphAdapter_WhenTokenNull_ReturnsUnavailable", async () => {
+    vi.mocked(getGraphTokenInteractive).mockResolvedValue(null);
+    const adapter = await reconnectGraphAdapter(
+      { ...BASE_SETTINGS, graphClientId: "cid" },
+      "switch_account"
+    );
+    expect(adapter.type).toBe("unavailable");
+  });
+});
+
+describe("getConnectedAccountName", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    configMock.GRAPH_CLIENT_ID = "";
+  });
+
+  it("GetConnectedAccountName_DelegatesToAuthWithResolvedClientId", async () => {
+    vi.mocked(getActiveGraphAccountName).mockResolvedValue("user@corp.com");
+    const name = await getConnectedAccountName({ ...BASE_SETTINGS, graphClientId: "cid" });
+    expect(name).toBe("user@corp.com");
+    expect(getActiveGraphAccountName).toHaveBeenCalledWith("cid");
   });
 });
