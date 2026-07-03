@@ -53,7 +53,6 @@ vi.stubGlobal("Office", {
       },
       userProfile: { emailAddress: "user@example.com" },
       makeEwsRequestAsync: vi.fn(),
-      getCallbackTokenAsync: vi.fn(),
       displayNewMessageForm: vi.fn(),
       addHandlerAsync: vi.fn(),
       removeHandlerAsync: vi.fn(),
