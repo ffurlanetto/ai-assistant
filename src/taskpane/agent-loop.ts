@@ -20,6 +20,49 @@ function requireNonBlankString(value: unknown, argName: string): string {
   return value;
 }
 
+/**
+ * Resolves a folder's display name for the delete-folder confirmation dialog
+ * (M3) so the user sees "Delete folder 'Finance'?" rather than an opaque
+ * Graph folder ID. Best-effort: if listing folders fails (e.g. an
+ * OfficeJsAdapter/EWS mailbox, where folder listing isn't implemented), falls
+ * back to the raw ID — the id is still logged for support, but the id in the
+ * confirmation copy was already the pre-fix behavior, so this never makes the
+ * dialog less informative than before.
+ */
+async function resolveFolderDisplayName(
+  adapter: MailboxAdapter,
+  folderId: string
+): Promise<string> {
+  try {
+    const folders = await adapter.listFolders();
+    return folders.find((f) => f.id === folderId)?.displayName ?? folderId;
+  } catch (error) {
+    debugLog(
+      "agent-loop:resolve-folder-name-failed",
+      error instanceof Error ? error.name : "unknown"
+    );
+    return folderId;
+  }
+}
+
+/**
+ * Resolves a message's subject for the delete-email confirmation dialog (M3)
+ * so the user sees "Delete email 'Q3 Budget'?" rather than an opaque item ID.
+ * Best-effort, same fallback rationale as {@link resolveFolderDisplayName}.
+ */
+async function resolveEmailSubject(adapter: MailboxAdapter, itemId: string): Promise<string> {
+  try {
+    const summary = await adapter.getEmailSummary(itemId);
+    return summary.subject || itemId;
+  } catch (error) {
+    debugLog(
+      "agent-loop:resolve-email-subject-failed",
+      error instanceof Error ? error.name : "unknown"
+    );
+    return itemId;
+  }
+}
+
 /** Parses a comma-separated categories string into a trimmed, non-empty list.
  * Tool schemas here use plain strings rather than JSON array parameters —
  * `ToolDefinition` (see ai-client.ts) doesn't model array-typed properties. */
@@ -636,8 +679,9 @@ async function executeTool(
       }
       case "delete_folder": {
         const folderId = requireNonBlankString(args.folder_id, "folder_id");
+        const displayName = await resolveFolderDisplayName(adapter, folderId);
         const confirmed = await confirmBatchAction(
-          `Delete folder ${folderId}? It will be moved to Deleted Items (recoverable).`
+          `Delete folder "${displayName}"? It will be moved to Deleted Items (recoverable).`
         );
         if (!confirmed) {
           return "Delete folder cancelled: the user did not confirm the dialog.";
@@ -647,8 +691,9 @@ async function executeTool(
       }
       case "delete_email": {
         const itemId = requireNonBlankString(args.item_id, "item_id");
+        const subject = await resolveEmailSubject(adapter, itemId);
         const confirmed = await confirmBatchAction(
-          `Delete email ${itemId}? It will be moved to Deleted Items (recoverable).`
+          `Delete email "${subject}"? It will be moved to Deleted Items (recoverable).`
         );
         if (!confirmed) {
           return "Delete email cancelled: the user did not confirm the dialog.";

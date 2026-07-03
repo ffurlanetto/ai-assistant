@@ -86,6 +86,12 @@ export interface MailboxAdapter {
   listEmails(filter: ListFilter, folder?: string): Promise<EmailSummary[]>;
   searchEmails(options: SearchOptions): Promise<EmailSummary[]>;
   getEmailBody(itemId: string): Promise<string>;
+  /**
+   * Fetches a single message's summary (subject, from, etc.) by ID — used to
+   * resolve a human-readable subject for the delete-email confirmation dialog
+   * (M3) rather than showing the opaque item ID.
+   */
+  getEmailSummary(itemId: string): Promise<EmailSummary>;
   draftNewEmail(to: string, subject: string, body: string): Promise<void>;
   replyToEmail(itemId: string, body: string): Promise<void>;
   listCalendarEvents(fromIso: string, toIso: string): Promise<CalendarEvent[]>;
@@ -373,6 +379,30 @@ export class OfficeJsAdapter implements MailboxAdapter {
     return tag(doc, "Body")?.textContent ?? "";
   }
 
+  async getEmailSummary(itemId: string): Promise<EmailSummary> {
+    const xml = ewsEnvelope(`
+            <m:GetItem>
+                <m:ItemShape>
+                    <t:BaseShape>IdOnly</t:BaseShape>
+                    <t:AdditionalProperties>
+                        <t:FieldURI FieldURI="item:Subject"/>
+                        <t:FieldURI FieldURI="message:From"/>
+                        <t:FieldURI FieldURI="item:DateTimeReceived"/>
+                        <t:FieldURI FieldURI="message:IsRead"/>
+                        <t:FieldURI FieldURI="item:Body"/>
+                    </t:AdditionalProperties>
+                    <t:BodyType>Text</t:BodyType>
+                </m:ItemShape>
+                <m:ItemIds>
+                    <t:ItemId Id="${xmlEscape(itemId)}"/>
+                </m:ItemIds>
+            </m:GetItem>`);
+    const doc = await this.makeEwsRequest(xml);
+    const [summary] = parseEwsItems(doc);
+    if (!summary) throw new Error("Email not found.");
+    return { ...summary, id: itemId };
+  }
+
   async draftNewEmail(to: string, subject: string, body: string): Promise<void> {
     openComposeWindow(to, subject, body);
   }
@@ -583,6 +613,12 @@ export class GraphAdapter implements MailboxAdapter {
     const url = `${GRAPH_BASE}/me/messages/${encodeURIComponent(itemId)}?$select=body`;
     const msg = await this.graphGet<{ body: { content: string } }>(url);
     return msg.body?.content ?? "";
+  }
+
+  async getEmailSummary(itemId: string): Promise<EmailSummary> {
+    const url = `${GRAPH_BASE}/me/messages/${encodeURIComponent(itemId)}?${GRAPH_FIELDS}`;
+    const msg = await this.graphGet<GraphMessage>(url);
+    return this.toSummary(msg);
   }
 
   async draftNewEmail(to: string, subject: string, body: string): Promise<void> {
@@ -862,6 +898,10 @@ export class UnavailableMailboxAdapter implements MailboxAdapter {
   }
 
   async getEmailBody(): Promise<string> {
+    throw new Error(CONNECT_ACCOUNT_MESSAGE);
+  }
+
+  async getEmailSummary(): Promise<EmailSummary> {
     throw new Error(CONNECT_ACCOUNT_MESSAGE);
   }
 

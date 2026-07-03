@@ -68,6 +68,7 @@ function makeMockAdapter(overrides: Partial<MailboxAdapter> = {}): MailboxAdapte
     listEmails: vi.fn().mockResolvedValue([MOCK_SUMMARY]),
     searchEmails: vi.fn().mockResolvedValue([MOCK_SUMMARY]),
     getEmailBody: vi.fn().mockResolvedValue("Full body of the email"),
+    getEmailSummary: vi.fn().mockResolvedValue(MOCK_SUMMARY),
     draftNewEmail: vi.fn().mockResolvedValue(undefined),
     replyToEmail: vi.fn().mockResolvedValue(undefined),
     listCalendarEvents: vi.fn().mockResolvedValue([]),
@@ -624,8 +625,10 @@ describe("runAgentLoop", () => {
 
       await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
 
+      // M3: the confirmation names the folder's display name ("Finance", from
+      // the mocked listFolders), not the opaque folder ID.
       expect(confirmBatchAction).toHaveBeenCalledWith(
-        expect.stringMatching(/folder1.*deleted items|deleted items.*folder1/is)
+        expect.stringMatching(/finance.*deleted items|deleted items.*finance/is)
       );
       expect(adapter.deleteFolder).toHaveBeenCalledWith("folder1");
     });
@@ -672,8 +675,10 @@ describe("runAgentLoop", () => {
 
       await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
 
+      // M3: the confirmation names the message's subject ("Hello", from the
+      // mocked getEmailSummary), not the opaque item ID.
       expect(confirmBatchAction).toHaveBeenCalledWith(
-        expect.stringMatching(/msg1.*deleted items|deleted items.*msg1/is)
+        expect.stringMatching(/hello.*deleted items|deleted items.*hello/is)
       );
       expect(adapter.deleteEmail).toHaveBeenCalledWith("msg1");
     });
