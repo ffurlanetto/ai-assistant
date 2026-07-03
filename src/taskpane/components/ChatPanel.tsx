@@ -24,6 +24,7 @@ import {
   connectGraphAdapter,
   elevateGraphAdapter,
   isGraphConsentError,
+  getConsentScopes,
 } from "../mailbox-adapter";
 import { runAgentLoop, buildSystemPrompt, distillStyleProfile } from "../agent-loop";
 import { resolveSettings, isLoopbackBaseUrl, loadStyleProfile, saveStyleProfile } from "../settings";
@@ -81,6 +82,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
   const [needsConsent, setNeedsConsent] = useState(false);
+  const [consentScopes, setConsentScopes] = useState<string[]>([]);
   const [elevating, setElevating] = useState(false);
   const [styleProfile, setStyleProfile] = useState<StyleProfile | null>(() => loadStyleProfile());
   const [isRemembering, setIsRemembering] = useState(false);
@@ -155,8 +157,12 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
       if (isGraphConsentError(error)) {
         // A tool needed an elevated scope that hasn't been consented to yet.
         // Surface an actionable re-consent affordance (MessageBar below) rather
-        // than a generic failure the user can't act on.
+        // than a generic failure the user can't act on. Remember exactly which
+        // scope(s) this tool needed (I1) so "Grant permission" requests only
+        // that, not the full feature-scope bundle (which can include an
+        // admin-consent-only scope unrelated to what failed).
         setNeedsConsent(true);
+        setConsentScopes(getConsentScopes(error));
         const consentText =
           "This action needs additional mailbox permission. Grant it below to continue.";
         setMessages(prev => [...prev, { role: "assistant", content: consentText }]);
@@ -208,15 +214,18 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
 
   /**
    * Interactively grants the elevated Graph scope a tool asked for, from the
-   * user gesture (button click) required by MSAL. Requests all feature scopes
-   * at once so a single consent covers labels, retention, calendar, and writes;
-   * on success the fresh adapter replaces the current one and the re-consent
-   * banner clears. Degrades quietly (banner stays) if consent is declined.
+   * user gesture (button click) required by MSAL. Requests ONLY the specific
+   * scope(s) carried on the `GraphConsentRequiredError` that triggered the
+   * banner (`consentScopes`) — never the full feature-scope bundle — so
+   * elevating for e.g. a label/delete action never drags in an unrelated
+   * admin-consent-only scope (I1). On success the fresh adapter replaces the
+   * current one and the re-consent banner clears. Degrades quietly (banner
+   * stays) if consent is declined.
    */
   async function handleGrantConsent() {
     setElevating(true);
     try {
-      const next = await elevateGraphAdapter(resolveSettings(policy));
+      const next = await elevateGraphAdapter(resolveSettings(policy), consentScopes);
       setAdapter(next);
       if (next.type === "graph") {
         setNeedsConsent(false);

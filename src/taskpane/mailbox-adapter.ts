@@ -492,7 +492,12 @@ export class GraphAdapter implements MailboxAdapter {
   private async elevatedAuthHeader(scopes: string[]): Promise<string> {
     const token = await ensureGraphToken(this.clientId, scopes);
     if (!token) {
-      throw new GraphConsentRequiredError(NEEDS_ELEVATION_MESSAGE);
+      // Carry the specific scope(s) this operation needed — never the full
+      // feature-scope bundle — so a re-consent popup (elevateGraphAdapter)
+      // can request just this, instead of dragging in unrelated admin-only
+      // scopes (I1: RecordsManagement.ReadWrite.All blocking label/delete
+      // elevation for non-admin users).
+      throw new GraphConsentRequiredError(NEEDS_ELEVATION_MESSAGE, scopes);
     }
     return `Bearer ${token}`;
   }
@@ -963,18 +968,25 @@ export async function connectGraphAdapter(settings: AddinSettings): Promise<Mail
 
 /**
  * Interactive elevation for Graph. Call ONLY from a user-gesture handler (e.g.
- * a "Grant permission" button). Unlike {@link connectGraphAdapter}, this
- * requests the baseline scopes PLUS every registered feature scope in one
- * popup, so once the user consents, subsequent silent `ensureGraphToken`
- * acquisitions for any elevated operation (labels, retention, calendar, writes)
- * succeed without another prompt. Returns a fresh GraphAdapter on success, else
- * UnavailableMailboxAdapter — never throws.
+ * a "Grant permission" button). `scopes` MUST be just the specific scope(s)
+ * the failed operation needed — carried on the {@link GraphConsentRequiredError}
+ * that triggered the re-consent affordance (see `ChatPanel.handleGrantConsent`)
+ * — never the full feature-scope registry. Bundling every feature scope into
+ * one popup used to mean a non-admin user elevating for e.g. `apply_label`
+ * (`MailboxSettings.ReadWrite`, user-consentable) would also be asked for
+ * `RecordsManagement.ReadWrite.All` (admin-consent-only in most tenants);
+ * Azure AD then shows "Need admin approval" and the whole popup fails, even
+ * though the scope the user actually needed was consentable on its own (I1).
+ * Returns a fresh GraphAdapter on success, else UnavailableMailboxAdapter —
+ * never throws.
  */
-export async function elevateGraphAdapter(settings: AddinSettings): Promise<MailboxAdapter> {
+export async function elevateGraphAdapter(
+  settings: AddinSettings,
+  scopes: string[]
+): Promise<MailboxAdapter> {
   const clientId = settings.graphClientId || GRAPH_CLIENT_ID;
-  const featureScopes = Object.values(FEATURE_SCOPES).flat();
-  const scopes = Array.from(new Set([...BASELINE_SCOPES, ...featureScopes]));
-  const token = await getGraphTokenInteractive(clientId, scopes);
+  const requestedScopes = Array.from(new Set([...BASELINE_SCOPES, ...scopes]));
+  const token = await getGraphTokenInteractive(clientId, requestedScopes);
   if (token) {
     debugLog("adapter", "graph (elevated)");
     return new GraphAdapter(`Bearer ${token}`, clientId);
@@ -990,4 +1002,14 @@ export async function elevateGraphAdapter(settings: AddinSettings): Promise<Mail
  */
 export function isGraphConsentError(error: unknown): boolean {
   return error instanceof GraphConsentRequiredError;
+}
+
+/**
+ * The specific Graph scope(s) a {@link GraphConsentRequiredError} carries, so
+ * `ChatPanel` can re-consent for exactly what the failed tool needed (I1)
+ * without importing `office-auth`/MSAL directly (boundary-module discipline —
+ * CLAUDE.md B3). Returns an empty array for any other error.
+ */
+export function getConsentScopes(error: unknown): string[] {
+  return error instanceof GraphConsentRequiredError ? error.scopes : [];
 }

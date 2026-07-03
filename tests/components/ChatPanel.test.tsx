@@ -16,6 +16,7 @@ vi.mock('../../src/taskpane/mailbox-adapter', () => ({
   connectGraphAdapter: vi.fn(),
   elevateGraphAdapter: vi.fn(),
   isGraphConsentError: vi.fn(() => false),
+  getConsentScopes: vi.fn(() => []),
 }));
 
 vi.mock('../../src/taskpane/agent-loop', () => ({
@@ -73,6 +74,7 @@ import {
   connectGraphAdapter,
   elevateGraphAdapter,
   isGraphConsentError,
+  getConsentScopes,
 } from '../../src/taskpane/mailbox-adapter';
 
 function wrap(ui: React.ReactElement) {
@@ -95,6 +97,7 @@ describe('ChatPanel', () => {
     vi.mocked(loadStyleProfile).mockReturnValue(null);
     vi.mocked(saveStyleProfile).mockResolvedValue(undefined);
     vi.mocked(isGraphConsentError).mockReturnValue(false);
+    vi.mocked(getConsentScopes).mockReturnValue([]);
   });
 
   it('ChatPanel_OnMount_ShowsAccessBadge', async () => {
@@ -346,6 +349,36 @@ describe('ChatPanel', () => {
     await waitFor(() => expect(elevateGraphAdapter).toHaveBeenCalled());
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: /grant permission/i })).toBeNull()
+    );
+  });
+
+  it('ChatPanel_WhenToolNeedsConsent_ElevatesOnlyTheSpecificScopeTheToolNeeded', async () => {
+    // I1: a label/delete tool only needs MailboxSettings.ReadWrite — the
+    // re-consent popup must request only that, never the full feature-scope
+    // bundle (which would drag in the admin-consent-only
+    // RecordsManagement.ReadWrite.All and break "Grant permission" for a
+    // non-admin user).
+    vi.mocked(isGraphConsentError).mockReturnValue(true);
+    vi.mocked(getConsentScopes).mockReturnValue(['MailboxSettings.ReadWrite']);
+    vi.mocked(runAgentLoop).mockRejectedValue(new Error('needs consent'));
+    vi.mocked(elevateGraphAdapter).mockResolvedValue({ type: 'graph' } as never);
+    wrap(<ChatPanel onSettings={onSettings} />);
+    await waitFor(() => screen.queryByRole('textbox') !== null);
+
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Label this email' } });
+    fireEvent.click(screen.getByRole('button', { name: /send/i }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /grant permission/i })).not.toBeNull()
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /grant permission/i }));
+
+    await waitFor(() =>
+      expect(elevateGraphAdapter).toHaveBeenCalledWith(
+        expect.anything(),
+        ['MailboxSettings.ReadWrite']
+      )
     );
   });
 

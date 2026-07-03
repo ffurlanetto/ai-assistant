@@ -54,13 +54,23 @@ export const NEEDS_CONSENT = "NEEDS_CONSENT";
  * not be acquired silently. Never wraps or logs the raw MSAL error — only
  * `error.name` is ever recorded, via `debugLog`, per CLAUDE.md A3/A5 (no
  * secrets/PII in logs).
+ *
+ * Carries the specific `scopes` that were missing for the attempted
+ * operation (e.g. just `MailboxSettings.ReadWrite` for a label tool, not the
+ * full feature-scope bundle) so a re-consent popup can request only what
+ * that operation needs — see `elevateGraphAdapter` (mailbox-adapter.ts). This
+ * keeps a non-admin user's "Grant permission" click from being blocked by an
+ * unrelated admin-consent-only scope (e.g. `RecordsManagement.ReadWrite.All`)
+ * bundled into the same popup.
  */
 export class GraphConsentRequiredError extends Error {
   readonly code = NEEDS_CONSENT;
   readonly cause?: unknown;
-  constructor(message: string, options?: { cause?: unknown }) {
+  readonly scopes: string[];
+  constructor(message: string, scopes: string[], options?: { cause?: unknown }) {
     super(message);
     this.name = "GraphConsentRequiredError";
+    this.scopes = scopes;
     this.cause = options?.cause;
   }
 }

@@ -4,9 +4,12 @@ import {
   GraphAdapter,
   detectAdapter,
   connectGraphAdapter,
+  elevateGraphAdapter,
+  getConsentScopes,
   openComposeWindow,
   openReplyWindow,
 } from "../src/taskpane/mailbox-adapter";
+import { GraphConsentRequiredError } from "../src/taskpane/office-auth";
 import {
   getGraphTokenSilent,
   getGraphTokenInteractive,
@@ -384,6 +387,56 @@ describe("connectGraphAdapter", () => {
     global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ value: [] }) });
     await (adapter as GraphAdapter).listCalendarEvents("2026-07-01", "2026-07-08");
     expect(ensureGraphToken).toHaveBeenCalledWith("client-123", FEATURE_SCOPES.calendarsRead);
+  });
+});
+
+describe("elevateGraphAdapter", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    configMock.GRAPH_CLIENT_ID = "";
+  });
+
+  it("ElevateGraphAdapter_WhenCalledWithASpecificScope_RequestsOnlyThatScopePlusBaseline", async () => {
+    // I1: elevating for a label/delete tool must request only the scope that
+    // tool needed (e.g. MailboxSettings.ReadWrite) plus the connect-time
+    // baseline — never the full feature-scope registry, which would bundle in
+    // the admin-consent-only RecordsManagement.ReadWrite.All and break the
+    // popup for a non-admin user.
+    vi.mocked(getGraphTokenInteractive).mockResolvedValue("elevated-token");
+    const adapter = await elevateGraphAdapter(
+      { ...BASE_SETTINGS, graphClientId: "client-123" },
+      ["MailboxSettings.ReadWrite"]
+    );
+    expect(adapter.type).toBe("graph");
+    expect(getGraphTokenInteractive).toHaveBeenCalledWith("client-123", [
+      "Mail.Read",
+      "User.Read",
+      "MailboxSettings.ReadWrite",
+    ]);
+    expect(getGraphTokenInteractive).not.toHaveBeenCalledWith(
+      "client-123",
+      expect.arrayContaining(["RecordsManagement.ReadWrite.All"])
+    );
+  });
+
+  it("ElevateGraphAdapter_WhenPopupFails_ReturnsUnavailableAdapter", async () => {
+    vi.mocked(getGraphTokenInteractive).mockResolvedValue(null);
+    const adapter = await elevateGraphAdapter(
+      { ...BASE_SETTINGS, graphClientId: "client-123" },
+      ["Mail.ReadWrite"]
+    );
+    expect(adapter.type).toBe("unavailable");
+  });
+});
+
+describe("getConsentScopes", () => {
+  it("GetConsentScopes_WhenGraphConsentRequiredError_ReturnsTheCarriedScopes", () => {
+    const error = new GraphConsentRequiredError("needs consent", ["MailboxSettings.ReadWrite"]);
+    expect(getConsentScopes(error)).toEqual(["MailboxSettings.ReadWrite"]);
+  });
+
+  it("GetConsentScopes_WhenNotAGraphConsentRequiredError_ReturnsEmptyArray", () => {
+    expect(getConsentScopes(new Error("boom"))).toEqual([]);
   });
 });
 

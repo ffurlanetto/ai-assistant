@@ -154,9 +154,16 @@ describe("ensureGraphToken (elevated scope acquisition)", () => {
 
 describe("GraphConsentRequiredError", () => {
   it("GraphConsentRequiredError_WhenConstructed_CarriesNeedsConsentCode", () => {
-    const error = new GraphConsentRequiredError("needs more permission");
+    const error = new GraphConsentRequiredError("needs more permission", ["Mail.ReadWrite"]);
     expect(error.code).toBe(NEEDS_CONSENT);
     expect(error.message).toBe("needs more permission");
     expect(error).toBeInstanceOf(Error);
+  });
+
+  it("GraphConsentRequiredError_WhenConstructed_CarriesTheSpecificMissingScopes", () => {
+    const error = new GraphConsentRequiredError("needs more permission", [
+      "MailboxSettings.ReadWrite",
+    ]);
+    expect(error.scopes).toEqual(["MailboxSettings.ReadWrite"]);
   });
 });

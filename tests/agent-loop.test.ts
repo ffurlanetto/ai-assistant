@@ -981,7 +981,9 @@ describe("runAgentLoop", () => {
 
     it("RunAgentLoop_WhenToolThrowsConsentRequired_PropagatesError", async () => {
       const adapter = makeMockAdapter({
-        listLabels: vi.fn().mockRejectedValue(new GraphConsentRequiredError("needs consent")),
+        listLabels: vi
+          .fn()
+          .mockRejectedValue(new GraphConsentRequiredError("needs consent", ["MailboxSettings.ReadWrite"])),
       });
       vi.mocked(sendChat).mockResolvedValueOnce({
         content: null,
