@@ -767,7 +767,9 @@ export class GraphAdapter implements MailboxAdapter {
   //   into a clear, non-crashing "not available" message.
 
   async listRetentionLabels(): Promise<RetentionLabel[]> {
-    const authHeader = await this.elevatedAuthHeader(FEATURE_SCOPES.recordsManagementReadWriteAll);
+    // Read-only — least privilege (CLAUDE.md A5): only Read.All, never the
+    // read-write scope (M2).
+    const authHeader = await this.elevatedAuthHeader(FEATURE_SCOPES.recordsManagementReadAll);
     try {
       const url = `${GRAPH_BASE}/security/labels/retentionLabels`;
       const data = await this.graphGet<{ value: RetentionLabel[] }>(url, authHeader);
@@ -780,14 +782,25 @@ export class GraphAdapter implements MailboxAdapter {
   }
 
   async applyRetentionLabel(messageId: string, label: string): Promise<void> {
-    const authHeader = await this.elevatedAuthHeader(FEATURE_SCOPES.recordsManagementReadWriteAll);
+    // The write is a PATCH of the message's singleValueExtendedProperties, which
+    // needs Mail.ReadWrite in addition to the records-management scope (M1) —
+    // acquiring only RecordsManagement.ReadWrite.All always 403s the PATCH even
+    // in a tenant that would otherwise accept the PolicyTag write.
+    const authHeader = await this.elevatedAuthHeader([
+      ...FEATURE_SCOPES.recordsManagementReadWriteAll,
+      ...FEATURE_SCOPES.mailReadWrite,
+    ]);
     const url = `${GRAPH_BASE}/me/messages/${encodeURIComponent(messageId)}`;
-    // Best-effort MAPI PolicyTag write (see research note above). `label` is the
-    // retention label GUID from listRetentionLabels.
-    const body = {
-      singleValueExtendedProperties: [{ id: "Binary 0x3019", value: guidToPolicyTagBase64(label) }],
-    };
     try {
+      // guidToPolicyTagBase64 (validates `label` is a GUID) moved inside the
+      // try (M4): a non-GUID label id must degrade gracefully through
+      // retentionUnavailable like every other failure path here, not throw a
+      // raw validation error that bypasses it.
+      const body = {
+        singleValueExtendedProperties: [
+          { id: "Binary 0x3019", value: guidToPolicyTagBase64(label) },
+        ],
+      };
       await this.graphWrite(url, "PATCH", body, authHeader);
     } catch (error) {
       throw retentionUnavailable(error);

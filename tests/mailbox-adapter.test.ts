@@ -1008,13 +1008,13 @@ describe("GraphAdapter", () => {
     expect(url).toContain("/security/labels/retentionLabels");
   });
 
-  it("ListRetentionLabels_RequestsRecordsManagementScopeOnDemand", async () => {
+  it("ListRetentionLabels_RequestsLeastPrivilegeRecordsManagementReadScopeOnDemand", async () => {
+    // M2: listing is read-only — it must request RecordsManagement.Read.All,
+    // never the read-write scope (least privilege, and shrinks the
+    // admin-consent surface feeding I1).
     global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ value: [] }) });
     await adapter.listRetentionLabels();
-    expect(ensureGraphToken).toHaveBeenCalledWith(
-      CLIENT_ID,
-      FEATURE_SCOPES.recordsManagementReadWriteAll
-    );
+    expect(ensureGraphToken).toHaveBeenCalledWith(CLIENT_ID, FEATURE_SCOPES.recordsManagementReadAll);
   });
 
   it("ListRetentionLabels_WhenScopeNotYetConsented_ThrowsNeedsPermissionError", async () => {
@@ -1048,6 +1048,19 @@ describe("GraphAdapter", () => {
     expect(typeof body.singleValueExtendedProperties[0].value).toBe("string");
   });
 
+  it("ApplyRetentionLabel_RequestsBothRecordsManagementAndMailReadWriteScopes", async () => {
+    // M1: the PATCH is a mailbox write (singleValueExtendedProperties), which
+    // needs Mail.ReadWrite in addition to the records-management scope —
+    // acquiring only the records-management scope always 403s the write even
+    // in a tenant that would otherwise accept the PolicyTag.
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+    await adapter.applyRetentionLabel("msg1", "00112233-4455-6677-8899-aabbccddeeff");
+    expect(ensureGraphToken).toHaveBeenCalledWith(CLIENT_ID, [
+      ...FEATURE_SCOPES.recordsManagementReadWriteAll,
+      ...FEATURE_SCOPES.mailReadWrite,
+    ]);
+  });
+
   it("ApplyRetentionLabel_WhenGraphRejects_ThrowsNotAvailableMessage", async () => {
     global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 400, statusText: "Bad Request" });
     await expect(
@@ -1055,9 +1068,17 @@ describe("GraphAdapter", () => {
     ).rejects.toThrow(/aren't available/i);
   });
 
-  it("ApplyRetentionLabel_WithNonGuidLabel_ThrowsGuidError", async () => {
+  it("ApplyRetentionLabel_WithNonGuidLabel_DegradesGracefullyToNotAvailableMessage", async () => {
+    // M4: guidToPolicyTagBase64's validation error must be routed through the
+    // same graceful-degradation wrapper (retentionUnavailable) as every other
+    // failure path here, not thrown raw — a non-GUID id from the model must
+    // read as consistently "not available", never a bare "must be a GUID"
+    // protocol-shaped message.
     global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
-    await expect(adapter.applyRetentionLabel("msg1", "not-a-guid")).rejects.toThrow(/GUID/i);
+    await expect(adapter.applyRetentionLabel("msg1", "not-a-guid")).rejects.toThrow(
+      /aren't available/i
+    );
+    expect(global.fetch).not.toHaveBeenCalled();
   });
 });
 

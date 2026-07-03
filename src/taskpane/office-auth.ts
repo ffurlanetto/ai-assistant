@@ -36,8 +36,20 @@ export const FEATURE_SCOPES = {
   calendarsRead: ["Calendars.Read"],
   /** Outlook categories / masterCategories management — not yet used. */
   mailboxSettingsReadWrite: ["MailboxSettings.ReadWrite"],
-  /** Purview retention labels — not yet used. */
+  /**
+   * Purview retention: assigning a label to a message writes the MAPI
+   * PolicyTag extended property via `PATCH /me/messages/{id}`, which needs
+   * `Mail.ReadWrite` in addition to the records-management scope — see
+   * `applyRetentionLabel` (mailbox-adapter.ts).
+   */
   recordsManagementReadWriteAll: ["RecordsManagement.ReadWrite.All"],
+  /**
+   * Purview retention: least-privilege read scope for listing the org's
+   * retention label definitions (`GET /security/labels/retentionLabels`) —
+   * least privilege (CLAUDE.md A5): listing never writes, so it must not
+   * request the read-write scope.
+   */
+  recordsManagementReadAll: ["RecordsManagement.Read.All"],
 } as const satisfies Record<string, string[]>;
 
 // `common` supports work/school and personal accounts. A multi-tenant app
