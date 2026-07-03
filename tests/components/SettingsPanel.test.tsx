@@ -16,6 +16,7 @@ vi.mock('../../src/taskpane/settings', async () => {
 
 vi.mock('../../src/taskpane/mailbox-adapter', () => ({
   reconnectGraphAdapter: vi.fn().mockResolvedValue({ type: 'graph' }),
+  disconnectGraphAdapter: vi.fn().mockResolvedValue({ type: 'unavailable' }),
   getConnectedAccountName: vi.fn().mockResolvedValue('user@corp.com'),
 }));
 
@@ -38,7 +39,11 @@ vi.mock('../../src/taskpane/ai-client', async () => {
 import { loadSettings, saveSettings, loadStyleProfile, saveStyleProfile } from '../../src/taskpane/settings';
 import { loadPolicy } from '../../src/taskpane/policy';
 import { listModels } from '../../src/taskpane/ai-client';
-import { reconnectGraphAdapter, getConnectedAccountName } from '../../src/taskpane/mailbox-adapter';
+import {
+  reconnectGraphAdapter,
+  disconnectGraphAdapter,
+  getConnectedAccountName,
+} from '../../src/taskpane/mailbox-adapter';
 
 describe('SettingsPanel', () => {
   const onSave = vi.fn();
@@ -238,6 +243,13 @@ describe('SettingsPanel mailbox access', () => {
     render(<SettingsPanel onSave={onSave} onClose={onClose} />);
     fireEvent.click(await screen.findByRole('button', { name: /switch account/i }));
     expect(await screen.findByText(/reconnection failed/i)).not.toBeNull();
+  });
+
+  it('SettingsPanel_WhenDisconnectClicked_CallsDisconnectAndConfirms', async () => {
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(await screen.findByRole('button', { name: /disconnect/i }));
+    await waitFor(() => expect(disconnectGraphAdapter).toHaveBeenCalled());
+    expect(await screen.findByText(/^disconnected\.?$/i)).not.toBeNull();
   });
 });
 

@@ -6,6 +6,7 @@ import {
   connectGraphAdapter,
   elevateGraphAdapter,
   reconnectGraphAdapter,
+  disconnectGraphAdapter,
   getConnectedAccountName,
   getConsentScopes,
   openComposeWindow,
@@ -16,6 +17,7 @@ import {
   getGraphTokenSilent,
   getGraphTokenInteractive,
   getActiveGraphAccountName,
+  disconnectGraph,
   ensureGraphToken,
   isNaaSupported,
   FEATURE_SCOPES,
@@ -31,6 +33,7 @@ vi.mock("../src/taskpane/office-auth", async () => {
     getGraphTokenSilent: vi.fn(),
     getGraphTokenInteractive: vi.fn(),
     getActiveGraphAccountName: vi.fn(),
+    disconnectGraph: vi.fn().mockResolvedValue(undefined),
     ensureGraphToken: vi.fn(),
     isNaaSupported: vi.fn(() => true),
   };
@@ -1230,5 +1233,18 @@ describe("getConnectedAccountName", () => {
     const name = await getConnectedAccountName({ ...BASE_SETTINGS, graphClientId: "cid" });
     expect(name).toBe("user@corp.com");
     expect(getActiveGraphAccountName).toHaveBeenCalledWith("cid");
+  });
+});
+
+describe("disconnectGraphAdapter", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    configMock.GRAPH_CLIENT_ID = "";
+  });
+
+  it("DisconnectGraphAdapter_ClearsAuthAndReturnsUnavailable", async () => {
+    const adapter = await disconnectGraphAdapter({ ...BASE_SETTINGS, graphClientId: "cid" });
+    expect(adapter.type).toBe("unavailable");
+    expect(disconnectGraph).toHaveBeenCalledWith("cid");
   });
 });

@@ -24,12 +24,18 @@ import { Citations } from "./Citations";
 import type { CitationSource } from "./Citations";
 import { QuickActions } from "./QuickActions";
 import { RulesPanel } from "./RulesPanel";
-import { getEmailContext, addItemChangedHandler, removeItemChangedHandler } from "../office-mail";
+import {
+  getEmailContext,
+  hasActiveMailItem,
+  addItemChangedHandler,
+  removeItemChangedHandler,
+} from "../office-mail";
 import {
   detectAdapter,
   connectGraphAdapter,
   elevateGraphAdapter,
   reconnectGraphAdapter,
+  disconnectGraphAdapter,
   getConnectedAccountName,
   isGraphConsentError,
   getConsentScopes,
@@ -84,6 +90,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [emailContext, setEmailContext] = useState<EmailContext | null>(null);
+  const [hasItem, setHasItem] = useState<boolean>(false);
   const [adapter, setAdapter] = useState<MailboxAdapter | null>(null);
   const [toolStatus, setToolStatus] = useState<string | null>(null);
   const [streamingContent, setStreamingContent] = useState<string | null>(null);
@@ -108,6 +115,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   const hasDraft = messages.some(m => m.role === "assistant");
 
   useEffect(() => {
+    setHasItem(hasActiveMailItem());
     void Promise.all([detectAdapter(resolveSettings(policy)), getEmailContext()]).then(
       ([det, ctx]) => {
         setAdapter(det);
@@ -119,6 +127,9 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
     );
 
     const refreshContext = () => {
+      // Item presence is what gates the quick actions — read it synchronously so
+      // a flaky/slow body read never leaves the actions stuck disabled.
+      setHasItem(hasActiveMailItem());
       void getEmailContext().then(ctx => setEmailContext(ctx));
     };
     addItemChangedHandler(refreshContext);
@@ -272,6 +283,25 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   }
 
   /**
+   * Local sign-out: clears the mailbox connection so the app returns to the
+   * "Not connected" state. Under NAA this is a local disconnect (the host may
+   * re-establish SSO on a later connect); we still confirm it explicitly.
+   */
+  async function handleDisconnect() {
+    setReconnecting(true);
+    setReconnectFeedback(null);
+    try {
+      const next = await disconnectGraphAdapter(resolveSettings(policy));
+      setAdapter(next);
+      setAccountName(null);
+      setNeedsConsent(false);
+      setReconnectFeedback({ intent: "success", text: "Disconnected." });
+    } finally {
+      setReconnecting(false);
+    }
+  }
+
+  /**
    * Interactively grants the elevated Graph scope a tool asked for, from the
    * user gesture (button click) required by MSAL. Requests ONLY the specific
    * scope(s) carried on the `GraphConsentRequiredError` that triggered the
@@ -402,6 +432,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
                   <MenuItem onClick={() => void handleReconnect("expand_permissions")}>
                     Grant more permissions
                   </MenuItem>
+                  <MenuItem onClick={() => void handleDisconnect()}>Disconnect</MenuItem>
                   <MenuItem onClick={onSettings}>Manage in Settings</MenuItem>
                 </MenuList>
               </MenuPopover>
@@ -601,7 +632,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
           </div>
         )}
         <QuickActions
-          emailContext={emailContext}
+          hasEmail={hasItem}
           onAction={prompt => void handleSend(prompt)}
           disabled={isLoading || !adapter}
         />

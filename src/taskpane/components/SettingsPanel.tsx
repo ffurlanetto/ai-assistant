@@ -19,7 +19,11 @@ import {
   loadStyleProfile,
   saveStyleProfile,
 } from '../settings';
-import { reconnectGraphAdapter, getConnectedAccountName } from '../mailbox-adapter';
+import {
+  reconnectGraphAdapter,
+  disconnectGraphAdapter,
+  getConnectedAccountName,
+} from '../mailbox-adapter';
 import type { ReconnectIntent } from '../mailbox-adapter';
 import { StyleProfileEditor } from './StyleProfileEditor';
 import { listModels } from '../ai-client';
@@ -87,6 +91,18 @@ export function SettingsPanel({ onSave, onClose }: SettingsPanelProps) {
       }
     } catch {
       setMailboxFeedback({ intent: 'error', text: 'Reconnection failed. Please try again.' });
+    } finally {
+      setReconnecting(false);
+    }
+  }
+
+  async function handleDisconnect() {
+    setReconnecting(true);
+    setMailboxFeedback(null);
+    try {
+      await disconnectGraphAdapter(loadSettings());
+      setAccountName(null);
+      setMailboxFeedback({ intent: 'success', text: 'Disconnected.' });
     } finally {
       setReconnecting(false);
     }
@@ -256,6 +272,7 @@ export function SettingsPanel({ onSave, onClose }: SettingsPanelProps) {
               <Button onClick={() => void handleReconnect('expand_permissions')}>
                 Re-grant permissions
               </Button>
+              <Button onClick={() => void handleDisconnect()}>Disconnect</Button>
             </>
           )}
         </div>

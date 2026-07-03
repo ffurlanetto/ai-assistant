@@ -4,6 +4,7 @@ import {
   getGraphTokenSilent,
   getGraphTokenInteractive,
   getActiveGraphAccountName,
+  disconnectGraph,
   ensureGraphToken,
   isNaaSupported,
   BASELINE_SCOPES,
@@ -214,5 +215,31 @@ describe("office-auth interactive prompt + account name", () => {
   it("GetActiveGraphAccountName_WithEmptyClientId_ReturnsNull", async () => {
     const name = await getActiveGraphAccountName("");
     expect(name).toBeNull();
+  });
+
+  it("DisconnectGraph_WhenClearCacheAvailable_CallsIt", async () => {
+    const clearCache = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(createNestablePublicClientApplication).mockResolvedValue({
+      acquireTokenSilent: vi.fn(),
+      acquireTokenPopup: vi.fn(),
+      clearCache,
+    } as never);
+    await disconnectGraph("client-123");
+    expect(clearCache).toHaveBeenCalled();
+  });
+
+  it("DisconnectGraph_WhenClearCacheThrows_DoesNotReject", async () => {
+    const clearCache = vi.fn().mockRejectedValue(new Error("nope"));
+    vi.mocked(createNestablePublicClientApplication).mockResolvedValue({
+      acquireTokenSilent: vi.fn(),
+      acquireTokenPopup: vi.fn(),
+      clearCache,
+    } as never);
+    await expect(disconnectGraph("client-123")).resolves.toBeUndefined();
+  });
+
+  it("DisconnectGraph_WithEmptyClientId_IsNoOp", async () => {
+    await expect(disconnectGraph("")).resolves.toBeUndefined();
+    expect(createNestablePublicClientApplication).not.toHaveBeenCalled();
   });
 });

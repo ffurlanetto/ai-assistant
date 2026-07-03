@@ -198,6 +198,32 @@ export async function ensureGraphToken(clientId: string, scopes: string[]): Prom
   return getGraphTokenSilent(clientId, scopes);
 }
 
+/**
+ * Best-effort local disconnect. NAA does not support `logout`/`logoutPopup`
+ * (they throw), and the host brokers the identity, so a true Entra sign-out
+ * isn't possible from the add-in. This clears MSAL's local cache when the API
+ * is available and drops the memoized instance so the next acquisition starts
+ * fresh — the app-level effect (falling back to the Unavailable adapter) is what
+ * the user sees. Never throws.
+ */
+export async function disconnectGraph(clientId: string): Promise<void> {
+  if (!clientId) {
+    return;
+  }
+  try {
+    const pca = await getMsalInstance(clientId);
+    const maybeClear = (pca as { clearCache?: () => Promise<void> }).clearCache;
+    if (typeof maybeClear === "function") {
+      await maybeClear.call(pca);
+    }
+  } catch (error) {
+    debugLog("auth:disconnect-failed", error instanceof Error ? error.name : "unknown");
+  } finally {
+    msalInstance = null;
+    cachedClientId = null;
+  }
+}
+
 /** True when the host supports Nested App Authentication (Exchange Online). */
 export function isNaaSupported(): boolean {
   return Office.context.requirements.isSetSupported("NestedAppAuth", "1.1");

@@ -7,6 +7,7 @@ import { bnpLightTheme } from '../../src/taskpane/theme';
 
 vi.mock('../../src/taskpane/office-mail', () => ({
   getEmailContext: vi.fn().mockResolvedValue(null),
+  hasActiveMailItem: vi.fn(() => false),
   addItemChangedHandler: vi.fn(),
   removeItemChangedHandler: vi.fn(),
 }));
@@ -16,6 +17,7 @@ vi.mock('../../src/taskpane/mailbox-adapter', () => ({
   connectGraphAdapter: vi.fn(),
   elevateGraphAdapter: vi.fn(),
   reconnectGraphAdapter: vi.fn().mockResolvedValue({ type: 'graph' }),
+  disconnectGraphAdapter: vi.fn().mockResolvedValue({ type: 'unavailable' }),
   getConnectedAccountName: vi.fn().mockResolvedValue('user@corp.com'),
   isGraphConsentError: vi.fn(() => false),
   getConsentScopes: vi.fn(() => []),
@@ -66,6 +68,7 @@ vi.mock('../../src/taskpane/settings', () => {
 
 import {
   getEmailContext,
+  hasActiveMailItem,
   addItemChangedHandler,
   removeItemChangedHandler,
 } from '../../src/taskpane/office-mail';
@@ -76,6 +79,7 @@ import {
   connectGraphAdapter,
   elevateGraphAdapter,
   reconnectGraphAdapter,
+  disconnectGraphAdapter,
   getConnectedAccountName,
   isGraphConsentError,
   getConsentScopes,
@@ -486,6 +490,7 @@ describe('ChatPanel account menu', () => {
     vi.mocked(getEmailContext).mockResolvedValue(null);
     vi.mocked(detectAdapter).mockResolvedValue({ type: 'graph' } as never);
     vi.mocked(reconnectGraphAdapter).mockResolvedValue({ type: 'graph' } as never);
+    vi.mocked(disconnectGraphAdapter).mockResolvedValue({ type: 'unavailable' } as never);
     vi.mocked(getConnectedAccountName).mockResolvedValue('user@corp.com');
     vi.mocked(loadStyleProfile).mockReturnValue(null);
   });
@@ -538,5 +543,41 @@ describe('ChatPanel account menu', () => {
     fireEvent.click(await screen.findByRole('button', { name: /account menu/i }));
     fireEvent.click(await screen.findByRole('menuitem', { name: /switch account/i }));
     expect(await screen.findByText(/reconnection failed/i)).not.toBeNull();
+  });
+
+  it('ChatPanel_WhenDisconnectClicked_DropsToNotConnected', async () => {
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: /account menu/i }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /disconnect/i }));
+    await waitFor(() => expect(disconnectGraphAdapter).toHaveBeenCalled());
+    expect(await screen.findByText(/^disconnected\.?$/i)).not.toBeNull();
+  });
+});
+
+describe('ChatPanel quick actions gating', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getEmailContext).mockResolvedValue(null);
+    vi.mocked(detectAdapter).mockResolvedValue({ type: 'graph' } as never);
+    vi.mocked(loadStyleProfile).mockReturnValue(null);
+  });
+
+  it('ChatPanel_WhenMailItemPresent_EnablesQuickActions', async () => {
+    vi.mocked(hasActiveMailItem).mockReturnValue(true);
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    // Even though getEmailContext resolves null (flaky body read), item presence
+    // alone must enable the quick actions. The button's accessible name comes
+    // from the tooltip; query by the visible label text instead.
+    await waitFor(() =>
+      expect(screen.getByText('Summarize').closest('button')).not.toBeDisabled()
+    );
+  });
+
+  it('ChatPanel_WhenNoMailItem_DisablesQuickActions', async () => {
+    vi.mocked(hasActiveMailItem).mockReturnValue(false);
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    await waitFor(() =>
+      expect(screen.getByText('Summarize').closest('button')).toBeDisabled()
+    );
   });
 });

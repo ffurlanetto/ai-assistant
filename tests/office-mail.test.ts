@@ -4,11 +4,29 @@ import {
   insertReplyBody,
   applyCategories,
   getEmailContext,
+  hasActiveMailItem,
   addItemChangedHandler,
   removeItemChangedHandler,
   listAttachments,
   readAttachmentText,
 } from '../src/taskpane/office-mail';
+
+describe('hasActiveMailItem', () => {
+  it('HasActiveMailItem_WhenItemPresent_ReturnsTrue', () => {
+    expect(hasActiveMailItem()).toBe(true);
+  });
+
+  it('HasActiveMailItem_WhenNoItem_ReturnsFalse', () => {
+    const original = Office.context.mailbox.item;
+    // @ts-expect-error simulating no active mail item
+    Office.context.mailbox.item = undefined;
+    try {
+      expect(hasActiveMailItem()).toBe(false);
+    } finally {
+      Office.context.mailbox.item = original;
+    }
+  });
+});
 
 describe('readCurrentEmail', () => {
   beforeEach(() => {

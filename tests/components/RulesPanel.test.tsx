@@ -138,7 +138,7 @@ describe("RulesPanel", () => {
   it("RulesPanel_WithImposedOrgPolicy_UsesImposedBaseUrlOverStoredRoamingSetting", async () => {
     vi.mocked(loadRules).mockReturnValue([RULE_A]);
     const adapter = makeAdapter();
-    vi.mocked(runTriage).mockResolvedValue({ proposals: [], applied: [], cancelled: false, errors: [] });
+    vi.mocked(runTriage).mockResolvedValue({ proposals: [], applied: [], errors: [] });
 
     // roamingSettings holds a user-stored endpoint (real settings module —
     // this test file keeps loadSettings/resolveSettings as the actual
@@ -176,7 +176,6 @@ describe("RulesPanel", () => {
         },
       ],
       applied: [],
-      cancelled: false,
       errors: [],
     });
 
@@ -209,10 +208,9 @@ describe("RulesPanel", () => {
     vi.mocked(runTriage).mockResolvedValue({
       proposals: [proposal],
       applied: [],
-      cancelled: false,
       errors: [],
     });
-    vi.mocked(applyProposals).mockResolvedValue({ applied: [proposal], cancelled: false, errors: [] });
+    vi.mocked(applyProposals).mockResolvedValue({ applied: [proposal], errors: [] });
 
     render(<RulesPanel adapter={adapter} onClose={onClose} />);
     fireEvent.click(screen.getByRole("button", { name: /^sort now$/i }));

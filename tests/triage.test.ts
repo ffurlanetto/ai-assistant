@@ -179,67 +179,58 @@ describe("runTriage", () => {
       categories: ["Invoice"],
     });
     expect(result.applied).toEqual([]);
-    expect(result.cancelled).toBe(false);
     expect(adapter.moveEmail).not.toHaveBeenCalled();
     expect(adapter.applyCategories).not.toHaveBeenCalled();
   });
 
-  it("RunTriage_WithAutoApplyAndUserConfirms_AppliesCategoriesAndMove", async () => {
+  it("RunTriage_WithAutoApply_AppliesCategoriesAndMove", async () => {
     vi.mocked(sendChat).mockResolvedValue({
       content: JSON.stringify({ ruleId: "rule-invoice" }),
       tool_calls: null,
     });
     const adapter = makeMockAdapter();
-    const confirm = vi.fn().mockResolvedValue(true);
 
     const result = await runTriage([EMAIL], [INVOICE_RULE], SETTINGS, adapter, {
       autoApply: true,
-      confirm,
     });
 
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("1 email"));
     expect(adapter.applyCategories).toHaveBeenCalledWith("msg1", ["Invoice"]);
     expect(adapter.listFolders).toHaveBeenCalled();
     expect(adapter.moveEmail).toHaveBeenCalledWith("msg1", "folder-finance");
     expect(result.applied).toHaveLength(1);
-    expect(result.cancelled).toBe(false);
   });
 
-  it("RunTriage_WithAutoApplyAndUserDeclines_AppliesNothing", async () => {
+  it("RunTriage_WithAutoApply_AppliesWithoutConfirmationDialog", async () => {
     vi.mocked(sendChat).mockResolvedValue({
       content: JSON.stringify({ ruleId: "rule-invoice" }),
       tool_calls: null,
     });
     const adapter = makeMockAdapter();
-    const confirm = vi.fn().mockResolvedValue(false);
 
     const result = await runTriage([EMAIL], [INVOICE_RULE], SETTINGS, adapter, {
       autoApply: true,
-      confirm,
     });
 
-    expect(adapter.applyCategories).not.toHaveBeenCalled();
-    expect(adapter.moveEmail).not.toHaveBeenCalled();
-    expect(result.applied).toEqual([]);
-    expect(result.cancelled).toBe(true);
-    expect(result.proposals).toHaveLength(1);
+    // Move/categorize are non-destructive: no confirmation dialog is shown.
+    expect(Office.context.ui.displayDialogAsync).not.toHaveBeenCalled();
+    expect(adapter.moveEmail).toHaveBeenCalledWith("msg1", "folder-finance");
+    expect(result.applied).toHaveLength(1);
   });
 
-  it("RunTriage_WithNoMatchingRule_ReturnsEmptyProposalsWithoutConfirming", async () => {
+  it("RunTriage_WithNoMatchingRule_ReturnsEmptyProposals", async () => {
     vi.mocked(sendChat).mockResolvedValue({
       content: JSON.stringify({ ruleId: null }),
       tool_calls: null,
     });
     const adapter = makeMockAdapter();
-    const confirm = vi.fn();
 
     const result = await runTriage([EMAIL], [INVOICE_RULE], SETTINGS, adapter, {
       autoApply: true,
-      confirm,
     });
 
     expect(result.proposals).toEqual([]);
-    expect(confirm).not.toHaveBeenCalled();
+    expect(adapter.moveEmail).not.toHaveBeenCalled();
+    expect(adapter.applyCategories).not.toHaveBeenCalled();
   });
 
   it("RunTriage_WhenClassificationFailsForOneEmail_RecordsErrorAndContinuesBatch", async () => {
@@ -277,7 +268,6 @@ describe("runTriage", () => {
 
     const result = await runTriage([EMAIL, secondEmail], [INVOICE_RULE], SETTINGS, adapter, {
       autoApply: true,
-      confirm: vi.fn().mockResolvedValue(true),
     });
 
     expect(result.applied).toHaveLength(1);
@@ -301,56 +291,35 @@ describe("applyProposals", () => {
     vi.clearAllMocks();
   });
 
-  it("ApplyProposals_WithEmptyList_ReturnsImmediatelyWithoutConfirming", async () => {
+  it("ApplyProposals_WithEmptyList_ReturnsImmediately", async () => {
     const adapter = makeMockAdapter();
-    const confirm = vi.fn();
 
-    const result = await applyProposals([], adapter, { confirm });
+    const result = await applyProposals([], adapter);
 
-    expect(result).toEqual({ applied: [], cancelled: false, errors: [] });
-    expect(confirm).not.toHaveBeenCalled();
-  });
-
-  it("ApplyProposals_WhenConfirmed_WritesCategoriesAndMovesEmail", async () => {
-    const adapter = makeMockAdapter();
-    const confirm = vi.fn().mockResolvedValue(true);
-
-    const result = await applyProposals([PROPOSAL], adapter, { confirm });
-
-    expect(adapter.applyCategories).toHaveBeenCalledWith("msg1", ["Invoice"]);
-    expect(adapter.moveEmail).toHaveBeenCalledWith("msg1", "folder-finance");
-    expect(result.applied).toEqual([PROPOSAL]);
-    expect(result.cancelled).toBe(false);
-  });
-
-  it("ApplyProposals_WhenDeclined_WritesNothing", async () => {
-    const adapter = makeMockAdapter();
-    const confirm = vi.fn().mockResolvedValue(false);
-
-    const result = await applyProposals([PROPOSAL], adapter, { confirm });
-
-    expect(adapter.applyCategories).not.toHaveBeenCalled();
+    expect(result).toEqual({ applied: [], errors: [] });
     expect(adapter.moveEmail).not.toHaveBeenCalled();
-    expect(result.applied).toEqual([]);
-    expect(result.cancelled).toBe(true);
+    expect(adapter.applyCategories).not.toHaveBeenCalled();
   });
 
-  it("ApplyProposals_WithoutConfirmOverride_UsesConfirmBatchActionByDefault", async () => {
-    vi.mocked(Office.context.ui.displayDialogAsync).mockImplementation(
-      (
-        _url: string,
-        _opts: unknown,
-        cb: (r: { status: string; error?: { code: number } }) => void
-      ) => {
-        cb({ status: "failed", error: { code: 12007 } });
-      }
-    );
+  it("ApplyProposals_WritesCategoriesAndMovesEmail", async () => {
     const adapter = makeMockAdapter();
 
     const result = await applyProposals([PROPOSAL], adapter);
 
-    expect(result.cancelled).toBe(true);
-    expect(adapter.moveEmail).not.toHaveBeenCalled();
+    expect(adapter.applyCategories).toHaveBeenCalledWith("msg1", ["Invoice"]);
+    expect(adapter.moveEmail).toHaveBeenCalledWith("msg1", "folder-finance");
+    expect(result.applied).toEqual([PROPOSAL]);
+  });
+
+  it("ApplyProposals_WritesWithoutConfirmationDialog", async () => {
+    const adapter = makeMockAdapter();
+
+    const result = await applyProposals([PROPOSAL], adapter);
+
+    // Move/categorize are non-destructive: no confirmation dialog is shown.
+    expect(Office.context.ui.displayDialogAsync).not.toHaveBeenCalled();
+    expect(adapter.moveEmail).toHaveBeenCalledWith("msg1", "folder-finance");
+    expect(result.applied).toEqual([PROPOSAL]);
   });
 });
 

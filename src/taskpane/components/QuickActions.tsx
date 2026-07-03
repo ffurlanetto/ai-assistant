@@ -6,10 +6,9 @@ import {
   Folder24Regular,
   Tag24Regular,
 } from "@fluentui/react-icons";
-import type { EmailContext } from "../office-mail";
-
 interface QuickActionsProps {
-  emailContext: EmailContext | null;
+  /** Whether an email is currently open — drives enablement and the tooltip. */
+  hasEmail: boolean;
   onAction: (prompt: string) => void;
   disabled: boolean;
 }
@@ -80,17 +79,16 @@ const useStyles = makeStyles({
   },
 });
 
-export function QuickActions({ emailContext, onAction, disabled }: QuickActionsProps) {
+export function QuickActions({ hasEmail, onAction, disabled }: QuickActionsProps) {
   const styles = useStyles();
-  const hasContext = emailContext !== null;
-  const isDisabled = disabled || !hasContext;
+  const isDisabled = disabled || !hasEmail;
 
   return (
     <div className={styles.grid}>
       {ACTIONS.map(({ label, prompt, Icon }) => (
         <Tooltip
           key={label}
-          content={hasContext ? label : "Open an email first"}
+          content={hasEmail ? label : "Open an email first"}
           relationship="label"
         >
           <button

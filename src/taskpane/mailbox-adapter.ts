@@ -3,6 +3,7 @@ import {
   getGraphTokenSilent,
   getGraphTokenInteractive,
   getActiveGraphAccountName,
+  disconnectGraph,
   ensureGraphToken,
   isNaaSupported,
   BASELINE_SCOPES,
@@ -1089,6 +1090,19 @@ export async function reconnectGraphAdapter(
 export async function getConnectedAccountName(settings: AddinSettings): Promise<string | null> {
   const clientId = settings.graphClientId || GRAPH_CLIENT_ID;
   return getActiveGraphAccountName(clientId);
+}
+
+/**
+ * Best-effort local disconnect: clears the MSAL cache (where supported) and
+ * returns the Unavailable adapter so the app behaves as signed-out. Under NAA
+ * the host brokers SSO, so a subsequent connect may re-acquire silently — this
+ * is a local sign-out, not a full Entra revocation. Never throws.
+ */
+export async function disconnectGraphAdapter(settings: AddinSettings): Promise<MailboxAdapter> {
+  const clientId = settings.graphClientId || GRAPH_CLIENT_ID;
+  await disconnectGraph(clientId);
+  debugLog("adapter", "unavailable (disconnected)");
+  return new UnavailableMailboxAdapter();
 }
 
 /**

@@ -165,6 +165,20 @@ export async function readAttachmentText(attachmentId: string): Promise<string> 
   return "";
 }
 
+/**
+ * True when a mail item is currently open/selected. Synchronous and cheap — no
+ * async body read that can fail or race Office readiness — so the UI can gate
+ * "current email" actions on item presence rather than on a full context read
+ * (which returns null on any read failure and only re-runs on ItemChanged).
+ */
+export function hasActiveMailItem(): boolean {
+  try {
+    return !!Office.context.mailbox?.item;
+  } catch {
+    return false;
+  }
+}
+
 /** Register a handler fired when the selected/opened mail item changes. */
 export function addItemChangedHandler(handler: () => void): void {
   Office.context.mailbox.addHandlerAsync(Office.EventType.ItemChanged, handler);

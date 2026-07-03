@@ -486,8 +486,7 @@ describe("runAgentLoop", () => {
       expect(onToolStatus).toHaveBeenCalledWith("Listing folders…");
     });
 
-    it("RunAgentLoop_WhenLlmCallsMoveEmailAndUserConfirms_MovesEmail", async () => {
-      vi.mocked(confirmBatchAction).mockResolvedValue(true);
+    it("RunAgentLoop_WhenLlmCallsMoveEmail_MovesEmailWithoutConfirmation", async () => {
       vi.mocked(sendChat)
         .mockResolvedValueOnce({
           content: null,
@@ -507,39 +506,12 @@ describe("runAgentLoop", () => {
 
       await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
 
-      expect(confirmBatchAction).toHaveBeenCalledWith(expect.stringContaining("msg1"));
+      // move_email is non-destructive (reversible) — no confirmation dialog.
+      expect(confirmBatchAction).not.toHaveBeenCalled();
       expect(adapter.moveEmail).toHaveBeenCalledWith("msg1", "folder1");
     });
 
-    it("RunAgentLoop_WhenLlmCallsMoveEmailAndUserDeclines_DoesNotMoveEmail", async () => {
-      vi.mocked(confirmBatchAction).mockResolvedValue(false);
-      vi.mocked(sendChat)
-        .mockResolvedValueOnce({
-          content: null,
-          tool_calls: [
-            {
-              id: "call_m2",
-              type: "function",
-              function: {
-                name: "move_email",
-                arguments: '{"item_id":"msg1","folder_id":"folder1"}',
-              },
-            },
-          ],
-        })
-        .mockResolvedValueOnce({ content: "Cancelled.", tool_calls: null });
-      const adapter = makeMockAdapter();
-
-      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
-
-      expect(adapter.moveEmail).not.toHaveBeenCalled();
-      const secondCallMessages = vi.mocked(sendChat).mock.calls[1][0] as Message[];
-      const toolResult = secondCallMessages.find((m) => m.role === "tool");
-      expect(toolResult?.content).toContain("cancelled");
-    });
-
-    it("RunAgentLoop_WhenLlmCallsApplyCategoriesAndUserConfirms_AppliesParsedCategories", async () => {
-      vi.mocked(confirmBatchAction).mockResolvedValue(true);
+    it("RunAgentLoop_WhenLlmCallsApplyCategories_AppliesParsedCategoriesWithoutConfirmation", async () => {
       vi.mocked(sendChat)
         .mockResolvedValueOnce({
           content: null,
@@ -559,6 +531,8 @@ describe("runAgentLoop", () => {
 
       await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
 
+      // apply_categories is non-destructive (reversible) — no confirmation dialog.
+      expect(confirmBatchAction).not.toHaveBeenCalled();
       expect(adapter.applyCategories).toHaveBeenCalledWith("msg1", ["Invoice", "Finance"]);
     });
 
