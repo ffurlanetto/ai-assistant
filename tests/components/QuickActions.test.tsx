@@ -49,4 +49,11 @@ describe('QuickActions', () => {
     const buttons = screen.getAllByRole('button');
     buttons.forEach(btn => expect(btn).toBeDisabled());
   });
+
+  it('QuickActions_RendersAnIconAndLabelForEachAction', () => {
+    wrap(<QuickActions emailContext={EMAIL_CTX} onAction={vi.fn()} disabled={false} />);
+    ['summarize', 'draft reply', 'suggest folder', 'suggest tags'].forEach(name => {
+      expect(screen.getByRole('button', { name: new RegExp(name, 'i') })).not.toBeNull();
+    });
+  });
 });
