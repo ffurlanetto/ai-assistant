@@ -1,5 +1,12 @@
 import type { AddinSettings } from "./settings";
-import { getGraphTokenSilent, getGraphTokenInteractive, isNaaSupported } from "./office-auth";
+import {
+  getGraphTokenSilent,
+  getGraphTokenInteractive,
+  ensureGraphToken,
+  isNaaSupported,
+  FEATURE_SCOPES,
+  GraphConsentRequiredError,
+} from "./office-auth";
 import { GRAPH_CLIENT_ID } from "./config";
 import { debugLog } from "./debug";
 
@@ -360,14 +367,44 @@ interface GraphCalendarEvent {
   location: { displayName: string };
 }
 
+// Shown when an elevated operation (write, calendar) can't get its scope
+// silently — the baseline connect token doesn't cover it, and the account
+// hasn't consented to the wider scope yet. Actionable, and doesn't leak MSAL
+// internals to the user.
+const NEEDS_ELEVATION_MESSAGE =
+  "This action needs additional mailbox permission. Reconnect to grant it.";
+
 export class GraphAdapter implements MailboxAdapter {
   readonly type = "graph" as const;
 
-  constructor(private readonly token: string) {}
+  // `token` is the baseline bearer header (`Bearer <access token>`) used for
+  // all read operations. `clientId` is retained so elevated operations can
+  // acquire their own scope lazily via `ensureGraphToken` — the connect-time
+  // token only ever carries `BASELINE_SCOPES` (incremental consent).
+  constructor(
+    private readonly token: string,
+    private readonly clientId: string
+  ) {}
 
-  private async graphGet<T>(url: string): Promise<T> {
+  /**
+   * Acquires a bearer header for an elevated `scopes` set at call time. MSAL
+   * returns a cached/refreshed token silently once the account has consented
+   * to `scopes` (e.g. via a prior interactive step or admin consent).
+   * Throws {@link GraphConsentRequiredError} — never a raw MSAL error — when
+   * the scope hasn't been consented to yet, so callers get an actionable
+   * message instead of a crash.
+   */
+  private async elevatedAuthHeader(scopes: string[]): Promise<string> {
+    const token = await ensureGraphToken(this.clientId, scopes);
+    if (!token) {
+      throw new GraphConsentRequiredError(NEEDS_ELEVATION_MESSAGE);
+    }
+    return `Bearer ${token}`;
+  }
+
+  private async graphGet<T>(url: string, authHeader: string = this.token): Promise<T> {
     const response = await fetch(url, {
-      headers: { Authorization: this.token, "Content-Type": "application/json" },
+      headers: { Authorization: authHeader, "Content-Type": "application/json" },
     });
     if (!response.ok) {
       throw new Error(`Graph API error: ${response.statusText}`);
@@ -465,7 +502,8 @@ export class GraphAdapter implements MailboxAdapter {
       $top: "50",
     });
     const url = `${GRAPH_BASE}/me/calendarView?${params.toString()}`;
-    const data = await this.graphGet<{ value: GraphCalendarEvent[] }>(url);
+    const authHeader = await this.elevatedAuthHeader(FEATURE_SCOPES.calendarsRead);
+    const data = await this.graphGet<{ value: GraphCalendarEvent[] }>(url, authHeader);
     return data.value.map((e) => this.toCalendarEvent(e));
   }
 
@@ -486,10 +524,15 @@ export class GraphAdapter implements MailboxAdapter {
     return data.value.map((f) => ({ id: f.id, displayName: f.displayName }));
   }
 
-  private async graphWrite(url: string, method: "POST" | "PATCH", body: unknown): Promise<void> {
+  private async graphWrite(
+    url: string,
+    method: "POST" | "PATCH",
+    body: unknown,
+    authHeader: string
+  ): Promise<void> {
     const response = await fetch(url, {
       method,
-      headers: { Authorization: this.token, "Content-Type": "application/json" },
+      headers: { Authorization: authHeader, "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
     if (!response.ok) {
@@ -499,12 +542,14 @@ export class GraphAdapter implements MailboxAdapter {
 
   async moveEmail(itemId: string, folderId: string): Promise<void> {
     const url = `${GRAPH_BASE}/me/messages/${encodeURIComponent(itemId)}/move`;
-    await this.graphWrite(url, "POST", { destinationId: folderId });
+    const authHeader = await this.elevatedAuthHeader(FEATURE_SCOPES.mailReadWrite);
+    await this.graphWrite(url, "POST", { destinationId: folderId }, authHeader);
   }
 
   async applyCategories(itemId: string, categories: string[]): Promise<void> {
     const url = `${GRAPH_BASE}/me/messages/${encodeURIComponent(itemId)}`;
-    await this.graphWrite(url, "PATCH", { categories });
+    const authHeader = await this.elevatedAuthHeader(FEATURE_SCOPES.mailReadWrite);
+    await this.graphWrite(url, "PATCH", { categories }, authHeader);
   }
 }
 
@@ -579,7 +624,7 @@ export async function detectAdapter(settings: AddinSettings): Promise<MailboxAda
   const token = await getGraphTokenSilent(clientId);
   if (token) {
     debugLog("adapter", "graph");
-    return new GraphAdapter(`Bearer ${token}`);
+    return new GraphAdapter(`Bearer ${token}`, clientId);
   }
   debugLog("adapter", "unavailable (not signed in)");
   return new UnavailableMailboxAdapter();
@@ -588,13 +633,19 @@ export async function detectAdapter(settings: AddinSettings): Promise<MailboxAda
 /**
  * Interactive sign-in for Graph. Call ONLY from a user-gesture handler.
  * Returns a GraphAdapter on success, else UnavailableMailboxAdapter.
+ *
+ * Only requests {@link BASELINE_SCOPES} (Mail.Read, User.Read) — this is the
+ * incremental-consent connect flow: basic connect succeeds even when a
+ * tenant/app registration hasn't granted the elevated scopes (Mail.ReadWrite,
+ * Calendars.Read) that triage-move/categories and calendar grounding need.
+ * `GraphAdapter` acquires those elevated scopes lazily, at the point of use.
  */
 export async function connectGraphAdapter(settings: AddinSettings): Promise<MailboxAdapter> {
   const clientId = settings.graphClientId || GRAPH_CLIENT_ID;
   const token = await getGraphTokenInteractive(clientId);
   if (token) {
     debugLog("adapter", "graph (connected)");
-    return new GraphAdapter(`Bearer ${token}`);
+    return new GraphAdapter(`Bearer ${token}`, clientId);
   }
   debugLog("adapter", "unavailable (connect failed)");
   return new UnavailableMailboxAdapter();

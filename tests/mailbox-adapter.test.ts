@@ -10,15 +10,24 @@ import {
 import {
   getGraphTokenSilent,
   getGraphTokenInteractive,
+  ensureGraphToken,
   isNaaSupported,
+  FEATURE_SCOPES,
 } from "../src/taskpane/office-auth";
 import type { AddinSettings } from "../src/taskpane/settings";
 
-vi.mock("../src/taskpane/office-auth", () => ({
-  getGraphTokenSilent: vi.fn(),
-  getGraphTokenInteractive: vi.fn(),
-  isNaaSupported: vi.fn(() => true),
-}));
+vi.mock("../src/taskpane/office-auth", async () => {
+  const actual = await vi.importActual<typeof import("../src/taskpane/office-auth")>(
+    "../src/taskpane/office-auth"
+  );
+  return {
+    ...actual,
+    getGraphTokenSilent: vi.fn(),
+    getGraphTokenInteractive: vi.fn(),
+    ensureGraphToken: vi.fn(),
+    isNaaSupported: vi.fn(() => true),
+  };
+});
 
 // Mutable mock so tests can simulate a hardcoded GRAPH_CLIENT_ID default.
 const configMock = vi.hoisted(() => ({ GRAPH_CLIENT_ID: "" }));
@@ -312,6 +321,34 @@ describe("connectGraphAdapter", () => {
     const adapter = await connectGraphAdapter({ ...BASE_SETTINGS, graphClientId: "client-123" });
     expect(adapter.type).toBe("unavailable");
   });
+
+  it("ConnectGraphAdapter_WhenOnlyBaselineScopesGranted_StillConnectsSuccessfully", async () => {
+    // Regression test: earlier, GRAPH_SCOPES was widened to request
+    // Mail.ReadWrite/Calendars.Read at connect time, so a tenant that hadn't
+    // granted those scopes yet failed the whole popup consent and connect
+    // silently degraded to UnavailableMailboxAdapter. Connect must only ever
+    // request BASELINE_SCOPES — it must not request the interactive token
+    // with any elevated scope at all.
+    vi.mocked(getGraphTokenInteractive).mockResolvedValue("baseline-token-only");
+    const adapter = await connectGraphAdapter({ ...BASE_SETTINGS, graphClientId: "client-123" });
+    expect(adapter.type).toBe("graph");
+    expect(getGraphTokenInteractive).toHaveBeenCalledWith("client-123");
+    expect(getGraphTokenInteractive).not.toHaveBeenCalledWith(
+      "client-123",
+      expect.arrayContaining(["Mail.ReadWrite"])
+    );
+    expect(getGraphTokenInteractive).not.toHaveBeenCalledWith(
+      "client-123",
+      expect.arrayContaining(["Calendars.Read"])
+    );
+
+    // And an elevated operation on the resulting adapter requests its own
+    // scope on demand, separately from the connect-time token.
+    vi.mocked(ensureGraphToken).mockResolvedValue("elevated-token-123");
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ value: [] }) });
+    await (adapter as GraphAdapter).listCalendarEvents("2026-07-01", "2026-07-08");
+    expect(ensureGraphToken).toHaveBeenCalledWith("client-123", FEATURE_SCOPES.calendarsRead);
+  });
 });
 
 function makeGraphMessagesResponse(
@@ -338,11 +375,17 @@ function makeGraphMessagesResponse(
 
 describe("GraphAdapter", () => {
   const TOKEN = "Bearer graph-token-123";
+  const CLIENT_ID = "client-123";
   let adapter: GraphAdapter;
 
   beforeEach(() => {
     vi.clearAllMocks();
-    adapter = new GraphAdapter(TOKEN);
+    // Baseline connect-time token only ever carries BASELINE_SCOPES; elevated
+    // operations (calendar, move, categories) fetch their own scope lazily via
+    // ensureGraphToken. Default it to succeed so read-path tests below don't
+    // need per-test setup — scope-specific behavior is covered separately.
+    vi.mocked(ensureGraphToken).mockResolvedValue("elevated-token-123");
+    adapter = new GraphAdapter(TOKEN, CLIENT_ID);
   });
 
   it("GraphAdapter_Type_IsGraph", () => {
@@ -504,6 +547,21 @@ describe("GraphAdapter", () => {
     );
   });
 
+  it("ListCalendarEvents_RequestsCalendarsReadScopeOnDemand", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ value: [] }) });
+    await adapter.listCalendarEvents("2026-07-01", "2026-07-08");
+    expect(ensureGraphToken).toHaveBeenCalledWith(CLIENT_ID, FEATURE_SCOPES.calendarsRead);
+  });
+
+  it("ListCalendarEvents_WhenScopeNotYetConsented_ThrowsNeedsPermissionError", async () => {
+    vi.mocked(ensureGraphToken).mockResolvedValue(null);
+    global.fetch = vi.fn();
+    await expect(adapter.listCalendarEvents("2026-07-01", "2026-07-08")).rejects.toThrow(
+      /needs additional mailbox permission/i
+    );
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
   it("ListFolders_CallsMailFoldersEndpointAndReturnsFolders", async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
@@ -544,6 +602,21 @@ describe("GraphAdapter", () => {
     await expect(adapter.moveEmail("gm1", "folder1")).rejects.toThrow("Graph API error: Not Found");
   });
 
+  it("MoveEmail_RequestsMailReadWriteScopeOnDemand", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+    await adapter.moveEmail("gm1", "folder1");
+    expect(ensureGraphToken).toHaveBeenCalledWith(CLIENT_ID, FEATURE_SCOPES.mailReadWrite);
+  });
+
+  it("MoveEmail_WhenScopeNotYetConsented_ThrowsNeedsPermissionError", async () => {
+    vi.mocked(ensureGraphToken).mockResolvedValue(null);
+    global.fetch = vi.fn();
+    await expect(adapter.moveEmail("gm1", "folder1")).rejects.toThrow(
+      /needs additional mailbox permission/i
+    );
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
   it("ApplyCategories_PatchesMessageEndpointWithCategories", async () => {
     global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
 
@@ -563,6 +636,32 @@ describe("GraphAdapter", () => {
     await expect(adapter.applyCategories("gm1", ["Invoice"])).rejects.toThrow(
       "Graph API error: Bad Request"
     );
+  });
+
+  it("ApplyCategories_RequestsMailReadWriteScopeOnDemand", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+    await adapter.applyCategories("gm1", ["Invoice"]);
+    expect(ensureGraphToken).toHaveBeenCalledWith(CLIENT_ID, FEATURE_SCOPES.mailReadWrite);
+  });
+
+  it("ApplyCategories_WhenScopeNotYetConsented_ThrowsNeedsPermissionError", async () => {
+    vi.mocked(ensureGraphToken).mockResolvedValue(null);
+    global.fetch = vi.fn();
+    await expect(adapter.applyCategories("gm1", ["Invoice"])).rejects.toThrow(
+      /needs additional mailbox permission/i
+    );
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it("ListEmails_DoesNotRequestElevatedScope", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => makeGraphMessagesResponse([]),
+    });
+    await adapter.listEmails("today");
+    // Read-only operations stay on the baseline connect-time token — they
+    // never need to fetch an elevated scope.
+    expect(ensureGraphToken).not.toHaveBeenCalled();
   });
 });
 
