@@ -135,6 +135,32 @@ describe("RulesPanel", () => {
     await waitFor(() => expect(screen.queryByText("Vendor invoices")).toBeNull());
   });
 
+  it("RulesPanel_WithImposedOrgPolicy_UsesImposedBaseUrlOverStoredRoamingSetting", async () => {
+    vi.mocked(loadRules).mockReturnValue([RULE_A]);
+    const adapter = makeAdapter();
+    vi.mocked(runTriage).mockResolvedValue({ proposals: [], applied: [], cancelled: false, errors: [] });
+
+    // roamingSettings holds a user-stored endpoint (real settings module —
+    // this test file keeps loadSettings/resolveSettings as the actual
+    // implementation via importActual).
+    vi.mocked(Office.context.roamingSettings.get).mockImplementation((key: string) =>
+      key === "baseUrl" ? "https://stored.example/v1" : undefined
+    );
+
+    render(
+      <RulesPanel
+        adapter={adapter}
+        onClose={onClose}
+        policy={{ baseUrl: "https://imposed.example/v1" }}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^sort now$/i }));
+
+    await waitFor(() => expect(runTriage).toHaveBeenCalled());
+    const settingsArg = vi.mocked(runTriage).mock.calls[0][2] as { baseUrl: string };
+    expect(settingsArg.baseUrl).toBe("https://imposed.example/v1");
+  });
+
   it("RulesPanel_WhenSortNowClicked_RunsTriageInReviewModeAndShowsProposals", async () => {
     vi.mocked(loadRules).mockReturnValue([RULE_A]);
     const adapter = makeAdapter();

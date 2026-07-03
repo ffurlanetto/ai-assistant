@@ -15,12 +15,20 @@ import { loadRules, upsertRule, deleteRule, generateRuleId } from "../triage-rul
 import type { Rule } from "../triage-rules";
 import { runTriage, applyProposals } from "../triage";
 import type { TriageProposal, TriageError } from "../triage";
-import { loadSettings } from "../settings";
+import { resolveSettings } from "../settings";
 import type { MailboxAdapter } from "../mailbox-adapter";
+import type { OrgPolicy } from "../policy";
 
 export interface RulesPanelProps {
   adapter: MailboxAdapter | null;
   onClose: () => void;
+  /**
+   * Org policy loaded by `App` and threaded through `ChatPanel`. Resolved via
+   * `resolveSettings(policy)` before the "Sort now" triage call so an
+   * imposed/locked AI provider config wins over a stored user override — see
+   * CLAUDE.md B6/B7 and the governance (gap-5) plan.
+   */
+  policy?: OrgPolicy;
 }
 
 interface RuleFormState {
@@ -57,7 +65,7 @@ function describeAction(rule: Rule): string {
  * Apply, which routes through `applyProposals`'s confirmation dialog). See
  * docs/superpowers/plans/2026-07-02-gap-4-triage-auto-categorization.md.
  */
-export function RulesPanel({ adapter, onClose }: RulesPanelProps) {
+export function RulesPanel({ adapter, onClose, policy = {} }: RulesPanelProps) {
   const [rules, setRules] = useState<Rule[]>(() => loadRules());
   const [form, setForm] = useState<RuleFormState>(EMPTY_FORM);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -135,7 +143,7 @@ export function RulesPanel({ adapter, onClose }: RulesPanelProps) {
     setTriageErrors([]);
     setApplyFeedback(null);
     try {
-      const settings = loadSettings();
+      const settings = resolveSettings(policy);
       const items = await adapter.listEmails("unread");
       const result = await runTriage(items, rules, settings, adapter, { autoApply: false });
       setProposals(result.proposals);

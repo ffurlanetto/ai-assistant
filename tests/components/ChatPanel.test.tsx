@@ -23,22 +23,41 @@ vi.mock('../../src/taskpane/agent-loop', () => ({
   EMAIL_TOOLS: [],
 }));
 
-vi.mock('../../src/taskpane/settings', () => ({
-  loadSettings: vi.fn().mockReturnValue({
+vi.mock('../../src/taskpane/settings', () => {
+  const loadSettings = vi.fn().mockReturnValue({
     baseUrl: 'https://api.openai.com/v1',
     apiKey: 'sk-test',
     model: 'gpt-4o-mini',
-  }),
-  loadStyleProfile: vi.fn().mockReturnValue(null),
-  saveStyleProfile: vi.fn().mockResolvedValue(undefined),
-  isLoopbackBaseUrl: (url: string) => {
-    try {
-      return ['localhost', '127.0.0.1', '[::1]', '::1'].includes(new URL(url).hostname.toLowerCase());
-    } catch {
-      return false;
+  });
+  // Mirrors the real resolveSettings/applyPolicy resolution order (imposed
+  // policy field > stored/user setting) against whatever `loadSettings` is
+  // currently mocked to return, so tests can prove imposed policy values win
+  // on the live path without pulling in the real Office roamingSettings I/O.
+  const resolveSettings = vi.fn(
+    (policy: { baseUrl?: string; apiKey?: string; model?: string } = {}) => {
+      const settings = loadSettings();
+      return {
+        ...settings,
+        ...(policy.baseUrl !== undefined ? { baseUrl: policy.baseUrl } : {}),
+        ...(policy.apiKey !== undefined ? { apiKey: policy.apiKey } : {}),
+        ...(policy.model !== undefined ? { model: policy.model } : {}),
+      };
     }
-  },
-}));
+  );
+  return {
+    loadSettings,
+    resolveSettings,
+    loadStyleProfile: vi.fn().mockReturnValue(null),
+    saveStyleProfile: vi.fn().mockResolvedValue(undefined),
+    isLoopbackBaseUrl: (url: string) => {
+      try {
+        return ['localhost', '127.0.0.1', '[::1]', '::1'].includes(new URL(url).hostname.toLowerCase());
+      } catch {
+        return false;
+      }
+    },
+  };
+});
 
 import {
   getEmailContext,
@@ -46,7 +65,7 @@ import {
   removeItemChangedHandler,
 } from '../../src/taskpane/office-mail';
 import { runAgentLoop, distillStyleProfile } from '../../src/taskpane/agent-loop';
-import { loadSettings, loadStyleProfile, saveStyleProfile } from '../../src/taskpane/settings';
+import { loadSettings, resolveSettings, loadStyleProfile, saveStyleProfile } from '../../src/taskpane/settings';
 import { detectAdapter, connectGraphAdapter } from '../../src/taskpane/mailbox-adapter';
 
 function wrap(ui: React.ReactElement) {
@@ -95,6 +114,43 @@ describe('ChatPanel', () => {
 
     await waitFor(() => expect(screen.queryByText('Here is your answer.')).not.toBeNull());
     expect(screen.queryByText('Show me today emails')).not.toBeNull();
+  });
+
+  it('ChatPanel_WithImposedOrgPolicy_UsesImposedBaseUrlOverStoredSettingsOnLiveAiCall', async () => {
+    // roamingSettings holds a user-stored endpoint...
+    vi.mocked(loadSettings).mockReturnValue({
+      baseUrl: 'https://stored.example/v1',
+      apiKey: 'stored-key',
+      model: 'stored-model',
+      graphClientId: '',
+    });
+    // ...but the org imposes a different one via config.json. The live chat
+    // path must resolve through the policy, not the raw stored value.
+    wrap(
+      <ChatPanel
+        onSettings={onSettings}
+        policy={{ baseUrl: 'https://imposed.example/v1', model: 'imposed-model' }}
+      />
+    );
+    await waitFor(() => screen.queryByRole('textbox') !== null);
+
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Hello' } });
+    fireEvent.click(screen.getByRole('button', { name: /send/i }));
+
+    await waitFor(() => expect(runAgentLoop).toHaveBeenCalled());
+    expect(resolveSettings).toHaveBeenCalledWith({
+      baseUrl: 'https://imposed.example/v1',
+      model: 'imposed-model',
+    });
+    const settingsArg = vi.mocked(runAgentLoop).mock.calls[0][2] as {
+      baseUrl: string;
+      apiKey: string;
+      model: string;
+    };
+    expect(settingsArg.baseUrl).toBe('https://imposed.example/v1');
+    expect(settingsArg.model).toBe('imposed-model');
+    // Fields the policy doesn't touch still come from the stored setting.
+    expect(settingsArg.apiKey).toBe('stored-key');
   });
 
   it('ChatPanel_WhenClearButtonClicked_ResetsMessages', async () => {

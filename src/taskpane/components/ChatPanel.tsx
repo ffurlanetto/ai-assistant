@@ -21,13 +21,14 @@ import { RulesPanel } from "./RulesPanel";
 import { getEmailContext, addItemChangedHandler, removeItemChangedHandler } from "../office-mail";
 import { detectAdapter, connectGraphAdapter } from "../mailbox-adapter";
 import { runAgentLoop, buildSystemPrompt, distillStyleProfile } from "../agent-loop";
-import { loadSettings, isLoopbackBaseUrl, loadStyleProfile, saveStyleProfile } from "../settings";
+import { resolveSettings, isLoopbackBaseUrl, loadStyleProfile, saveStyleProfile } from "../settings";
 import { AiError } from "../ai-client";
 import { DEFAULT_APP_NAME } from "../config";
 import type { EmailContext } from "../office-mail";
 import type { MailboxAdapter } from "../mailbox-adapter";
 import type { Message } from "../ai-client";
 import type { StyleProfile } from "../settings";
+import type { OrgPolicy } from "../policy";
 
 const TONE_OPTIONS: Array<{ value: string; label: string }> = [
   { value: "neutral", label: "Neutral" },
@@ -45,6 +46,14 @@ interface ChatPanelProps {
   onSettings: () => void;
   /** Resolved via config.json's appName, defaulting to DEFAULT_APP_NAME (see policy.ts). */
   appName?: string;
+  /**
+   * Org policy loaded once by `App` (`loadPolicy`). Every live AI call point
+   * (chat, style distillation, triage) resolves effective settings via
+   * `resolveSettings(policy)` rather than reading `roamingSettings` directly,
+   * so an imposed/locked baseUrl, apiKey, or model always wins over a stored
+   * user override — see CLAUDE.md B6/B7 and the governance (gap-5) plan.
+   */
+  policy?: OrgPolicy;
 }
 
 interface DisplayMessage {
@@ -55,7 +64,7 @@ interface DisplayMessage {
   sources?: CitationSource[];
 }
 
-export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME }: ChatPanelProps) {
+export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} }: ChatPanelProps) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [displayMessages, setDisplayMessages] = useState<DisplayMessage[]>([]);
   const [input, setInput] = useState("");
@@ -76,7 +85,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME }: ChatPanelP
   const hasDraft = messages.some(m => m.role === "assistant");
 
   useEffect(() => {
-    void Promise.all([detectAdapter(loadSettings()), getEmailContext()]).then(([det, ctx]) => {
+    void Promise.all([detectAdapter(resolveSettings(policy)), getEmailContext()]).then(([det, ctx]) => {
       setAdapter(det);
       setEmailContext(ctx);
     });
@@ -95,7 +104,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME }: ChatPanelP
   async function handleSend(userText: string) {
     if (!userText.trim() || isLoading || !adapter) return;
 
-    const settings = loadSettings();
+    const settings = resolveSettings(policy);
     if (!settings.apiKey && !isLoopbackBaseUrl(settings.baseUrl)) {
       onSettings();
       return;
@@ -159,7 +168,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME }: ChatPanelP
     setConnecting(true);
     setConnectError(null);
     try {
-      const next = await connectGraphAdapter(loadSettings());
+      const next = await connectGraphAdapter(resolveSettings(policy));
       setAdapter(next);
       if (next.type !== "graph") {
         setConnectError("Connection failed. Please try again.");
@@ -185,7 +194,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME }: ChatPanelP
     setIsRemembering(true);
     setStyleFeedback(null);
     try {
-      const settings = loadSettings();
+      const settings = resolveSettings(policy);
       const distilled = await distillStyleProfile(messages, settings);
       await saveStyleProfile(distilled);
       setStyleProfile(distilled);
@@ -215,7 +224,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME }: ChatPanelP
   }
 
   if (showRules) {
-    return <RulesPanel adapter={adapter} onClose={() => setShowRules(false)} />;
+    return <RulesPanel adapter={adapter} onClose={() => setShowRules(false)} policy={policy} />;
   }
 
   return (
