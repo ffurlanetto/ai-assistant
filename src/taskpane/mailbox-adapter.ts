@@ -66,6 +66,20 @@ export interface MailFolder {
   displayName: string;
 }
 
+/** An Outlook category definition (a "label") from `masterCategories`. */
+export interface MasterCategory {
+  id: string;
+  displayName: string;
+  /** Preset colour name, e.g. `preset0`. `none` when no colour is assigned. */
+  color: string;
+}
+
+/** A Microsoft Purview retention label definition (org-level). */
+export interface RetentionLabel {
+  id: string;
+  displayName: string;
+}
+
 export interface MailboxAdapter {
   readonly type: "graph" | "officejs" | "unavailable";
   listEmails(filter: ListFilter, folder?: string): Promise<EmailSummary[]>;
@@ -80,6 +94,17 @@ export interface MailboxAdapter {
   createFolder(name: string, parentFolderId?: string): Promise<MailFolder>;
   deleteFolder(folderId: string): Promise<void>;
   deleteEmail(messageId: string): Promise<void>;
+  // Labels (== Outlook categories, managed via masterCategories). All
+  // non-destructive; none prompt for confirmation.
+  listLabels(): Promise<MasterCategory[]>;
+  createLabel(name: string, color?: string): Promise<MasterCategory>;
+  applyLabel(messageId: string, names: string[]): Promise<void>;
+  removeLabel(messageId: string, names: string[]): Promise<void>;
+  // Microsoft Purview retention labels. Read the org's label definitions and
+  // (best-effort) assign one to a message. Frequently unavailable per tenant —
+  // callers must degrade gracefully. See GraphAdapter for the API details.
+  listRetentionLabels(): Promise<RetentionLabel[]>;
+  applyRetentionLabel(messageId: string, label: string): Promise<void>;
 }
 
 // Read-only calendar grounding requires Graph (Exchange Online). EWS on-premises
@@ -103,6 +128,29 @@ const DELETE_EMAIL_REQUIRES_GRAPH_MESSAGE = "Deleting email requires Graph (Exch
 // no API to write categories on an arbitrary message by ID.
 const APPLY_CATEGORIES_CURRENT_ITEM_ONLY_MESSAGE =
   "Applying categories without Graph is only supported for the currently open email.";
+
+// Label management (masterCategories) and retention labels are Graph-only in
+// v1 — EWS has no equivalent wired up, so degrade with a clear message.
+const LABELS_REQUIRE_GRAPH_MESSAGE = "Managing labels requires Graph (Exchange Online).";
+const RETENTION_REQUIRES_GRAPH_MESSAGE =
+  "Managing retention labels requires Graph (Exchange Online).";
+
+// Surfaced when the Purview retention API or the per-item assignment isn't
+// usable for this account/tenant (permission not consented is handled
+// separately via GraphConsentRequiredError; this covers 403/404/not-supported
+// and the fact that there is no first-class delegated Graph endpoint to assign
+// a retention label to an individual mail item — see applyRetentionLabel).
+const RETENTION_UNAVAILABLE_MESSAGE =
+  "Retention labels aren't available for this account or tenant.";
+
+// Wraps a lower-level error as a user-readable "not available" error, preserving
+// the original as `cause` (A3) without relying on the Error(message, {cause})
+// constructor overload, which the project's TS lib target doesn't expose.
+function retentionUnavailable(cause: unknown): Error {
+  const error = new Error(RETENTION_UNAVAILABLE_MESSAGE);
+  (error as Error & { cause?: unknown }).cause = cause;
+  return error;
+}
 
 /**
  * Applies categories via Office.js `item.categories.addAsync`, which only
@@ -364,6 +412,30 @@ export class OfficeJsAdapter implements MailboxAdapter {
   async deleteEmail(): Promise<void> {
     throw new Error(DELETE_EMAIL_REQUIRES_GRAPH_MESSAGE);
   }
+
+  async listLabels(): Promise<MasterCategory[]> {
+    throw new Error(LABELS_REQUIRE_GRAPH_MESSAGE);
+  }
+
+  async createLabel(): Promise<MasterCategory> {
+    throw new Error(LABELS_REQUIRE_GRAPH_MESSAGE);
+  }
+
+  async applyLabel(): Promise<void> {
+    throw new Error(LABELS_REQUIRE_GRAPH_MESSAGE);
+  }
+
+  async removeLabel(): Promise<void> {
+    throw new Error(LABELS_REQUIRE_GRAPH_MESSAGE);
+  }
+
+  async listRetentionLabels(): Promise<RetentionLabel[]> {
+    throw new Error(RETENTION_REQUIRES_GRAPH_MESSAGE);
+  }
+
+  async applyRetentionLabel(): Promise<void> {
+    throw new Error(RETENTION_REQUIRES_GRAPH_MESSAGE);
+  }
 }
 
 // ─── GraphAdapter ─────────────────────────────────────────────────────────────
@@ -616,6 +688,142 @@ export class GraphAdapter implements MailboxAdapter {
     const authHeader = await this.elevatedAuthHeader(FEATURE_SCOPES.mailReadWrite);
     await this.graphWrite(url, "DELETE", undefined, authHeader);
   }
+
+  // ── Labels (Outlook categories via masterCategories) ──────────────────────
+  // GET/POST /me/outlook/masterCategories needs MailboxSettings.ReadWrite.
+  // apply/remove read+PATCH the message's `categories` array (Mail.ReadWrite).
+  // All non-destructive — never require confirmation (agent-loop.ts).
+
+  async listLabels(): Promise<MasterCategory[]> {
+    const url = `${GRAPH_BASE}/me/outlook/masterCategories`;
+    const authHeader = await this.elevatedAuthHeader(FEATURE_SCOPES.mailboxSettingsReadWrite);
+    const data = await this.graphGet<{ value: MasterCategory[] }>(url, authHeader);
+    return data.value.map((c) => ({ id: c.id, displayName: c.displayName, color: c.color }));
+  }
+
+  async createLabel(name: string, color: string = "preset0"): Promise<MasterCategory> {
+    const url = `${GRAPH_BASE}/me/outlook/masterCategories`;
+    const authHeader = await this.elevatedAuthHeader(FEATURE_SCOPES.mailboxSettingsReadWrite);
+    const data = await this.graphPostJson<MasterCategory>(
+      url,
+      { displayName: name, color },
+      authHeader
+    );
+    return { id: data.id, displayName: data.displayName, color: data.color };
+  }
+
+  // Reads the message's current categories so apply/remove are additive/subtractive
+  // rather than overwriting the whole array (which apply_categories does).
+  private async readMessageCategories(messageId: string, authHeader: string): Promise<string[]> {
+    const url = `${GRAPH_BASE}/me/messages/${encodeURIComponent(messageId)}?$select=categories`;
+    const msg = await this.graphGet<{ categories?: string[] }>(url, authHeader);
+    return msg.categories ?? [];
+  }
+
+  async applyLabel(messageId: string, names: string[]): Promise<void> {
+    const authHeader = await this.elevatedAuthHeader(FEATURE_SCOPES.mailReadWrite);
+    const current = await this.readMessageCategories(messageId, authHeader);
+    const merged = Array.from(new Set([...current, ...names]));
+    const url = `${GRAPH_BASE}/me/messages/${encodeURIComponent(messageId)}`;
+    await this.graphWrite(url, "PATCH", { categories: merged }, authHeader);
+  }
+
+  async removeLabel(messageId: string, names: string[]): Promise<void> {
+    const authHeader = await this.elevatedAuthHeader(FEATURE_SCOPES.mailReadWrite);
+    const current = await this.readMessageCategories(messageId, authHeader);
+    const toRemove = new Set(names);
+    const remaining = current.filter((c) => !toRemove.has(c));
+    const url = `${GRAPH_BASE}/me/messages/${encodeURIComponent(messageId)}`;
+    await this.graphWrite(url, "PATCH", { categories: remaining }, authHeader);
+  }
+
+  // ── Microsoft Purview retention labels ────────────────────────────────────
+  //
+  // RESEARCH FINDINGS (Microsoft Learn, verified 2026-07):
+  //
+  // • listRetentionLabels — `GET /security/labels/retentionLabels`
+  //   (namespace microsoft.graph.security). Delegated permission:
+  //   RecordsManagement.Read.All (least) or RecordsManagement.ReadWrite.All.
+  //   Returns the org's retention label DEFINITIONS. This is real and works
+  //   when the scope is consented.
+  //
+  // • applyRetentionLabel — THERE IS NO first-class delegated Graph endpoint to
+  //   assign a Purview retention label to an individual Outlook mail item. The
+  //   `driveItem: setRetentionLabel` action exists ONLY for SharePoint/OneDrive
+  //   files & folders (driveItem), not for `message`. In the Outlook UI this is
+  //   the "Assign Policy" command, which is backed at the MAPI layer by the
+  //   PolicyTag/ComplianceTag property (the retention label GUID). The only
+  //   technical route from Graph is writing that MAPI property via the message's
+  //   singleValueExtendedProperties (PolicyTag = Binary 0x3019, value = the label
+  //   GUID as a .NET byte array). Exchange Online commonly REJECTS client-written
+  //   policy/compliance tags (server-controlled), so this is best-effort and is
+  //   expected to fail (400/403) in most tenants — we translate every failure
+  //   into a clear, non-crashing "not available" message.
+
+  async listRetentionLabels(): Promise<RetentionLabel[]> {
+    const authHeader = await this.elevatedAuthHeader(FEATURE_SCOPES.recordsManagementReadWriteAll);
+    try {
+      const url = `${GRAPH_BASE}/security/labels/retentionLabels`;
+      const data = await this.graphGet<{ value: RetentionLabel[] }>(url, authHeader);
+      return data.value.map((l) => ({ id: l.id, displayName: l.displayName }));
+    } catch (error) {
+      // 403/404/not-supported → surface a clear, actionable message rather than
+      // a raw protocol error. Consent errors are thrown before this try block.
+      throw retentionUnavailable(error);
+    }
+  }
+
+  async applyRetentionLabel(messageId: string, label: string): Promise<void> {
+    const authHeader = await this.elevatedAuthHeader(FEATURE_SCOPES.recordsManagementReadWriteAll);
+    const url = `${GRAPH_BASE}/me/messages/${encodeURIComponent(messageId)}`;
+    // Best-effort MAPI PolicyTag write (see research note above). `label` is the
+    // retention label GUID from listRetentionLabels.
+    const body = {
+      singleValueExtendedProperties: [{ id: "Binary 0x3019", value: guidToPolicyTagBase64(label) }],
+    };
+    try {
+      await this.graphWrite(url, "PATCH", body, authHeader);
+    } catch (error) {
+      throw retentionUnavailable(error);
+    }
+  }
+}
+
+/**
+ * Converts a retention label GUID to the base64 of its .NET `Guid.ToByteArray()`
+ * byte layout (first three groups little-endian, final eight bytes big-endian),
+ * as required for the MAPI PolicyTag binary extended property. Throws when the
+ * input isn't a GUID so a blank/garbage id never reaches Graph.
+ */
+export function guidToPolicyTagBase64(guid: string): string {
+  const hex = guid.replace(/[{}-]/g, "");
+  if (!/^[0-9a-fA-F]{32}$/.test(hex)) {
+    throw new Error("Retention label id must be a GUID.");
+  }
+  const b = (hex.match(/.{2}/g) as string[]).map((h) => parseInt(h, 16));
+  const bytes = [
+    b[3],
+    b[2],
+    b[1],
+    b[0], // data1 (LE)
+    b[5],
+    b[4], // data2 (LE)
+    b[7],
+    b[6], // data3 (LE)
+    b[8],
+    b[9],
+    b[10],
+    b[11],
+    b[12],
+    b[13],
+    b[14],
+    b[15], // data4 (BE)
+  ];
+  let binary = "";
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+  return btoa(binary);
 }
 
 // ─── UnavailableMailboxAdapter ────────────────────────────────────────────────
@@ -671,6 +879,30 @@ export class UnavailableMailboxAdapter implements MailboxAdapter {
   }
 
   async deleteEmail(): Promise<void> {
+    throw new Error(CONNECT_ACCOUNT_MESSAGE);
+  }
+
+  async listLabels(): Promise<MasterCategory[]> {
+    throw new Error(CONNECT_ACCOUNT_MESSAGE);
+  }
+
+  async createLabel(): Promise<MasterCategory> {
+    throw new Error(CONNECT_ACCOUNT_MESSAGE);
+  }
+
+  async applyLabel(): Promise<void> {
+    throw new Error(CONNECT_ACCOUNT_MESSAGE);
+  }
+
+  async removeLabel(): Promise<void> {
+    throw new Error(CONNECT_ACCOUNT_MESSAGE);
+  }
+
+  async listRetentionLabels(): Promise<RetentionLabel[]> {
+    throw new Error(CONNECT_ACCOUNT_MESSAGE);
+  }
+
+  async applyRetentionLabel(): Promise<void> {
     throw new Error(CONNECT_ACCOUNT_MESSAGE);
   }
 }

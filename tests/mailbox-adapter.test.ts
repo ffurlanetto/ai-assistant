@@ -272,6 +272,30 @@ describe("OfficeJsAdapter", () => {
       expect.any(Function)
     );
   });
+
+  it("ListLabels_ThrowsGraphRequiredMessage", async () => {
+    await expect(adapter.listLabels()).rejects.toThrow(/requires Graph/i);
+  });
+
+  it("CreateLabel_ThrowsGraphRequiredMessage", async () => {
+    await expect(adapter.createLabel("Finance")).rejects.toThrow(/requires Graph/i);
+  });
+
+  it("ApplyLabel_ThrowsGraphRequiredMessage", async () => {
+    await expect(adapter.applyLabel("msg1", ["Invoice"])).rejects.toThrow(/requires Graph/i);
+  });
+
+  it("RemoveLabel_ThrowsGraphRequiredMessage", async () => {
+    await expect(adapter.removeLabel("msg1", ["Invoice"])).rejects.toThrow(/requires Graph/i);
+  });
+
+  it("ListRetentionLabels_ThrowsGraphRequiredMessage", async () => {
+    await expect(adapter.listRetentionLabels()).rejects.toThrow(/requires Graph/i);
+  });
+
+  it("ApplyRetentionLabel_ThrowsGraphRequiredMessage", async () => {
+    await expect(adapter.applyRetentionLabel("msg1", "ret1")).rejects.toThrow(/requires Graph/i);
+  });
 });
 
 describe("detectAdapter", () => {
@@ -796,6 +820,192 @@ describe("GraphAdapter", () => {
     );
     expect(global.fetch).not.toHaveBeenCalled();
   });
+
+  // ── Labels (masterCategories) ──────────────────────────────────────────────
+
+  it("ListLabels_CallsMasterCategoriesEndpointAndReturnsLabels", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        value: [
+          { id: "cat1", displayName: "Invoice", color: "preset0" },
+          { id: "cat2", displayName: "Finance", color: "preset1" },
+        ],
+      }),
+    });
+
+    const labels = await adapter.listLabels();
+
+    expect(labels).toEqual([
+      { id: "cat1", displayName: "Invoice", color: "preset0" },
+      { id: "cat2", displayName: "Finance", color: "preset1" },
+    ]);
+    const url = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
+    expect(url).toContain("/me/outlook/masterCategories");
+  });
+
+  it("ListLabels_RequestsMailboxSettingsReadWriteScopeOnDemand", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ value: [] }) });
+    await adapter.listLabels();
+    expect(ensureGraphToken).toHaveBeenCalledWith(CLIENT_ID, FEATURE_SCOPES.mailboxSettingsReadWrite);
+  });
+
+  it("ListLabels_WhenScopeNotYetConsented_ThrowsNeedsPermissionError", async () => {
+    vi.mocked(ensureGraphToken).mockResolvedValue(null);
+    global.fetch = vi.fn();
+    await expect(adapter.listLabels()).rejects.toThrow(/needs additional mailbox permission/i);
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it("CreateLabel_PostsDisplayNameAndDefaultColor", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ id: "cat9", displayName: "Projects", color: "preset0" }),
+    });
+
+    const label = await adapter.createLabel("Projects");
+
+    expect(label).toEqual({ id: "cat9", displayName: "Projects", color: "preset0" });
+    const [url, init] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0] as [
+      string,
+      { method: string; body: string },
+    ];
+    expect(url).toContain("/me/outlook/masterCategories");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body)).toEqual({ displayName: "Projects", color: "preset0" });
+  });
+
+  it("CreateLabel_WithColor_PostsGivenColor", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ id: "cat9", displayName: "Projects", color: "preset5" }),
+    });
+
+    await adapter.createLabel("Projects", "preset5");
+
+    const [, init] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0] as [
+      string,
+      { body: string },
+    ];
+    expect(JSON.parse(init.body)).toEqual({ displayName: "Projects", color: "preset5" });
+  });
+
+  it("ApplyLabel_MergesWithExistingCategoriesAndPatches", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ categories: ["Existing"] }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({}) });
+    global.fetch = fetchMock;
+
+    await adapter.applyLabel("msg1", ["Invoice"]);
+
+    const [getUrl] = fetchMock.mock.calls[0] as [string];
+    expect(getUrl).toContain("/me/messages/msg1");
+    expect(getUrl).toContain("categories");
+    const [patchUrl, patchInit] = fetchMock.mock.calls[1] as [string, { method: string; body: string }];
+    expect(patchUrl).toContain("/me/messages/msg1");
+    expect(patchInit.method).toBe("PATCH");
+    expect(JSON.parse(patchInit.body)).toEqual({ categories: ["Existing", "Invoice"] });
+  });
+
+  it("ApplyLabel_RequestsMailReadWriteScopeOnDemand", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ categories: [] }) });
+    await adapter.applyLabel("msg1", ["Invoice"]);
+    expect(ensureGraphToken).toHaveBeenCalledWith(CLIENT_ID, FEATURE_SCOPES.mailReadWrite);
+  });
+
+  it("RemoveLabel_SubtractsFromExistingCategoriesAndPatches", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ categories: ["Invoice", "Finance", "Keep"] }),
+      })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({}) });
+    global.fetch = fetchMock;
+
+    await adapter.removeLabel("msg1", ["Invoice", "Finance"]);
+
+    const [patchUrl, patchInit] = fetchMock.mock.calls[1] as [string, { method: string; body: string }];
+    expect(patchUrl).toContain("/me/messages/msg1");
+    expect(patchInit.method).toBe("PATCH");
+    expect(JSON.parse(patchInit.body)).toEqual({ categories: ["Keep"] });
+  });
+
+  // ── Retention labels (Purview) ─────────────────────────────────────────────
+
+  it("ListRetentionLabels_CallsSecurityEndpointAndReturnsLabels", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        value: [
+          { id: "ret1", displayName: "Keep 7 years", extra: "ignored" },
+          { id: "ret2", displayName: "Delete after 1 year" },
+        ],
+      }),
+    });
+
+    const labels = await adapter.listRetentionLabels();
+
+    expect(labels).toEqual([
+      { id: "ret1", displayName: "Keep 7 years" },
+      { id: "ret2", displayName: "Delete after 1 year" },
+    ]);
+    const url = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
+    expect(url).toContain("/security/labels/retentionLabels");
+  });
+
+  it("ListRetentionLabels_RequestsRecordsManagementScopeOnDemand", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ value: [] }) });
+    await adapter.listRetentionLabels();
+    expect(ensureGraphToken).toHaveBeenCalledWith(
+      CLIENT_ID,
+      FEATURE_SCOPES.recordsManagementReadWriteAll
+    );
+  });
+
+  it("ListRetentionLabels_WhenScopeNotYetConsented_ThrowsNeedsPermissionError", async () => {
+    vi.mocked(ensureGraphToken).mockResolvedValue(null);
+    global.fetch = vi.fn();
+    await expect(adapter.listRetentionLabels()).rejects.toThrow(
+      /needs additional mailbox permission/i
+    );
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it("ListRetentionLabels_WhenGraphReturnsForbidden_ThrowsNotAvailableMessage", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 403, statusText: "Forbidden" });
+    await expect(adapter.listRetentionLabels()).rejects.toThrow(/aren't available/i);
+  });
+
+  it("ApplyRetentionLabel_PatchesMessageWithPolicyTagExtendedProperty", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+
+    // Valid GUID label id (from listRetentionLabels).
+    await adapter.applyRetentionLabel("msg1", "00112233-4455-6677-8899-aabbccddeeff");
+
+    const [url, init] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0] as [
+      string,
+      { method: string; body: string },
+    ];
+    expect(url).toContain("/me/messages/msg1");
+    expect(init.method).toBe("PATCH");
+    const body = JSON.parse(init.body);
+    expect(body.singleValueExtendedProperties[0].id).toBe("Binary 0x3019");
+    expect(typeof body.singleValueExtendedProperties[0].value).toBe("string");
+  });
+
+  it("ApplyRetentionLabel_WhenGraphRejects_ThrowsNotAvailableMessage", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 400, statusText: "Bad Request" });
+    await expect(
+      adapter.applyRetentionLabel("msg1", "00112233-4455-6677-8899-aabbccddeeff")
+    ).rejects.toThrow(/aren't available/i);
+  });
+
+  it("ApplyRetentionLabel_WithNonGuidLabel_ThrowsGuidError", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+    await expect(adapter.applyRetentionLabel("msg1", "not-a-guid")).rejects.toThrow(/GUID/i);
+  });
 });
 
 describe("UnavailableMailboxAdapter", () => {
@@ -867,5 +1077,26 @@ describe("UnavailableMailboxAdapter", () => {
     const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: "client-123" });
     await adapter.applyCategories("msg1", ["Invoice"]);
     expect(Office.context.mailbox.item.categories.addAsync).toHaveBeenCalled();
+  });
+
+  it("ListLabels_WhenAccountNotConnected_ThrowsConnectMessage", async () => {
+    vi.mocked(isNaaSupported).mockReturnValue(true);
+    vi.mocked(getGraphTokenSilent).mockResolvedValue(null);
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: "client-123" });
+    await expect(adapter.listLabels()).rejects.toThrow(/connect/i);
+  });
+
+  it("ListRetentionLabels_WhenAccountNotConnected_ThrowsConnectMessage", async () => {
+    vi.mocked(isNaaSupported).mockReturnValue(true);
+    vi.mocked(getGraphTokenSilent).mockResolvedValue(null);
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: "client-123" });
+    await expect(adapter.listRetentionLabels()).rejects.toThrow(/connect/i);
+  });
+
+  it("ApplyRetentionLabel_WhenAccountNotConnected_ThrowsConnectMessage", async () => {
+    vi.mocked(isNaaSupported).mockReturnValue(true);
+    vi.mocked(getGraphTokenSilent).mockResolvedValue(null);
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: "client-123" });
+    await expect(adapter.applyRetentionLabel("msg1", "ret1")).rejects.toThrow(/connect/i);
   });
 });

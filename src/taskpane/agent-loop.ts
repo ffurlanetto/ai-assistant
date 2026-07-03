@@ -8,6 +8,7 @@ import { listAttachments, readAttachmentText } from "./office-mail";
 import type { Rule } from "./triage-rules";
 import { loadRules, upsertRule, deleteRule, generateRuleId } from "./triage-rules";
 import { confirmBatchAction } from "./triage";
+import { GraphConsentRequiredError } from "./office-auth";
 import { debugLog } from "./debug";
 
 /** Validates an AI-supplied string argument is present and non-blank, per CLAUDE.md A3
@@ -345,6 +346,113 @@ export const EMAIL_TOOLS: ToolDefinition[] = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "list_labels",
+      description:
+        "List the mailbox's labels (Outlook categories, from masterCategories): id, display name, " +
+        "and colour. NON-destructive. Requires Graph (Exchange Online) mailbox access.",
+      parameters: {
+        type: "object",
+        properties: {},
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "create_label",
+      description:
+        "Create a new label (Outlook category). NON-destructive — does not require confirmation. " +
+        "Requires Graph (Exchange Online) mailbox access.",
+      parameters: {
+        type: "object",
+        properties: {
+          name: { type: "string", description: "Display name for the new label" },
+          color: {
+            type: "string",
+            description:
+              "Optional preset colour name (preset0–preset24, e.g. 'preset0'). Omit for the default.",
+          },
+        },
+        required: ["name"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "apply_label",
+      description:
+        "Add one or more labels (categories) to an email, keeping any labels it already has. " +
+        "NON-destructive — does not require confirmation. Requires Graph (Exchange Online) access.",
+      parameters: {
+        type: "object",
+        properties: {
+          item_id: { type: "string", description: "Email item ID to label" },
+          names: {
+            type: "string",
+            description: "Comma-separated label names to add, e.g. 'Invoice, Finance'",
+          },
+        },
+        required: ["item_id", "names"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "remove_label",
+      description:
+        "Remove one or more labels (categories) from an email, leaving its other labels intact. " +
+        "NON-destructive — does not require confirmation. Requires Graph (Exchange Online) access.",
+      parameters: {
+        type: "object",
+        properties: {
+          item_id: { type: "string", description: "Email item ID to remove labels from" },
+          names: { type: "string", description: "Comma-separated label names to remove" },
+        },
+        required: ["item_id", "names"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "list_retention_labels",
+      description:
+        "List the organization's Microsoft Purview retention labels (id and display name). " +
+        "NON-destructive. Requires Graph plus records-management permission; frequently " +
+        "unavailable per tenant — if so, a clear message is returned instead of results.",
+      parameters: {
+        type: "object",
+        properties: {},
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "apply_retention_label",
+      description:
+        "Assign a Purview retention label (by its id from list_retention_labels) to an email. " +
+        "NON-destructive — does not require confirmation. Assigning retention labels to individual " +
+        "mail items is not supported by delegated Graph in most tenants; if unavailable, a clear " +
+        "message is returned instead of crashing.",
+      parameters: {
+        type: "object",
+        properties: {
+          item_id: { type: "string", description: "Email item ID to label" },
+          label: {
+            type: "string",
+            description: "Retention label id (GUID) from list_retention_labels",
+          },
+        },
+        required: ["item_id", "label"],
+      },
+    },
+  },
 ];
 
 const TOOL_STATUS_LABELS: Record<string, string> = {
@@ -365,6 +473,12 @@ const TOOL_STATUS_LABELS: Record<string, string> = {
   list_rules: "Listing triage rules…",
   upsert_rule: "Saving triage rule…",
   delete_rule: "Deleting triage rule…",
+  list_labels: "Listing labels…",
+  create_label: "Creating label…",
+  apply_label: "Applying label…",
+  remove_label: "Removing label…",
+  list_retention_labels: "Listing retention labels…",
+  apply_retention_label: "Applying retention label…",
 };
 
 const MAX_ITERATIONS = 6;
@@ -426,6 +540,13 @@ Folder and email management: use create_folder to create a new mail folder (non-
 confirmation needed). Use delete_folder and delete_email to remove a folder or email — both move the
 item to Deleted Items (recoverable, not permanent) and are DESTRUCTIVE: they always prompt the user
 to confirm before anything is deleted, and return a cancellation message if declined.
+
+Labels and retention: use list_labels/create_label to view and create labels (Outlook categories),
+and apply_label/remove_label to add or remove labels on a specific email — all non-destructive, no
+confirmation. Use list_retention_labels and apply_retention_label for Microsoft Purview retention
+labels (call apply_retention_label with the label id from list_retention_labels). Retention labels
+are frequently unavailable per tenant; if a tool returns an "aren't available" message, relay that
+plainly to the user instead of retrying.
 
 Mailbox access level: ${accessDescription}
 
@@ -557,10 +678,56 @@ async function executeTool(
         const rules = await deleteRule(args.id as string);
         return JSON.stringify(rules);
       }
+      case "list_labels": {
+        const labels = await adapter.listLabels();
+        return JSON.stringify(labels);
+      }
+      case "create_label": {
+        const name = requireNonBlankString(args.name, "name");
+        const color =
+          typeof args.color === "string" && args.color.trim() ? args.color.trim() : undefined;
+        const label = await adapter.createLabel(name, color);
+        return JSON.stringify(label);
+      }
+      case "apply_label": {
+        const itemId = requireNonBlankString(args.item_id, "item_id");
+        const names = parseCategoriesArg(args.names);
+        if (names.length === 0) {
+          throw new Error("Missing or blank required argument: names");
+        }
+        await adapter.applyLabel(itemId, names);
+        return `Label(s) applied successfully: ${names.join(", ")}.`;
+      }
+      case "remove_label": {
+        const itemId = requireNonBlankString(args.item_id, "item_id");
+        const names = parseCategoriesArg(args.names);
+        if (names.length === 0) {
+          throw new Error("Missing or blank required argument: names");
+        }
+        await adapter.removeLabel(itemId, names);
+        return `Label(s) removed successfully: ${names.join(", ")}.`;
+      }
+      case "list_retention_labels": {
+        const labels = await adapter.listRetentionLabels();
+        return JSON.stringify(labels);
+      }
+      case "apply_retention_label": {
+        const itemId = requireNonBlankString(args.item_id, "item_id");
+        const label = requireNonBlankString(args.label, "label");
+        await adapter.applyRetentionLabel(itemId, label);
+        return "Retention label applied successfully.";
+      }
       default:
         return `Unknown tool: ${name}`;
     }
   } catch (error) {
+    // A missing elevated-scope consent is actionable in the UI: propagate it so
+    // ChatPanel can surface a "grant permission" affordance, rather than burying
+    // it in a tool-result string the model would just narrate back.
+    if (error instanceof GraphConsentRequiredError) {
+      debugLog("tool:consent-required", { name });
+      throw error;
+    }
     debugLog("tool:error", { name, error: error instanceof Error ? error.message : String(error) });
     return `Tool error: ${error instanceof Error ? error.message : String(error)}`;
   }

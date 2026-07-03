@@ -9,6 +9,7 @@ import type { Message, AddinSettings } from "../src/taskpane/ai-client";
 import type { MailboxAdapter, EmailSummary } from "../src/taskpane/mailbox-adapter";
 import type { EmailContext } from "../src/taskpane/office-mail";
 import type { StyleProfile } from "../src/taskpane/settings";
+import { GraphConsentRequiredError } from "../src/taskpane/office-auth";
 
 vi.mock("../src/taskpane/ai-client", () => ({
   sendChat: vi.fn(),
@@ -76,6 +77,18 @@ function makeMockAdapter(overrides: Partial<MailboxAdapter> = {}): MailboxAdapte
     createFolder: vi.fn().mockResolvedValue({ id: "new-folder-1", displayName: "Projects" }),
     deleteFolder: vi.fn().mockResolvedValue(undefined),
     deleteEmail: vi.fn().mockResolvedValue(undefined),
+    listLabels: vi
+      .fn()
+      .mockResolvedValue([{ id: "cat1", displayName: "Invoice", color: "preset0" }]),
+    createLabel: vi
+      .fn()
+      .mockResolvedValue({ id: "cat2", displayName: "Finance", color: "preset1" }),
+    applyLabel: vi.fn().mockResolvedValue(undefined),
+    removeLabel: vi.fn().mockResolvedValue(undefined),
+    listRetentionLabels: vi
+      .fn()
+      .mockResolvedValue([{ id: "ret1", displayName: "Keep 7 years" }]),
+    applyRetentionLabel: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   };
 }
@@ -142,8 +155,8 @@ describe("buildSystemPrompt", () => {
 });
 
 describe("EMAIL_TOOLS", () => {
-  it("EmailTools_ContainsSeventeenTools", () => {
-    expect(EMAIL_TOOLS).toHaveLength(17);
+  it("EmailTools_ContainsTwentyThreeTools", () => {
+    expect(EMAIL_TOOLS).toHaveLength(23);
     const names = EMAIL_TOOLS.map((t) => t.function.name);
     expect(names).toContain("list_emails");
     expect(names).toContain("search_emails");
@@ -162,6 +175,12 @@ describe("EMAIL_TOOLS", () => {
     expect(names).toContain("create_folder");
     expect(names).toContain("delete_folder");
     expect(names).toContain("delete_email");
+    expect(names).toContain("list_labels");
+    expect(names).toContain("create_label");
+    expect(names).toContain("apply_label");
+    expect(names).toContain("remove_label");
+    expect(names).toContain("list_retention_labels");
+    expect(names).toContain("apply_retention_label");
   });
 });
 
@@ -752,6 +771,228 @@ describe("runAgentLoop", () => {
       const secondCallMessages = vi.mocked(sendChat).mock.calls[1][0] as Message[];
       const toolResult = secondCallMessages.find((m) => m.role === "tool");
       expect(toolResult?.content).toContain("Tool error");
+    });
+
+    it("RunAgentLoop_WhenLlmCallsListLabels_ReturnsLabelsWithoutConfirmation", async () => {
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            { id: "call_ll1", type: "function", function: { name: "list_labels", arguments: "{}" } },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "You have 1 label.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(adapter.listLabels).toHaveBeenCalled();
+      expect(confirmBatchAction).not.toHaveBeenCalled();
+      const secondCallMessages = vi.mocked(sendChat).mock.calls[1][0] as Message[];
+      expect(secondCallMessages.find((m) => m.role === "tool")?.content).toContain("Invoice");
+    });
+
+    it("RunAgentLoop_WhenLlmCallsCreateLabel_CreatesWithoutConfirmation", async () => {
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_cl1",
+              type: "function",
+              function: {
+                name: "create_label",
+                arguments: '{"name":"Finance","color":"preset1"}',
+              },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Created.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(adapter.createLabel).toHaveBeenCalledWith("Finance", "preset1");
+      expect(confirmBatchAction).not.toHaveBeenCalled();
+    });
+
+    it("RunAgentLoop_WhenLlmCallsCreateLabelWithoutColor_PassesUndefinedColor", async () => {
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_cl2",
+              type: "function",
+              function: { name: "create_label", arguments: '{"name":"Finance"}' },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Created.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(adapter.createLabel).toHaveBeenCalledWith("Finance", undefined);
+    });
+
+    it("RunAgentLoop_WhenLlmCallsApplyLabel_AppliesWithoutConfirmation", async () => {
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_al1",
+              type: "function",
+              function: {
+                name: "apply_label",
+                arguments: '{"item_id":"msg1","names":"Invoice, Finance"}',
+              },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Applied.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(adapter.applyLabel).toHaveBeenCalledWith("msg1", ["Invoice", "Finance"]);
+      expect(confirmBatchAction).not.toHaveBeenCalled();
+    });
+
+    it("RunAgentLoop_WhenLlmCallsRemoveLabel_RemovesWithoutConfirmation", async () => {
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_rl1",
+              type: "function",
+              function: { name: "remove_label", arguments: '{"item_id":"msg1","names":"Invoice"}' },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Removed.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(adapter.removeLabel).toHaveBeenCalledWith("msg1", ["Invoice"]);
+      expect(confirmBatchAction).not.toHaveBeenCalled();
+    });
+
+    it("RunAgentLoop_WhenLlmCallsApplyLabelWithBlankItemId_ReturnsErrorWithoutCallingAdapter", async () => {
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_al2",
+              type: "function",
+              function: { name: "apply_label", arguments: '{"item_id":"","names":"Invoice"}' },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Could not apply label.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(adapter.applyLabel).not.toHaveBeenCalled();
+      const secondCallMessages = vi.mocked(sendChat).mock.calls[1][0] as Message[];
+      expect(secondCallMessages.find((m) => m.role === "tool")?.content).toContain("Tool error");
+    });
+
+    it("RunAgentLoop_WhenLlmCallsListRetentionLabels_ReturnsLabels", async () => {
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_lrl1",
+              type: "function",
+              function: { name: "list_retention_labels", arguments: "{}" },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "One retention label.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(adapter.listRetentionLabels).toHaveBeenCalled();
+      const secondCallMessages = vi.mocked(sendChat).mock.calls[1][0] as Message[];
+      expect(secondCallMessages.find((m) => m.role === "tool")?.content).toContain("Keep 7 years");
+    });
+
+    it("RunAgentLoop_WhenLlmCallsApplyRetentionLabel_AppliesWithoutConfirmation", async () => {
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_arl1",
+              type: "function",
+              function: {
+                name: "apply_retention_label",
+                arguments: '{"item_id":"msg1","label":"ret1"}',
+              },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Applied.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(adapter.applyRetentionLabel).toHaveBeenCalledWith("msg1", "ret1");
+      expect(confirmBatchAction).not.toHaveBeenCalled();
+    });
+
+    it("RunAgentLoop_WhenRetentionLabelUnavailable_ReturnsMessageWithoutCrashing", async () => {
+      const adapter = makeMockAdapter({
+        applyRetentionLabel: vi
+          .fn()
+          .mockRejectedValue(new Error("Retention labels aren't available for this account or tenant.")),
+      });
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_arl2",
+              type: "function",
+              function: {
+                name: "apply_retention_label",
+                arguments: '{"item_id":"msg1","label":"ret1"}',
+              },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Not available.", tool_calls: null });
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      const secondCallMessages = vi.mocked(sendChat).mock.calls[1][0] as Message[];
+      expect(secondCallMessages.find((m) => m.role === "tool")?.content).toMatch(
+        /aren't available/i
+      );
+    });
+
+    it("RunAgentLoop_WhenToolThrowsConsentRequired_PropagatesError", async () => {
+      const adapter = makeMockAdapter({
+        listLabels: vi.fn().mockRejectedValue(new GraphConsentRequiredError("needs consent")),
+      });
+      vi.mocked(sendChat).mockResolvedValueOnce({
+        content: null,
+        tool_calls: [
+          { id: "call_c1", type: "function", function: { name: "list_labels", arguments: "{}" } },
+        ],
+      });
+
+      await expect(runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus)).rejects.toBeInstanceOf(
+        GraphConsentRequiredError
+      );
     });
 
     it("RunAgentLoop_WhenLlmCallsListRules_ReturnsStoredRules", async () => {
