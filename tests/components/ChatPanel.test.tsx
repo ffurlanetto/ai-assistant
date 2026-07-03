@@ -15,6 +15,8 @@ vi.mock('../../src/taskpane/mailbox-adapter', () => ({
   detectAdapter: vi.fn().mockResolvedValue({ type: 'officejs' }),
   connectGraphAdapter: vi.fn(),
   elevateGraphAdapter: vi.fn(),
+  reconnectGraphAdapter: vi.fn().mockResolvedValue({ type: 'graph' }),
+  getConnectedAccountName: vi.fn().mockResolvedValue('user@corp.com'),
   isGraphConsentError: vi.fn(() => false),
   getConsentScopes: vi.fn(() => []),
 }));
@@ -73,6 +75,8 @@ import {
   detectAdapter,
   connectGraphAdapter,
   elevateGraphAdapter,
+  reconnectGraphAdapter,
+  getConnectedAccountName,
   isGraphConsentError,
   getConsentScopes,
 } from '../../src/taskpane/mailbox-adapter';
@@ -473,5 +477,51 @@ describe('ChatPanel', () => {
       await waitFor(() => expect(screen.queryByText('Here is the shorter draft.')).not.toBeNull());
       expect(runAgentLoop).toHaveBeenCalledTimes(2);
     });
+  });
+});
+
+describe('ChatPanel account menu', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getEmailContext).mockResolvedValue(null);
+    vi.mocked(detectAdapter).mockResolvedValue({ type: 'graph' } as never);
+    vi.mocked(reconnectGraphAdapter).mockResolvedValue({ type: 'graph' } as never);
+    vi.mocked(getConnectedAccountName).mockResolvedValue('user@corp.com');
+    vi.mocked(loadStyleProfile).mockReturnValue(null);
+  });
+
+  it('ChatPanel_WhenConnected_BadgeMenuOffersSwitchAndExpand', async () => {
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    const trigger = await screen.findByRole('button', { name: /account menu/i });
+    fireEvent.click(trigger);
+    expect(await screen.findByRole('menuitem', { name: /switch account/i })).not.toBeNull();
+    expect(screen.getByRole('menuitem', { name: /grant more permissions/i })).not.toBeNull();
+    expect(screen.getByRole('menuitem', { name: /manage in settings/i })).not.toBeNull();
+  });
+
+  it('ChatPanel_WhenSwitchAccountClicked_CallsReconnectWithSwitchIntent', async () => {
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: /account menu/i }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /switch account/i }));
+    await waitFor(() =>
+      expect(reconnectGraphAdapter).toHaveBeenCalledWith(expect.anything(), 'switch_account')
+    );
+  });
+
+  it('ChatPanel_WhenGrantMoreClicked_CallsReconnectWithExpandIntent', async () => {
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: /account menu/i }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /grant more permissions/i }));
+    await waitFor(() =>
+      expect(reconnectGraphAdapter).toHaveBeenCalledWith(expect.anything(), 'expand_permissions')
+    );
+  });
+
+  it('ChatPanel_WhenManageInSettingsClicked_CallsOnSettings', async () => {
+    const onSettings = vi.fn();
+    wrap(<ChatPanel onSettings={onSettings} />);
+    fireEvent.click(await screen.findByRole('button', { name: /account menu/i }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /manage in settings/i }));
+    expect(onSettings).toHaveBeenCalled();
   });
 });

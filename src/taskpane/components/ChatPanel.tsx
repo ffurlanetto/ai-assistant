@@ -9,6 +9,12 @@ import {
   Spinner,
   Dropdown,
   Option,
+  Menu,
+  MenuTrigger,
+  MenuPopover,
+  MenuList,
+  MenuItem,
+  MenuGroupHeader,
   tokens,
 } from "@fluentui/react-components";
 import type { OptionOnSelectData, SelectionEvents } from "@fluentui/react-components";
@@ -23,6 +29,8 @@ import {
   detectAdapter,
   connectGraphAdapter,
   elevateGraphAdapter,
+  reconnectGraphAdapter,
+  getConnectedAccountName,
   isGraphConsentError,
   getConsentScopes,
 } from "../mailbox-adapter";
@@ -31,7 +39,7 @@ import { resolveSettings, isLoopbackBaseUrl, loadStyleProfile, saveStyleProfile 
 import { AiError } from "../ai-client";
 import { DEFAULT_APP_NAME } from "../config";
 import type { EmailContext } from "../office-mail";
-import type { MailboxAdapter } from "../mailbox-adapter";
+import type { MailboxAdapter, ReconnectIntent } from "../mailbox-adapter";
 import type { Message } from "../ai-client";
 import type { StyleProfile } from "../settings";
 import type { OrgPolicy } from "../policy";
@@ -80,6 +88,8 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   const [toolStatus, setToolStatus] = useState<string | null>(null);
   const [streamingContent, setStreamingContent] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
+  const [accountName, setAccountName] = useState<string | null>(null);
   const [connectError, setConnectError] = useState<string | null>(null);
   const [needsConsent, setNeedsConsent] = useState(false);
   const [consentScopes, setConsentScopes] = useState<string[]>([]);
@@ -94,10 +104,15 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   const hasDraft = messages.some(m => m.role === "assistant");
 
   useEffect(() => {
-    void Promise.all([detectAdapter(resolveSettings(policy)), getEmailContext()]).then(([det, ctx]) => {
-      setAdapter(det);
-      setEmailContext(ctx);
-    });
+    void Promise.all([detectAdapter(resolveSettings(policy)), getEmailContext()]).then(
+      ([det, ctx]) => {
+        setAdapter(det);
+        setEmailContext(ctx);
+        if (det.type === "graph") {
+          void getConnectedAccountName(resolveSettings(policy)).then(setAccountName);
+        }
+      }
+    );
 
     const refreshContext = () => {
       void getEmailContext().then(ctx => setEmailContext(ctx));
@@ -213,6 +228,36 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   }
 
   /**
+   * Proactive reconnection from the header account menu. `switch_account` opens
+   * the account picker; `expand_permissions` re-consents for Mail.ReadWrite.
+   * Runs from the menu-item click (a user gesture), as MSAL requires. Degrades
+   * to an error message rather than a stuck spinner.
+   */
+  async function handleReconnect(intent: ReconnectIntent) {
+    setReconnecting(true);
+    setConnectError(null);
+    try {
+      const next = await reconnectGraphAdapter(resolveSettings(policy), intent);
+      setAdapter(next);
+      if (next.type === "graph") {
+        setNeedsConsent(false);
+        const [ctx, name] = await Promise.all([
+          getEmailContext(),
+          getConnectedAccountName(resolveSettings(policy)),
+        ]);
+        setEmailContext(ctx);
+        setAccountName(name);
+      } else {
+        setConnectError("Reconnection failed. Please try again.");
+      }
+    } catch {
+      setConnectError("Reconnection failed. Please try again.");
+    } finally {
+      setReconnecting(false);
+    }
+  }
+
+  /**
    * Interactively grants the elevated Graph scope a tool asked for, from the
    * user gesture (button click) required by MSAL. Requests ONLY the specific
    * scope(s) carried on the `GraphConsentRequiredError` that triggered the
@@ -313,38 +358,59 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
           {appName}
         </Text>
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-          {adapter && (
+          {adapter && adapter.type !== "unavailable" && (
+            <Menu>
+              <MenuTrigger disableButtonEnhancement>
+                <button
+                  type="button"
+                  aria-label="Account menu"
+                  style={{ background: "none", border: "none", padding: 0, cursor: "pointer" }}
+                >
+                  {reconnecting ? (
+                    <Spinner size="tiny" />
+                  ) : (
+                    <Badge
+                      color={adapter.type === "graph" ? "success" : "warning"}
+                      appearance="tint"
+                      size="medium"
+                    >
+                      {adapter.type === "graph" ? "Full access" : "Limited access"}
+                    </Badge>
+                  )}
+                </button>
+              </MenuTrigger>
+              <MenuPopover>
+                <MenuList>
+                  {accountName && <MenuGroupHeader>{accountName}</MenuGroupHeader>}
+                  <MenuItem onClick={() => void handleReconnect("switch_account")}>
+                    Switch account
+                  </MenuItem>
+                  <MenuItem onClick={() => void handleReconnect("expand_permissions")}>
+                    Grant more permissions
+                  </MenuItem>
+                  <MenuItem onClick={onSettings}>Manage in Settings</MenuItem>
+                </MenuList>
+              </MenuPopover>
+            </Menu>
+          )}
+          {adapter?.type === "unavailable" && (
             <Badge
-              color={
-                adapter.type === "graph"
-                  ? "success"
-                  : adapter.type === "unavailable"
-                    ? "danger"
-                    : "warning"
-              }
+              color="danger"
               appearance="tint"
               size="medium"
-              {...(adapter.type === "unavailable"
-                ? {
-                    role: "button" as const,
-                    tabIndex: 0,
-                    onClick: () => void handleConnect(),
-                    onKeyDown: (e: React.KeyboardEvent) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        void handleConnect();
-                      }
-                    },
-                    style: { cursor: "pointer" },
-                    "aria-label": "Not connected. Click to connect your account.",
-                  }
-                : {})}
+              role="button"
+              tabIndex={0}
+              onClick={() => void handleConnect()}
+              onKeyDown={(e: React.KeyboardEvent) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  void handleConnect();
+                }
+              }}
+              style={{ cursor: "pointer" }}
+              aria-label="Not connected. Click to connect your account."
             >
-              {adapter.type === "graph"
-                ? "Full access"
-                : adapter.type === "unavailable"
-                  ? "Not connected"
-                  : "Limited access"}
+              Not connected
             </Badge>
           )}
           <Tooltip content="Triage rules" relationship="label">
