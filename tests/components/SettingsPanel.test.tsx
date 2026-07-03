@@ -227,3 +227,50 @@ describe('SettingsPanel mailbox access', () => {
     );
   });
 });
+
+describe('SettingsPanel writing style', () => {
+  const onSave = vi.fn();
+  const onClose = vi.fn();
+  const SAMPLE = {
+    tone: 'Formal', length: 'Short', greeting: 'Hi', signature: 'Best',
+    language: 'English', dosAndDonts: [] as string[],
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(loadSettings).mockReturnValue({ baseUrl: 'https://api.openai.com/v1', apiKey: '', model: 'gpt-4o-mini', graphClientId: '' });
+    vi.mocked(loadPolicy).mockResolvedValue({});
+    vi.mocked(listModels).mockResolvedValue([]);
+    vi.mocked(saveSettings).mockResolvedValue(undefined);
+    vi.mocked(saveStyleProfile).mockResolvedValue(undefined);
+    vi.mocked(getConnectedAccountName).mockResolvedValue(null);
+  });
+
+  it('SettingsPanel_WhenRendered_ShowsWritingStyleSection', async () => {
+    vi.mocked(loadStyleProfile).mockReturnValue({ ...SAMPLE });
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    expect(await screen.findByText(/writing style/i)).not.toBeNull();
+  });
+
+  it('SettingsPanel_WhenSaved_PersistsStyleProfile', async () => {
+    vi.mocked(loadStyleProfile).mockReturnValue({ ...SAMPLE });
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.change(await screen.findByLabelText(/greeting/i), { target: { value: 'Hello' } });
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
+    await waitFor(() =>
+      expect(saveStyleProfile).toHaveBeenCalledWith(expect.objectContaining({ greeting: 'Hello' }))
+    );
+  });
+
+  it('SettingsPanel_WhenStyleProfileTooLarge_ShowsError', async () => {
+    vi.mocked(loadStyleProfile).mockReturnValue({
+      tone: '', length: '', greeting: '', signature: '', language: '', dosAndDonts: [],
+    });
+    vi.mocked(saveStyleProfile).mockRejectedValueOnce(
+      new Error('Style profile exceeds the 2048-byte limit (3000 bytes).')
+    );
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
+    expect(await screen.findByText(/2048-byte limit/i)).not.toBeNull();
+  });
+});

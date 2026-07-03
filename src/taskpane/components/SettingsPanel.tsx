@@ -10,9 +10,18 @@ import {
   Spinner,
   Text,
 } from '@fluentui/react-components';
-import { AddinSettings, isValidBaseUrl, loadSettings, saveSettings } from '../settings';
+import {
+  AddinSettings,
+  StyleProfile,
+  isValidBaseUrl,
+  loadSettings,
+  saveSettings,
+  loadStyleProfile,
+  saveStyleProfile,
+} from '../settings';
 import { reconnectGraphAdapter, getConnectedAccountName } from '../mailbox-adapter';
 import type { ReconnectIntent } from '../mailbox-adapter';
+import { StyleProfileEditor } from './StyleProfileEditor';
 import { listModels } from '../ai-client';
 import {
   OrgPolicy,
@@ -40,6 +49,7 @@ export function SettingsPanel({ onSave, onClose }: SettingsPanelProps) {
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [accountName, setAccountName] = useState<string | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
+  const [styleProfile, setStyleProfile] = useState<StyleProfile | null>(() => loadStyleProfile());
 
   useEffect(() => {
     let cancelled = false;
@@ -115,6 +125,11 @@ export function SettingsPanel({ onSave, onClose }: SettingsPanelProps) {
     }
     try {
       await saveSettings(toSave);
+      if (styleProfile) {
+        // Budget is enforced inside saveStyleProfile; surface its error without
+        // losing the just-saved provider settings.
+        await saveStyleProfile(styleProfile);
+      }
       onSave();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to save settings');
@@ -232,6 +247,10 @@ export function SettingsPanel({ onSave, onClose }: SettingsPanelProps) {
             onChange={(_, d) => setSettings((s) => ({ ...s, graphClientId: d.value }))}
           />
         </Field>
+      </div>
+      <div style={{ marginTop: '16px' }}>
+        <h3>Writing style</h3>
+        <StyleProfileEditor value={styleProfile} onChange={setStyleProfile} />
       </div>
       <div style={{ marginTop: '12px', display: 'flex', gap: '8px' }}>
         {saving ? (
