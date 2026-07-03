@@ -10,6 +10,15 @@ import { loadRules, upsertRule, deleteRule, generateRuleId } from "./triage-rule
 import { confirmBatchAction } from "./triage";
 import { debugLog } from "./debug";
 
+/** Validates an AI-supplied string argument is present and non-blank, per CLAUDE.md A3
+ * (fail fast at the boundary) — never act on a missing/blank id from the model. */
+function requireNonBlankString(value: unknown, argName: string): string {
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new Error(`Missing or blank required argument: ${argName}`);
+  }
+  return value;
+}
+
 /** Parses a comma-separated categories string into a trimmed, non-empty list.
  * Tool schemas here use plain strings rather than JSON array parameters —
  * `ToolDefinition` (see ai-client.ts) doesn't model array-typed properties. */
@@ -227,6 +236,63 @@ export const EMAIL_TOOLS: ToolDefinition[] = [
   {
     type: "function",
     function: {
+      name: "create_folder",
+      description:
+        "Create a new mail folder, optionally nested under a parent folder. " +
+        "NON-destructive — does not require confirmation. Requires Graph (Exchange Online) mailbox access.",
+      parameters: {
+        type: "object",
+        properties: {
+          name: { type: "string", description: "Display name for the new folder" },
+          parent_folder_id: {
+            type: "string",
+            description:
+              "Parent folder ID (from list_folders) to nest the new folder under. Omit for a top-level folder.",
+          },
+        },
+        required: ["name"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "delete_folder",
+      description:
+        "Delete a mail folder by folder ID (from list_folders). This moves the folder to Deleted " +
+        "Items (recoverable) — it is not a permanent delete. DESTRUCTIVE: the user must explicitly " +
+        "confirm via a dialog before the delete is applied — this tool always prompts for " +
+        "confirmation itself, and returns a cancellation message if declined.",
+      parameters: {
+        type: "object",
+        properties: {
+          folder_id: { type: "string", description: "Folder ID to delete, from list_folders" },
+        },
+        required: ["folder_id"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "delete_email",
+      description:
+        "Delete an email by item ID. This moves the message to Deleted Items (recoverable) — it is " +
+        "not a permanent delete. DESTRUCTIVE: the user must explicitly confirm via a dialog before " +
+        "the delete is applied — this tool always prompts for confirmation itself, and returns a " +
+        "cancellation message if declined.",
+      parameters: {
+        type: "object",
+        properties: {
+          item_id: { type: "string", description: "Email item ID to delete" },
+        },
+        required: ["item_id"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "list_rules",
       description: "List the user's triage assignment rules (id, name, when condition, action).",
       parameters: {
@@ -293,6 +359,9 @@ const TOOL_STATUS_LABELS: Record<string, string> = {
   list_folders: "Listing folders…",
   move_email: "Moving email…",
   apply_categories: "Applying categories…",
+  create_folder: "Creating folder…",
+  delete_folder: "Deleting folder…",
+  delete_email: "Deleting email…",
   list_rules: "Listing triage rules…",
   upsert_rule: "Saving triage rule…",
   delete_rule: "Deleting triage rule…",
@@ -352,6 +421,11 @@ discover valid move destinations, then move_email and apply_categories to act on
 move_email and apply_categories are DESTRUCTIVE and always require the user to confirm in a dialog
 before anything is written — call them only when the user has clearly asked for the action, and tell
 the user plainly if the tool result says the action was cancelled.
+
+Folder and email management: use create_folder to create a new mail folder (non-destructive, no
+confirmation needed). Use delete_folder and delete_email to remove a folder or email — both move the
+item to Deleted Items (recoverable, not permanent) and are DESTRUCTIVE: they always prompt the user
+to confirm before anything is deleted, and return a cancellation message if declined.
 
 Mailbox access level: ${accessDescription}
 
@@ -432,6 +506,34 @@ async function executeTool(
         }
         await adapter.applyCategories(itemId, categories);
         return "Categories applied successfully.";
+      }
+      case "create_folder": {
+        const name = requireNonBlankString(args.name, "name");
+        const parentFolderId = args.parent_folder_id as string | undefined;
+        const folder = await adapter.createFolder(name, parentFolderId);
+        return JSON.stringify(folder);
+      }
+      case "delete_folder": {
+        const folderId = requireNonBlankString(args.folder_id, "folder_id");
+        const confirmed = await confirmBatchAction(
+          `Delete folder ${folderId}? It will be moved to Deleted Items (recoverable).`
+        );
+        if (!confirmed) {
+          return "Delete folder cancelled: the user did not confirm the dialog.";
+        }
+        await adapter.deleteFolder(folderId);
+        return "Folder deleted successfully (moved to Deleted Items).";
+      }
+      case "delete_email": {
+        const itemId = requireNonBlankString(args.item_id, "item_id");
+        const confirmed = await confirmBatchAction(
+          `Delete email ${itemId}? It will be moved to Deleted Items (recoverable).`
+        );
+        if (!confirmed) {
+          return "Delete email cancelled: the user did not confirm the dialog.";
+        }
+        await adapter.deleteEmail(itemId);
+        return "Email deleted successfully (moved to Deleted Items).";
       }
       case "list_rules":
         return JSON.stringify(loadRules());

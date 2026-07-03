@@ -73,6 +73,9 @@ function makeMockAdapter(overrides: Partial<MailboxAdapter> = {}): MailboxAdapte
     listFolders: vi.fn().mockResolvedValue([{ id: "folder1", displayName: "Finance" }]),
     moveEmail: vi.fn().mockResolvedValue(undefined),
     applyCategories: vi.fn().mockResolvedValue(undefined),
+    createFolder: vi.fn().mockResolvedValue({ id: "new-folder-1", displayName: "Projects" }),
+    deleteFolder: vi.fn().mockResolvedValue(undefined),
+    deleteEmail: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   };
 }
@@ -139,8 +142,8 @@ describe("buildSystemPrompt", () => {
 });
 
 describe("EMAIL_TOOLS", () => {
-  it("EmailTools_ContainsFourteenTools", () => {
-    expect(EMAIL_TOOLS).toHaveLength(14);
+  it("EmailTools_ContainsSeventeenTools", () => {
+    expect(EMAIL_TOOLS).toHaveLength(17);
     const names = EMAIL_TOOLS.map((t) => t.function.name);
     expect(names).toContain("list_emails");
     expect(names).toContain("search_emails");
@@ -156,6 +159,9 @@ describe("EMAIL_TOOLS", () => {
     expect(names).toContain("list_rules");
     expect(names).toContain("upsert_rule");
     expect(names).toContain("delete_rule");
+    expect(names).toContain("create_folder");
+    expect(names).toContain("delete_folder");
+    expect(names).toContain("delete_email");
   });
 });
 
@@ -534,6 +540,218 @@ describe("runAgentLoop", () => {
       await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
 
       expect(adapter.applyCategories).toHaveBeenCalledWith("msg1", ["Invoice", "Finance"]);
+    });
+
+    it("RunAgentLoop_WhenLlmCallsCreateFolder_CreatesWithoutConfirmation", async () => {
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_cf1",
+              type: "function",
+              function: { name: "create_folder", arguments: '{"name":"Projects"}' },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Created.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(adapter.createFolder).toHaveBeenCalledWith("Projects", undefined);
+      // create_folder is non-destructive — no confirmation dialog.
+      expect(confirmBatchAction).not.toHaveBeenCalled();
+    });
+
+    it("RunAgentLoop_WhenLlmCallsCreateFolderWithParent_PassesParentFolderId", async () => {
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_cf2",
+              type: "function",
+              function: {
+                name: "create_folder",
+                arguments: '{"name":"Sub","parent_folder_id":"parent-1"}',
+              },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Created.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(adapter.createFolder).toHaveBeenCalledWith("Sub", "parent-1");
+    });
+
+    it("RunAgentLoop_WhenLlmCallsDeleteFolderAndUserConfirms_DeletesFolder", async () => {
+      vi.mocked(confirmBatchAction).mockResolvedValue(true);
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_df1",
+              type: "function",
+              function: { name: "delete_folder", arguments: '{"folder_id":"folder1"}' },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Deleted.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(confirmBatchAction).toHaveBeenCalledWith(
+        expect.stringMatching(/folder1.*deleted items|deleted items.*folder1/is)
+      );
+      expect(adapter.deleteFolder).toHaveBeenCalledWith("folder1");
+    });
+
+    it("RunAgentLoop_WhenLlmCallsDeleteFolderAndUserDeclines_DoesNotDeleteFolder", async () => {
+      vi.mocked(confirmBatchAction).mockResolvedValue(false);
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_df2",
+              type: "function",
+              function: { name: "delete_folder", arguments: '{"folder_id":"folder1"}' },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Cancelled.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(adapter.deleteFolder).not.toHaveBeenCalled();
+      const secondCallMessages = vi.mocked(sendChat).mock.calls[1][0] as Message[];
+      const toolResult = secondCallMessages.find((m) => m.role === "tool");
+      expect(toolResult?.content).toContain("cancelled");
+    });
+
+    it("RunAgentLoop_WhenLlmCallsDeleteEmailAndUserConfirms_DeletesEmail", async () => {
+      vi.mocked(confirmBatchAction).mockResolvedValue(true);
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_de1",
+              type: "function",
+              function: { name: "delete_email", arguments: '{"item_id":"msg1"}' },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Deleted.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(confirmBatchAction).toHaveBeenCalledWith(
+        expect.stringMatching(/msg1.*deleted items|deleted items.*msg1/is)
+      );
+      expect(adapter.deleteEmail).toHaveBeenCalledWith("msg1");
+    });
+
+    it("RunAgentLoop_WhenLlmCallsDeleteEmailAndUserDeclines_DoesNotDeleteEmail", async () => {
+      vi.mocked(confirmBatchAction).mockResolvedValue(false);
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_de2",
+              type: "function",
+              function: { name: "delete_email", arguments: '{"item_id":"msg1"}' },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Cancelled.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(adapter.deleteEmail).not.toHaveBeenCalled();
+      const secondCallMessages = vi.mocked(sendChat).mock.calls[1][0] as Message[];
+      const toolResult = secondCallMessages.find((m) => m.role === "tool");
+      expect(toolResult?.content).toContain("cancelled");
+    });
+
+    it("RunAgentLoop_WhenLlmCallsCreateFolderWithBlankName_ReturnsErrorWithoutCallingAdapter", async () => {
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_cf3",
+              type: "function",
+              function: { name: "create_folder", arguments: '{"name":"  "}' },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Could not create the folder.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(adapter.createFolder).not.toHaveBeenCalled();
+      const secondCallMessages = vi.mocked(sendChat).mock.calls[1][0] as Message[];
+      const toolResult = secondCallMessages.find((m) => m.role === "tool");
+      expect(toolResult?.content).toContain("Tool error");
+    });
+
+    it("RunAgentLoop_WhenLlmCallsDeleteFolderWithBlankId_ReturnsErrorWithoutConfirmingOrCalling", async () => {
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_df3",
+              type: "function",
+              function: { name: "delete_folder", arguments: '{"folder_id":""}' },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Could not delete the folder.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(confirmBatchAction).not.toHaveBeenCalled();
+      expect(adapter.deleteFolder).not.toHaveBeenCalled();
+      const secondCallMessages = vi.mocked(sendChat).mock.calls[1][0] as Message[];
+      const toolResult = secondCallMessages.find((m) => m.role === "tool");
+      expect(toolResult?.content).toContain("Tool error");
+    });
+
+    it("RunAgentLoop_WhenLlmCallsDeleteEmailWithMissingId_ReturnsErrorWithoutConfirmingOrCalling", async () => {
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_de3",
+              type: "function",
+              function: { name: "delete_email", arguments: "{}" },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Could not delete the email.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(confirmBatchAction).not.toHaveBeenCalled();
+      expect(adapter.deleteEmail).not.toHaveBeenCalled();
+      const secondCallMessages = vi.mocked(sendChat).mock.calls[1][0] as Message[];
+      const toolResult = secondCallMessages.find((m) => m.role === "tool");
+      expect(toolResult?.content).toContain("Tool error");
     });
 
     it("RunAgentLoop_WhenLlmCallsListRules_ReturnsStoredRules", async () => {
