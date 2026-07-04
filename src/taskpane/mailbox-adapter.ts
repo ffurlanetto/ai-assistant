@@ -501,8 +501,29 @@ interface GraphCalendarEvent {
 const NEEDS_ELEVATION_MESSAGE =
   "This action needs additional mailbox permission. Reconnect to grant it.";
 
+// GUARDRAIL: system/well-known folders the agent must never delete. Addressable
+// by these well-known names in Graph (`/me/mailFolders/{name}`), which resolve
+// to the mailbox's real folder ids for comparison.
+const PROTECTED_WELL_KNOWN_FOLDERS = [
+  "inbox",
+  "sentitems",
+  "drafts",
+  "deleteditems",
+  "junkemail",
+  "archive",
+  "outbox",
+] as const;
+
+const SYSTEM_FOLDER_PROTECTED_MESSAGE =
+  "Refusing to delete a system folder (Inbox, Sent Items, Drafts, Deleted Items, " +
+  "Junk Email, Archive, or Outbox).";
+
 export class GraphAdapter implements MailboxAdapter {
   readonly type = "graph" as const;
+
+  // Cache of the mailbox's protected folder ids, resolved lazily once per
+  // adapter instance (see getProtectedFolderIds / deleteFolder).
+  private protectedFolderIds: Set<string> | null = null;
 
   // `token` is the baseline bearer header (`Bearer <access token>`) used for
   // all read operations. `clientId` is retained so elevated operations can
@@ -717,11 +738,44 @@ export class GraphAdapter implements MailboxAdapter {
     return { id: data.id, displayName: data.displayName };
   }
 
+  /**
+   * Resolves (and caches) the ids of the mailbox's protected well-known folders
+   * so {@link deleteFolder} can refuse to delete them. A well-known folder that
+   * doesn't exist for this mailbox (e.g. `archive`) is skipped, not fatal.
+   */
+  private async getProtectedFolderIds(): Promise<Set<string>> {
+    if (this.protectedFolderIds) {
+      return this.protectedFolderIds;
+    }
+    const ids = new Set<string>();
+    await Promise.all(
+      PROTECTED_WELL_KNOWN_FOLDERS.map(async (name) => {
+        try {
+          const data = await this.graphGet<{ id?: string }>(
+            `${GRAPH_BASE}/me/mailFolders/${name}?$select=id`
+          );
+          if (data?.id) ids.add(data.id);
+        } catch {
+          // Folder not present for this mailbox — nothing to protect.
+        }
+      })
+    );
+    this.protectedFolderIds = ids;
+    return ids;
+  }
+
   // DESTRUCTIVE (soft delete) — moves the folder to Deleted Items, recoverable
   // by the user. Callers (agent-loop.ts) must confirm before invoking this.
+  // GUARDRAIL: never deletes a system/well-known folder (Inbox, Sent Items, …).
   async deleteFolder(folderId: string): Promise<void> {
-    const url = `${GRAPH_BASE}/me/mailFolders/${encodeURIComponent(folderId)}`;
+    // Resolve elevation (and its consent gate) before any fetch, so an
+    // un-consented scope fails cleanly without touching the mailbox.
     const authHeader = await this.elevatedAuthHeader(FEATURE_SCOPES.mailReadWrite);
+    const protectedIds = await this.getProtectedFolderIds();
+    if (protectedIds.has(folderId)) {
+      throw new Error(SYSTEM_FOLDER_PROTECTED_MESSAGE);
+    }
+    const url = `${GRAPH_BASE}/me/mailFolders/${encodeURIComponent(folderId)}`;
     await this.graphWrite(url, "DELETE", undefined, authHeader);
   }
 

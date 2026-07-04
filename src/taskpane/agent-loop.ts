@@ -531,9 +531,11 @@ export const EMAIL_TOOLS: ToolDefinition[] = [
       name: "apply_retention_label",
       description:
         "Assign a Purview retention label (by its id from list_retention_labels) to an email. " +
-        "NON-destructive — does not require confirmation. Assigning retention labels to individual " +
-        "mail items is not supported by delegated Graph in most tenants; if unavailable, a clear " +
-        "message is returned instead of crashing.",
+        "SENSITIVE: retention labels can retain or lock content (compliance) and may be hard to " +
+        "reverse, so the user is asked to confirm before it is applied; a declined action returns a " +
+        "cancellation message. Assigning retention labels to individual mail items is not supported " +
+        "by delegated Graph in most tenants; if unavailable, a clear message is returned instead of " +
+        "crashing.",
       parameters: {
         type: "object",
         properties: {
@@ -644,7 +646,9 @@ Labels and retention: use list_labels/create_label to view and create labels (Ou
 and apply_label/remove_label to add or remove labels on a specific email — all non-destructive, no
 confirmation. Use list_retention_labels and apply_retention_label for Microsoft Purview retention
 labels (call apply_retention_label with the label id from list_retention_labels). Retention labels
-are frequently unavailable per tenant; if a tool returns an "aren't available" message, relay that
+are SENSITIVE — they can retain or lock content and are hard to reverse — so apply_retention_label
+asks the user to confirm before applying. Retention labels are frequently unavailable per tenant; if
+a tool returns an "aren't available" message, relay that
 plainly to the user instead of retrying.
 
 Mailbox access level: ${accessDescription}
@@ -817,6 +821,16 @@ async function executeTool(
       case "apply_retention_label": {
         const itemId = requireNonBlankString(args.item_id, "item_id");
         const label = requireNonBlankString(args.label, "label");
+        // GUARDRAIL: retention labels can retain/lock content (compliance) and
+        // are often hard to reverse — require an explicit confirmation.
+        const subject = await resolveEmailSubject(adapter, itemId);
+        const confirmed = await confirmBatchAction(
+          `Apply a retention label to email "${subject}"? Retention labels can retain or lock the ` +
+            `message and may be difficult to reverse.`
+        );
+        if (!confirmed) {
+          return "Apply retention label cancelled: the user did not confirm the dialog.";
+        }
         await adapter.applyRetentionLabel(itemId, label);
         return "Retention label applied successfully.";
       }

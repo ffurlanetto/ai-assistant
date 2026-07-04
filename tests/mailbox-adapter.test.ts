@@ -816,16 +816,34 @@ describe("GraphAdapter", () => {
   });
 
   it("DeleteFolder_SendsDeleteToMailFolderEndpoint", async () => {
+    // Well-known folder lookups (guardrail) return no id → nothing protected.
     global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
 
     await adapter.deleteFolder("folder1");
 
-    const [url, init] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0] as [
-      string,
-      { method: string },
-    ];
-    expect(url).toContain("/me/mailFolders/folder1");
-    expect(init.method).toBe("DELETE");
+    const calls = (global.fetch as ReturnType<typeof vi.fn>).mock.calls as Array<
+      [string, { method: string }]
+    >;
+    const deleteCall = calls.find(([, init]) => init?.method === "DELETE");
+    expect(deleteCall).toBeDefined();
+    expect(deleteCall?.[0]).toContain("/me/mailFolders/folder1");
+  });
+
+  it("DeleteFolder_WhenTargetIsSystemFolder_RefusesWithoutDeleting", async () => {
+    // The inbox well-known lookup resolves to the id we're asked to delete.
+    global.fetch = vi.fn().mockImplementation((url: string) =>
+      Promise.resolve({
+        ok: true,
+        json: async () => (url.includes("/mailFolders/inbox") ? { id: "inbox-id" } : {}),
+      })
+    );
+
+    await expect(adapter.deleteFolder("inbox-id")).rejects.toThrow(/system folder/i);
+
+    const deleteCalls = (global.fetch as ReturnType<typeof vi.fn>).mock.calls.filter(
+      ([, init]) => (init as { method?: string })?.method === "DELETE"
+    );
+    expect(deleteCalls).toHaveLength(0);
   });
 
   it("DeleteFolder_RequestsMailReadWriteScopeOnDemand", async () => {

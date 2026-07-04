@@ -1060,7 +1060,9 @@ describe("runAgentLoop", () => {
       expect(secondCallMessages.find((m) => m.role === "tool")?.content).toContain("Keep 7 years");
     });
 
-    it("RunAgentLoop_WhenLlmCallsApplyRetentionLabel_AppliesWithoutConfirmation", async () => {
+    it("RunAgentLoop_WhenLlmCallsApplyRetentionLabelAndUserConfirms_Applies", async () => {
+      // GUARDRAIL (G3): retention labels are sensitive and now require confirmation.
+      vi.mocked(confirmBatchAction).mockResolvedValue(true);
       vi.mocked(sendChat)
         .mockResolvedValueOnce({
           content: null,
@@ -1080,11 +1082,39 @@ describe("runAgentLoop", () => {
 
       await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
 
+      expect(confirmBatchAction).toHaveBeenCalledTimes(1);
       expect(adapter.applyRetentionLabel).toHaveBeenCalledWith("msg1", "ret1");
-      expect(confirmBatchAction).not.toHaveBeenCalled();
+    });
+
+    it("RunAgentLoop_WhenApplyRetentionLabelDeclined_DoesNotApply", async () => {
+      vi.mocked(confirmBatchAction).mockResolvedValue(false);
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_arl3",
+              type: "function",
+              function: {
+                name: "apply_retention_label",
+                arguments: '{"item_id":"msg1","label":"ret1"}',
+              },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Cancelled.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(confirmBatchAction).toHaveBeenCalledTimes(1);
+      expect(adapter.applyRetentionLabel).not.toHaveBeenCalled();
+      const secondCallMessages = vi.mocked(sendChat).mock.calls[1][0] as Message[];
+      expect(secondCallMessages.find((m) => m.role === "tool")?.content).toContain("cancelled");
     });
 
     it("RunAgentLoop_WhenRetentionLabelUnavailable_ReturnsMessageWithoutCrashing", async () => {
+      vi.mocked(confirmBatchAction).mockResolvedValue(true);
       const adapter = makeMockAdapter({
         applyRetentionLabel: vi
           .fn()
