@@ -725,12 +725,16 @@ export class GraphAdapter implements MailboxAdapter {
     await this.graphWrite(url, "DELETE", undefined, authHeader);
   }
 
-  // DESTRUCTIVE (soft delete) — moves the message to Deleted Items, recoverable
-  // by the user. Callers (agent-loop.ts) must confirm before invoking this.
+  // GUARDRAIL: "deleting" an email MOVES it to Deleted Items — never a hard
+  // delete. An explicit move to the well-known `deleteditems` folder is always
+  // recoverable and, unlike `DELETE /messages/{id}` (which further soft-deletes
+  // a message that is already in Deleted Items into Recoverable Items), never
+  // approaches the irreversible `permanentDelete` action. Callers (agent-loop.ts)
+  // still confirm before invoking this.
   async deleteEmail(messageId: string): Promise<void> {
-    const url = `${GRAPH_BASE}/me/messages/${encodeURIComponent(messageId)}`;
+    const url = `${GRAPH_BASE}/me/messages/${encodeURIComponent(messageId)}/move`;
     const authHeader = await this.elevatedAuthHeader(FEATURE_SCOPES.mailReadWrite);
-    await this.graphWrite(url, "DELETE", undefined, authHeader);
+    await this.graphWrite(url, "POST", { destinationId: "deleteditems" }, authHeader);
   }
 
   // ── Labels (Outlook categories via masterCategories) ──────────────────────

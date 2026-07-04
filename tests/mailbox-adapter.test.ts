@@ -848,17 +848,20 @@ describe("GraphAdapter", () => {
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
-  it("DeleteEmail_SendsDeleteToMessageEndpoint", async () => {
+  it("DeleteEmail_MovesMessageToDeletedItemsAndNeverHardDeletes", async () => {
     global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
 
     await adapter.deleteEmail("msg1");
 
     const [url, init] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0] as [
       string,
-      { method: string },
+      { method: string; body?: string },
     ];
-    expect(url).toContain("/me/messages/msg1");
-    expect(init.method).toBe("DELETE");
+    // GUARDRAIL: move to Deleted Items, never DELETE / permanentDelete.
+    expect(url).toContain("/me/messages/msg1/move");
+    expect(url).not.toContain("permanentDelete");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body ?? "{}")).toEqual({ destinationId: "deleteditems" });
   });
 
   it("DeleteEmail_RequestsMailReadWriteScopeOnDemand", async () => {
