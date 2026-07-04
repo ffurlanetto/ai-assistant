@@ -243,9 +243,8 @@ export const EMAIL_TOOLS: ToolDefinition[] = [
     function: {
       name: "move_email",
       description:
-        "Move an email to a folder by folder ID (from list_folders). DESTRUCTIVE: the user " +
-        "must explicitly confirm via a dialog before the move is applied — this tool always " +
-        "prompts for confirmation itself, and returns a cancellation message if declined.",
+        "Move an email to a folder by folder ID (from list_folders). NON-destructive (a move is " +
+        "reversible) — does not require confirmation and is applied immediately.",
       parameters: {
         type: "object",
         properties: {
@@ -261,9 +260,8 @@ export const EMAIL_TOOLS: ToolDefinition[] = [
     function: {
       name: "apply_categories",
       description:
-        "Apply one or more categories to an email. DESTRUCTIVE: the user must explicitly " +
-        "confirm via a dialog before the write is applied — this tool always prompts for " +
-        "confirmation itself, and returns a cancellation message if declined.",
+        "Apply one or more categories to an email. NON-destructive (categories are reversible) — " +
+        "does not require confirmation and is applied immediately.",
       parameters: {
         type: "object",
         properties: {
@@ -304,9 +302,10 @@ export const EMAIL_TOOLS: ToolDefinition[] = [
       name: "delete_folder",
       description:
         "Delete a mail folder by folder ID (from list_folders). This moves the folder to Deleted " +
-        "Items (recoverable) — it is not a permanent delete. DESTRUCTIVE: the user must explicitly " +
-        "confirm via a dialog before the delete is applied — this tool always prompts for " +
-        "confirmation itself, and returns a cancellation message if declined.",
+        "Items (recoverable) — it is not a permanent delete. DESTRUCTIVE: the user is asked to " +
+        "confirm before the delete is applied. When deleting several items, issue all the delete " +
+        "calls together in the same turn — the user then confirms them all with a SINGLE dialog. " +
+        "A declined deletion returns a cancellation message.",
       parameters: {
         type: "object",
         properties: {
@@ -322,9 +321,10 @@ export const EMAIL_TOOLS: ToolDefinition[] = [
       name: "delete_email",
       description:
         "Delete an email by item ID. This moves the message to Deleted Items (recoverable) — it is " +
-        "not a permanent delete. DESTRUCTIVE: the user must explicitly confirm via a dialog before " +
-        "the delete is applied — this tool always prompts for confirmation itself, and returns a " +
-        "cancellation message if declined.",
+        "not a permanent delete. DESTRUCTIVE: the user is asked to confirm before the delete is " +
+        "applied. When deleting several emails, issue all the delete calls together in the same " +
+        "turn — the user then confirms them all with a SINGLE dialog. A declined deletion returns " +
+        "a cancellation message.",
       parameters: {
         type: "object",
         properties: {
@@ -524,7 +524,7 @@ const TOOL_STATUS_LABELS: Record<string, string> = {
   apply_retention_label: "Applying retention label…",
 };
 
-const MAX_ITERATIONS = 6;
+const MAX_ITERATIONS = 25;
 
 /** Renders the persistent `StyleProfile` as a compact prompt block, or "" when absent. */
 function renderStyleProfileBlock(styleProfile: StyleProfile | null | undefined): string {
@@ -575,14 +575,17 @@ and do's/don'ts when drafting or rewriting email text.
 Triage capabilities: use list_rules/upsert_rule/delete_rule to manage the user's assignment rules
 (natural-language "when" condition plus a folder and/or categories action). Use list_folders to
 discover valid move destinations, then move_email and apply_categories to act on a specific email.
-move_email and apply_categories are DESTRUCTIVE and always require the user to confirm in a dialog
-before anything is written — call them only when the user has clearly asked for the action, and tell
-the user plainly if the tool result says the action was cancelled.
+move_email and apply_categories are non-destructive (both are reversible) and are applied
+immediately without a confirmation dialog — call them only when the user has clearly asked for the
+action.
 
 Folder and email management: use create_folder to create a new mail folder (non-destructive, no
 confirmation needed). Use delete_folder and delete_email to remove a folder or email — both move the
-item to Deleted Items (recoverable, not permanent) and are DESTRUCTIVE: they always prompt the user
-to confirm before anything is deleted, and return a cancellation message if declined.
+item to Deleted Items (recoverable, not permanent) and are DESTRUCTIVE: the user is asked to confirm
+before anything is deleted, and a declined deletion returns a cancellation message. When the user
+asks to delete several items, gather all their ids first (via search_emails/list_emails/list_folders),
+then issue ALL the delete calls together in the same turn so the user confirms the whole batch with a
+single dialog rather than one prompt per item.
 
 Labels and retention: use list_labels/create_label to view and create labels (Outlook categories),
 and apply_label/remove_label to add or remove labels on a specific email — all non-destructive, no
@@ -652,22 +655,12 @@ async function executeTool(
       case "move_email": {
         const itemId = args.item_id as string;
         const folderId = args.folder_id as string;
-        const confirmed = await confirmBatchAction(`Move email ${itemId} to the selected folder?`);
-        if (!confirmed) {
-          return "Move cancelled: the user did not confirm the dialog.";
-        }
         await adapter.moveEmail(itemId, folderId);
         return "Email moved successfully.";
       }
       case "apply_categories": {
         const itemId = args.item_id as string;
         const categories = parseCategoriesArg(args.categories);
-        const confirmed = await confirmBatchAction(
-          `Apply categories (${categories.join(", ")}) to email ${itemId}?`
-        );
-        if (!confirmed) {
-          return "Apply categories cancelled: the user did not confirm the dialog.";
-        }
         await adapter.applyCategories(itemId, categories);
         return "Categories applied successfully.";
       }
@@ -677,27 +670,17 @@ async function executeTool(
         const folder = await adapter.createFolder(name, parentFolderId);
         return JSON.stringify(folder);
       }
+      // delete_folder / delete_email are DESTRUCTIVE. Confirmation is handled
+      // once per turn at the loop level (see runAgentLoop), which batches every
+      // deletion requested together into a single dialog — so by the time
+      // executeTool runs, the user has already approved this deletion.
       case "delete_folder": {
         const folderId = requireNonBlankString(args.folder_id, "folder_id");
-        const displayName = await resolveFolderDisplayName(adapter, folderId);
-        const confirmed = await confirmBatchAction(
-          `Delete folder "${displayName}"? It will be moved to Deleted Items (recoverable).`
-        );
-        if (!confirmed) {
-          return "Delete folder cancelled: the user did not confirm the dialog.";
-        }
         await adapter.deleteFolder(folderId);
         return "Folder deleted successfully (moved to Deleted Items).";
       }
       case "delete_email": {
         const itemId = requireNonBlankString(args.item_id, "item_id");
-        const subject = await resolveEmailSubject(adapter, itemId);
-        const confirmed = await confirmBatchAction(
-          `Delete email "${subject}"? It will be moved to Deleted Items (recoverable).`
-        );
-        if (!confirmed) {
-          return "Delete email cancelled: the user did not confirm the dialog.";
-        }
         await adapter.deleteEmail(itemId);
         return "Email deleted successfully (moved to Deleted Items).";
       }
@@ -915,6 +898,62 @@ class CitationTracker {
  * (see `CitationTracker`), so the UI can show a deterministic "Sources" list under the
  * answer rather than trusting the model to self-report what it read.
  */
+/** Destructive tools whose execution requires an explicit user confirmation. */
+const DESTRUCTIVE_TOOLS = new Set(["delete_email", "delete_folder"]);
+
+/**
+ * Confirms every destructive deletion requested in a single turn with ONE
+ * dialog (listing all targets) rather than one dialog per object. Only calls
+ * with a valid, non-blank target id are included — a blank id is left to
+ * {@link executeTool}, which returns an argument error without ever prompting.
+ * Returns the set of tool-call ids the user declined (empty when nothing needed
+ * confirmation, or the user approved the batch).
+ */
+async function confirmPendingDeletions(
+  toolCalls: Array<{ id: string; function: { name: string; arguments: string } }>,
+  adapter: MailboxAdapter
+): Promise<Set<string>> {
+  const pending: Array<{ id: string; noun: "email" | "folder"; name: string }> = [];
+  for (const tc of toolCalls) {
+    const toolName = tc.function.name;
+    if (!DESTRUCTIVE_TOOLS.has(toolName)) continue;
+    let args: Record<string, unknown>;
+    try {
+      args = JSON.parse(tc.function.arguments) as Record<string, unknown>;
+    } catch {
+      continue; // malformed args → executeTool surfaces the error, no prompt
+    }
+    if (toolName === "delete_email") {
+      const id = args.item_id;
+      if (typeof id === "string" && id.trim()) {
+        pending.push({ id: tc.id, noun: "email", name: await resolveEmailSubject(adapter, id) });
+      }
+    } else {
+      const id = args.folder_id;
+      if (typeof id === "string" && id.trim()) {
+        pending.push({
+          id: tc.id,
+          noun: "folder",
+          name: await resolveFolderDisplayName(adapter, id),
+        });
+      }
+    }
+  }
+
+  if (pending.length === 0) {
+    return new Set();
+  }
+
+  const message =
+    pending.length === 1
+      ? `Delete ${pending[0].noun} "${pending[0].name}"? It will be moved to Deleted Items (recoverable).`
+      : `Delete these ${pending.length} items? They will be moved to Deleted Items (recoverable):\n` +
+        pending.map((p) => `• ${p.noun} "${p.name}"`).join("\n");
+
+  const approved = await confirmBatchAction(message);
+  return approved ? new Set() : new Set(pending.map((p) => p.id));
+}
+
 export async function runAgentLoop(
   messages: Message[],
   adapter: MailboxAdapter,
@@ -940,12 +979,22 @@ export async function runAgentLoop(
       tool_calls: response.tool_calls,
     });
 
+    // Batch confirmation: every DESTRUCTIVE deletion the model requested in THIS
+    // turn is confirmed with a single dialog listing all targets, instead of one
+    // dialog per object. Decline → all those deletions are cancelled; the rest of
+    // the turn's (non-destructive) tool calls still run.
+    const declinedToolCallIds = await confirmPendingDeletions(response.tool_calls, adapter);
+
     for (const toolCall of response.tool_calls) {
       const toolName = toolCall.function.name;
       onToolStatus(TOOL_STATUS_LABELS[toolName] ?? `Running ${toolName}…`);
 
       const args = JSON.parse(toolCall.function.arguments) as Record<string, unknown>;
-      const result = await executeTool(toolName, args, adapter);
+      const result = declinedToolCallIds.has(toolCall.id)
+        ? toolName === "delete_email"
+          ? "Delete email cancelled: the user did not confirm the dialog."
+          : "Delete folder cancelled: the user did not confirm the dialog."
+        : await executeTool(toolName, args, adapter);
 
       citations.observeToolResult(toolName, result);
       if (toolName === "get_email_body") {
@@ -961,8 +1010,20 @@ export async function runAgentLoop(
     }
   }
 
+  // The loop spent its whole tool-calling budget without the model ever
+  // producing a tool-free answer. Instead of a canned failure, make one last
+  // call with tools disabled (empty tool list → no `tools`/`tool_choice` sent),
+  // so the model must answer in natural language from everything it gathered
+  // across the previous turns. Only if that still yields no content do we fall
+  // back to the guidance message.
+  const finalResponse = onDelta
+    ? await sendChatStream(loopMessages, [], settings, onDelta)
+    : await sendChat(loopMessages, [], settings);
+
   return {
-    text: "I wasn't able to complete that request within the allowed steps. Please try a more specific prompt.",
+    text:
+      finalResponse.content ??
+      "I wasn't able to complete that request within the allowed steps. Please try a more specific prompt.",
     sources: citations.sources,
   };
 }

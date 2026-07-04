@@ -418,23 +418,46 @@ describe("runAgentLoop", () => {
     expect(result.text).toBe("The attachment says hello.");
   });
 
-  it("RunAgentLoop_WhenMaxIterationsReached_ReturnsTimeoutMessage", async () => {
-    vi.mocked(sendChat).mockResolvedValue({
-      content: null,
-      tool_calls: [
-        {
-          id: "call_loop",
-          type: "function",
-          function: { name: "list_emails", arguments: '{"filter":"today"}' },
-        },
-      ],
+  const LOOPING_TOOL_CALL = {
+    content: null,
+    tool_calls: [
+      {
+        id: "call_loop",
+        type: "function" as const,
+        function: { name: "list_emails", arguments: '{"filter":"today"}' },
+      },
+    ],
+  };
+
+  it("RunAgentLoop_WhenMaxIterationsReached_ForcesToolFreeFinalAnswer", async () => {
+    // Every tool-enabled turn keeps calling a tool; the final tool-free turn
+    // (tools === []) must produce a natural-language answer instead of the
+    // canned timeout message.
+    vi.mocked(sendChat).mockImplementation(async (_messages, tools) => {
+      if (tools.length === 0) {
+        return { content: "Here's the best answer I can give.", tool_calls: null };
+      }
+      return LOOPING_TOOL_CALL;
     });
     const adapter = makeMockAdapter();
 
     const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
 
+    expect(result.text).toBe("Here's the best answer I can give.");
+    // 25 tool-calling turns (MAX_ITERATIONS) + 1 forced tool-free final turn.
+    expect(sendChat).toHaveBeenCalledTimes(26);
+    expect(sendChat).toHaveBeenLastCalledWith(expect.anything(), [], SETTINGS);
+  });
+
+  it("RunAgentLoop_WhenFinalToolFreeAnswerEmpty_ReturnsTimeoutMessage", async () => {
+    // Even the tool-free turn yields no content → fall back to the guidance.
+    vi.mocked(sendChat).mockResolvedValue(LOOPING_TOOL_CALL);
+    const adapter = makeMockAdapter();
+
+    const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
     expect(result.text).toContain("wasn't able to complete");
-    expect(sendChat).toHaveBeenCalledTimes(6);
+    expect(sendChat).toHaveBeenCalledTimes(26);
   });
 
   it("RunAgentLoop_WhenToolFails_AppendsErrorAndContinues", async () => {
@@ -679,6 +702,63 @@ describe("runAgentLoop", () => {
       const secondCallMessages = vi.mocked(sendChat).mock.calls[1][0] as Message[];
       const toolResult = secondCallMessages.find((m) => m.role === "tool");
       expect(toolResult?.content).toContain("cancelled");
+    });
+
+    it("RunAgentLoop_WhenLlmDeletesMultipleInOneTurn_ConfirmsOnceForTheBatch", async () => {
+      vi.mocked(confirmBatchAction).mockResolvedValue(true);
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "d1",
+              type: "function",
+              function: { name: "delete_email", arguments: '{"item_id":"msg1"}' },
+            },
+            {
+              id: "d2",
+              type: "function",
+              function: { name: "delete_email", arguments: '{"item_id":"msg2"}' },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Done.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      // A single dialog covers both deletions (not one per object).
+      expect(confirmBatchAction).toHaveBeenCalledTimes(1);
+      expect(confirmBatchAction).toHaveBeenCalledWith(expect.stringContaining("2 items"));
+      expect(adapter.deleteEmail).toHaveBeenCalledWith("msg1");
+      expect(adapter.deleteEmail).toHaveBeenCalledWith("msg2");
+    });
+
+    it("RunAgentLoop_WhenBatchDeletionDeclined_CancelsEveryItemInTheBatch", async () => {
+      vi.mocked(confirmBatchAction).mockResolvedValue(false);
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "d1",
+              type: "function",
+              function: { name: "delete_email", arguments: '{"item_id":"msg1"}' },
+            },
+            {
+              id: "d2",
+              type: "function",
+              function: { name: "delete_email", arguments: '{"item_id":"msg2"}' },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Cancelled.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(confirmBatchAction).toHaveBeenCalledTimes(1);
+      expect(adapter.deleteEmail).not.toHaveBeenCalled();
     });
 
     it("RunAgentLoop_WhenLlmCallsCreateFolderWithBlankName_ReturnsErrorWithoutCallingAdapter", async () => {
