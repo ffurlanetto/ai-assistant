@@ -76,6 +76,36 @@ function parseCategoriesArg(value: unknown): string[] {
     .filter((c) => c.length > 0);
 }
 
+/**
+ * Normalizes a tool's "list of ids" argument into a de-duplicated array of
+ * non-blank strings. Accepts a real JSON array (the tool schema), a
+ * JSON-encoded array string, or a comma-separated string — different models
+ * emit array arguments differently.
+ */
+function parseIdListArg(value: unknown): string[] {
+  let raw: unknown = value;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed.startsWith("[")) {
+      try {
+        raw = JSON.parse(trimmed);
+      } catch {
+        raw = trimmed.split(",");
+      }
+    } else {
+      raw = trimmed.split(",");
+    }
+  }
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const ids = raw
+    .filter((v): v is string => typeof v === "string")
+    .map((v) => v.trim())
+    .filter((v) => v.length > 0);
+  return Array.from(new Set(ids));
+}
+
 export const EMAIL_TOOLS: ToolDefinition[] = [
   {
     type: "function",
@@ -320,17 +350,38 @@ export const EMAIL_TOOLS: ToolDefinition[] = [
     function: {
       name: "delete_email",
       description:
-        "Delete an email by item ID. This moves the message to Deleted Items (recoverable) — it is " +
-        "not a permanent delete. DESTRUCTIVE: the user is asked to confirm before the delete is " +
-        "applied. When deleting several emails, issue all the delete calls together in the same " +
-        "turn — the user then confirms them all with a SINGLE dialog. A declined deletion returns " +
-        "a cancellation message.",
+        "Delete a SINGLE email by item ID. This moves the message to Deleted Items (recoverable) — " +
+        "it is not a permanent delete. DESTRUCTIVE: the user is asked to confirm before the delete " +
+        "is applied. To delete SEVERAL emails, use delete_emails instead (one call, one " +
+        "confirmation). A declined deletion returns a cancellation message.",
       parameters: {
         type: "object",
         properties: {
           item_id: { type: "string", description: "Email item ID to delete" },
         },
         required: ["item_id"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "delete_emails",
+      description:
+        "Delete SEVERAL emails at once, given a list of item IDs. Each message is moved to Deleted " +
+        "Items (recoverable) — not a permanent delete. DESTRUCTIVE: the user confirms the whole " +
+        "batch with a SINGLE dialog before anything is deleted; a decline cancels all of them. " +
+        "Prefer this over multiple delete_email calls when removing more than one email.",
+      parameters: {
+        type: "object",
+        properties: {
+          item_ids: {
+            type: "array",
+            items: { type: "string" },
+            description: "Email item IDs to delete (from list_emails/search_emails)",
+          },
+        },
+        required: ["item_ids"],
       },
     },
   },
@@ -513,6 +564,7 @@ const TOOL_STATUS_LABELS: Record<string, string> = {
   create_folder: "Creating folder…",
   delete_folder: "Deleting folder…",
   delete_email: "Deleting email…",
+  delete_emails: "Deleting emails…",
   list_rules: "Listing triage rules…",
   upsert_rule: "Saving triage rule…",
   delete_rule: "Deleting triage rule…",
@@ -580,12 +632,13 @@ immediately without a confirmation dialog — call them only when the user has c
 action.
 
 Folder and email management: use create_folder to create a new mail folder (non-destructive, no
-confirmation needed). Use delete_folder and delete_email to remove a folder or email — both move the
-item to Deleted Items (recoverable, not permanent) and are DESTRUCTIVE: the user is asked to confirm
-before anything is deleted, and a declined deletion returns a cancellation message. When the user
-asks to delete several items, gather all their ids first (via search_emails/list_emails/list_folders),
-then issue ALL the delete calls together in the same turn so the user confirms the whole batch with a
-single dialog rather than one prompt per item.
+confirmation needed). Use delete_folder to remove a folder, delete_email to remove ONE email, and
+delete_emails (with a list of item IDs) to remove SEVERAL emails at once. All deletions move the item
+to Deleted Items (recoverable, not permanent) and are DESTRUCTIVE: the user is asked to confirm before
+anything is deleted, and a declined deletion returns a cancellation message. When the user asks to
+delete several emails, gather all their ids first (via search_emails/list_emails), then call
+delete_emails ONCE with the full list so the user confirms the whole batch with a single dialog rather
+than one prompt per email.
 
 Labels and retention: use list_labels/create_label to view and create labels (Outlook categories),
 and apply_label/remove_label to add or remove labels on a specific email — all non-destructive, no
@@ -683,6 +736,28 @@ async function executeTool(
         const itemId = requireNonBlankString(args.item_id, "item_id");
         await adapter.deleteEmail(itemId);
         return "Email deleted successfully (moved to Deleted Items).";
+      }
+      case "delete_emails": {
+        const ids = parseIdListArg(args.item_ids);
+        if (ids.length === 0) {
+          throw new Error("Missing or empty required argument: item_ids");
+        }
+        // Delete each independently so one failure doesn't abort the rest; the
+        // per-email confirmation was already given once for the whole batch.
+        let deleted = 0;
+        const failures: string[] = [];
+        for (const id of ids) {
+          try {
+            await adapter.deleteEmail(id);
+            deleted++;
+          } catch (error) {
+            failures.push(error instanceof Error ? error.message : "unknown error");
+          }
+        }
+        if (failures.length === 0) {
+          return `Deleted ${deleted} email(s) successfully (moved to Deleted Items).`;
+        }
+        return `Deleted ${deleted} of ${ids.length} email(s); ${failures.length} failed: ${failures.join("; ")}`;
       }
       case "list_rules":
         return JSON.stringify(loadRules());
@@ -899,7 +974,7 @@ class CitationTracker {
  * answer rather than trusting the model to self-report what it read.
  */
 /** Destructive tools whose execution requires an explicit user confirmation. */
-const DESTRUCTIVE_TOOLS = new Set(["delete_email", "delete_folder"]);
+const DESTRUCTIVE_TOOLS = new Set(["delete_email", "delete_emails", "delete_folder"]);
 
 /**
  * Confirms every destructive deletion requested in a single turn with ONE
@@ -926,6 +1001,12 @@ async function confirmPendingDeletions(
     if (toolName === "delete_email") {
       const id = args.item_id;
       if (typeof id === "string" && id.trim()) {
+        pending.push({ id: tc.id, noun: "email", name: await resolveEmailSubject(adapter, id) });
+      }
+    } else if (toolName === "delete_emails") {
+      // One tool call carrying many ids — expand each into its own line so the
+      // confirmation lists every message, while the whole call shares one id.
+      for (const id of parseIdListArg(args.item_ids)) {
         pending.push({ id: tc.id, noun: "email", name: await resolveEmailSubject(adapter, id) });
       }
     } else {
@@ -991,9 +1072,9 @@ export async function runAgentLoop(
 
       const args = JSON.parse(toolCall.function.arguments) as Record<string, unknown>;
       const result = declinedToolCallIds.has(toolCall.id)
-        ? toolName === "delete_email"
-          ? "Delete email cancelled: the user did not confirm the dialog."
-          : "Delete folder cancelled: the user did not confirm the dialog."
+        ? toolName === "delete_folder"
+          ? "Delete folder cancelled: the user did not confirm the dialog."
+          : "Delete email cancelled: the user did not confirm the dialog."
         : await executeTool(toolName, args, adapter);
 
       citations.observeToolResult(toolName, result);

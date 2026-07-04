@@ -156,8 +156,8 @@ describe("buildSystemPrompt", () => {
 });
 
 describe("EMAIL_TOOLS", () => {
-  it("EmailTools_ContainsTwentyThreeTools", () => {
-    expect(EMAIL_TOOLS).toHaveLength(23);
+  it("EmailTools_ContainsTwentyFourTools", () => {
+    expect(EMAIL_TOOLS).toHaveLength(24);
     const names = EMAIL_TOOLS.map((t) => t.function.name);
     expect(names).toContain("list_emails");
     expect(names).toContain("search_emails");
@@ -176,6 +176,7 @@ describe("EMAIL_TOOLS", () => {
     expect(names).toContain("create_folder");
     expect(names).toContain("delete_folder");
     expect(names).toContain("delete_email");
+    expect(names).toContain("delete_emails");
     expect(names).toContain("list_labels");
     expect(names).toContain("create_label");
     expect(names).toContain("apply_label");
@@ -759,6 +760,81 @@ describe("runAgentLoop", () => {
 
       expect(confirmBatchAction).toHaveBeenCalledTimes(1);
       expect(adapter.deleteEmail).not.toHaveBeenCalled();
+    });
+
+    it("RunAgentLoop_WhenLlmCallsDeleteEmailsAndUserConfirms_DeletesAllWithOneConfirmation", async () => {
+      vi.mocked(confirmBatchAction).mockResolvedValue(true);
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_des",
+              type: "function",
+              function: {
+                name: "delete_emails",
+                arguments: '{"item_ids":["msg1","msg2","msg3"]}',
+              },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Done.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      // One dialog for the whole list, listing all three messages.
+      expect(confirmBatchAction).toHaveBeenCalledTimes(1);
+      expect(confirmBatchAction).toHaveBeenCalledWith(expect.stringContaining("3 items"));
+      expect(adapter.deleteEmail).toHaveBeenCalledWith("msg1");
+      expect(adapter.deleteEmail).toHaveBeenCalledWith("msg2");
+      expect(adapter.deleteEmail).toHaveBeenCalledWith("msg3");
+    });
+
+    it("RunAgentLoop_WhenLlmCallsDeleteEmailsAndUserDeclines_DeletesNothing", async () => {
+      vi.mocked(confirmBatchAction).mockResolvedValue(false);
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_des",
+              type: "function",
+              function: { name: "delete_emails", arguments: '{"item_ids":["msg1","msg2"]}' },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Cancelled.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(confirmBatchAction).toHaveBeenCalledTimes(1);
+      expect(adapter.deleteEmail).not.toHaveBeenCalled();
+    });
+
+    it("RunAgentLoop_WhenDeleteEmailsHasEmptyList_ReturnsErrorWithoutConfirming", async () => {
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_des",
+              type: "function",
+              function: { name: "delete_emails", arguments: '{"item_ids":[]}' },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Nothing to do.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(confirmBatchAction).not.toHaveBeenCalled();
+      expect(adapter.deleteEmail).not.toHaveBeenCalled();
+      const secondCallMessages = vi.mocked(sendChat).mock.calls[1][0] as Message[];
+      const toolResult = secondCallMessages.find((m) => m.role === "tool");
+      expect(toolResult?.content).toContain("item_ids");
     });
 
     it("RunAgentLoop_WhenLlmCallsCreateFolderWithBlankName_ReturnsErrorWithoutCallingAdapter", async () => {
