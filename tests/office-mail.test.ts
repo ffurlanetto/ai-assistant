@@ -66,6 +66,28 @@ describe('readCurrentEmail', () => {
 
     await expect(readCurrentEmail()).rejects.toThrow('Failed to read email subject: Read error');
     });
+
+  // Read mode (an opened/selected message): item.subject is a plain string, NOT
+  // a Subject object with getAsync (that shape is compose-only). Reading it must
+  // not call getAsync — doing so throws "subject.getAsync is not a function",
+  // which getEmailContext swallowed to null (the "no email context" bug).
+  it('ReadCurrentEmail_WhenSubjectIsStringReadMode_ReturnsSubjectWithoutCallingGetAsync', async () => {
+    const original = Office.context.mailbox.item.subject;
+    // @ts-expect-error simulating read-mode subject (a plain string)
+    Office.context.mailbox.item.subject = 'Read-mode subject';
+    vi.mocked(Office.context.mailbox.item.body.getAsync).mockImplementation(
+      (_: unknown, cb: (r: { status: string; value: string }) => void) => {
+        cb({ status: 'succeeded', value: 'Body content' });
+      }
+    );
+    try {
+      const result = await readCurrentEmail();
+      expect(result.subject).toBe('Read-mode subject');
+      expect(result.body).toBe('Body content');
+    } finally {
+      Office.context.mailbox.item.subject = original;
+    }
+  });
 });
 
 describe('insertReplyBody', () => {
@@ -132,6 +154,25 @@ describe('getEmailContext', () => {
     expect(result?.body).toBe('Body content');
     expect(result?.from).toBe('sender@example.com');
     });
+
+  it('GetEmailContext_WhenSubjectIsStringReadMode_ReturnsContext', async () => {
+    const original = Office.context.mailbox.item.subject;
+    // @ts-expect-error simulating read-mode subject (a plain string)
+    Office.context.mailbox.item.subject = 'Live subject';
+    vi.mocked(Office.context.mailbox.item.body.getAsync).mockImplementation(
+      (_: unknown, cb: (r: { status: string; value: string }) => void) => {
+        cb({ status: 'succeeded', value: 'Live body' });
+      }
+    );
+    try {
+      const result = await getEmailContext();
+      expect(result).not.toBeNull();
+      expect(result?.subject).toBe('Live subject');
+      expect(result?.body).toBe('Live body');
+    } finally {
+      Office.context.mailbox.item.subject = original;
+    }
+  });
 
   it('GetEmailContext_WhenReadCurrentEmailThrows_ReturnsNull', async () => {
     vi.mocked(Office.context.mailbox.item.body.getAsync).mockImplementation(

@@ -37,8 +37,8 @@ import {
   isGraphConsentError,
   getConsentScopes,
 } from "../mailbox-adapter";
-import { runAgentLoop, buildSystemPrompt, distillStyleProfile } from "../agent-loop";
-import { resolveSettings, isLoopbackBaseUrl, loadStyleProfile, saveStyleProfile } from "../settings";
+import { runAgentLoop, buildSystemPrompt } from "../agent-loop";
+import { resolveSettings, isLoopbackBaseUrl, loadStyleProfile } from "../settings";
 import { AiError } from "../ai-client";
 import { DEFAULT_APP_NAME } from "../config";
 import type { EmailContext } from "../office-mail";
@@ -90,14 +90,9 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   const [needsConsent, setNeedsConsent] = useState(false);
   const [consentScopes, setConsentScopes] = useState<string[]>([]);
   const [elevating, setElevating] = useState(false);
-  const [styleProfile, setStyleProfile] = useState<StyleProfile | null>(() => loadStyleProfile());
-  const [isRemembering, setIsRemembering] = useState(false);
-  const [styleFeedback, setStyleFeedback] = useState<{ intent: "success" | "error"; text: string } | null>(
-    null
-  );
+  const [styleProfile] = useState<StyleProfile | null>(() => loadStyleProfile());
   const [showRules, setShowRules] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const hasDraft = messages.some(m => m.role === "assistant");
 
   useEffect(() => {
     setHasItem(hasActiveMailItem());
@@ -311,33 +306,6 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
       // defensively so an unexpected rejection can't leave a stuck spinner.
     } finally {
       setElevating(false);
-    }
-  }
-
-  /**
-   * Distills the current session's writing-style feedback into a compact,
-   * persistent `StyleProfile` and saves it to roamingSettings — the "remember
-   * this style" action from the coaching-memory plan. The agent stays
-   * stateless: this externalizes memory rather than growing conversation state.
-   */
-  async function handleRememberStyle() {
-    if (messages.length === 0 || isRemembering) return;
-
-    setIsRemembering(true);
-    setStyleFeedback(null);
-    try {
-      const settings = resolveSettings(policy);
-      const distilled = await distillStyleProfile(messages, settings);
-      await saveStyleProfile(distilled);
-      setStyleProfile(distilled);
-      setStyleFeedback({ intent: "success", text: "Writing style saved." });
-    } catch {
-      setStyleFeedback({
-        intent: "error",
-        text: "Couldn't save your writing style. Please try again.",
-      });
-    } finally {
-      setIsRemembering(false);
     }
   }
 
@@ -560,22 +528,6 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
           gap: 8,
         }}
       >
-        {styleFeedback && (
-          <MessageBar intent={styleFeedback.intent}>
-            <MessageBarBody>{styleFeedback.text}</MessageBarBody>
-          </MessageBar>
-        )}
-        {hasDraft && (
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-            {isRemembering ? (
-              <Spinner size="tiny" label="Saving style…" />
-            ) : (
-              <Button size="small" appearance="secondary" onClick={() => void handleRememberStyle()}>
-                Remember this style
-              </Button>
-            )}
-          </div>
-        )}
         <QuickActions
           hasEmail={hasItem}
           onAction={prompt => void handleSend(prompt)}

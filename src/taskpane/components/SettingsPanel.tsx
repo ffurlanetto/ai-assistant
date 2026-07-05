@@ -51,6 +51,9 @@ export function SettingsPanel({ onSave, onClose }: SettingsPanelProps) {
   const [models, setModels] = useState<string[]>([]);
   const [loadingModels, setLoadingModels] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
+  // Bug 5: refresh reloaded models but showed nothing, so it felt broken.
+  // Confirm every load outcome explicitly (count, or an empty-endpoint hint).
+  const [modelsFeedback, setModelsFeedback] = useState<string | null>(null);
   const [accountName, setAccountName] = useState<string | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
   const [mailboxFeedback, setMailboxFeedback] = useState<{
@@ -129,9 +132,15 @@ export function SettingsPanel({ onSave, onClose }: SettingsPanelProps) {
   const loadModels = async () => {
     setLoadingModels(true);
     setModelsError(null);
+    setModelsFeedback(null);
     try {
       const list = await listModels(settings);
       setModels(list);
+      setModelsFeedback(
+        list.length > 0
+          ? `${list.length} model${list.length === 1 ? '' : 's'} loaded.`
+          : 'This endpoint returned no models — enter the model name manually.'
+      );
     } catch (e) {
       setModelsError(e instanceof Error ? e.message : 'Unknown error');
     } finally {
@@ -250,6 +259,11 @@ export function SettingsPanel({ onSave, onClose }: SettingsPanelProps) {
           {modelsError && (
             <MessageBar intent="warning">
               <MessageBarBody>Could not load models: {modelsError}</MessageBarBody>
+            </MessageBar>
+          )}
+          {!modelsError && modelsFeedback && (
+            <MessageBar intent={models.length > 0 ? 'success' : 'info'}>
+              <MessageBarBody>{modelsFeedback}</MessageBarBody>
             </MessageBar>
           )}
         </Field>

@@ -72,8 +72,8 @@ import {
   addItemChangedHandler,
   removeItemChangedHandler,
 } from '../../src/taskpane/office-mail';
-import { runAgentLoop, distillStyleProfile } from '../../src/taskpane/agent-loop';
-import { loadSettings, resolveSettings, loadStyleProfile, saveStyleProfile } from '../../src/taskpane/settings';
+import { runAgentLoop } from '../../src/taskpane/agent-loop';
+import { loadSettings, resolveSettings, loadStyleProfile } from '../../src/taskpane/settings';
 import {
   detectAdapter,
   connectGraphAdapter,
@@ -103,7 +103,6 @@ describe('ChatPanel', () => {
       graphClientId: '',
     });
     vi.mocked(loadStyleProfile).mockReturnValue(null);
-    vi.mocked(saveStyleProfile).mockResolvedValue(undefined);
     vi.mocked(isGraphConsentError).mockReturnValue(false);
     vi.mocked(getConsentScopes).mockReturnValue([]);
   });
@@ -409,49 +408,16 @@ describe('ChatPanel', () => {
       await waitFor(() => expect(screen.queryByText('Here is your answer.')).not.toBeNull());
     }
 
-    it('ChatPanel_BeforeAnyDraft_HidesRememberStyleButton', async () => {
+    it('ChatPanel_BeforeAnyReply_DoesNotShowRememberStyleButton', async () => {
       wrap(<ChatPanel onSettings={onSettings} />);
       await waitFor(() => screen.queryByRole('textbox') !== null);
       expect(screen.queryByRole('button', { name: /remember this style/i })).toBeNull();
     });
 
-    it('ChatPanel_AfterADraftExists_ShowsRememberStyleButton', async () => {
+    it('ChatPanel_AfterAssistantReplies_NeverShowsRememberStyleButton', async () => {
       wrap(<ChatPanel onSettings={onSettings} />);
       await sendAndAwaitReply();
-      expect(screen.queryByRole('button', { name: /remember this style/i })).not.toBeNull();
-    });
-
-    it('ChatPanel_WhenRememberStyleClicked_DistillsAndSavesProfile', async () => {
-      const profile = {
-        tone: 'formal',
-        length: 'short',
-        greeting: 'Dear',
-        signature: 'Best regards',
-        dosAndDonts: ['Avoid slang'],
-        language: 'en',
-      };
-      vi.mocked(distillStyleProfile).mockResolvedValue(profile);
-
-      wrap(<ChatPanel onSettings={onSettings} />);
-      await sendAndAwaitReply();
-
-      fireEvent.click(screen.getByRole('button', { name: /remember this style/i }));
-
-      await waitFor(() => expect(saveStyleProfile).toHaveBeenCalledWith(profile));
-      expect(distillStyleProfile).toHaveBeenCalled();
-      await waitFor(() => expect(screen.queryByText(/style saved/i)).not.toBeNull());
-    });
-
-    it('ChatPanel_WhenDistillFails_ShowsErrorFeedback', async () => {
-      vi.mocked(distillStyleProfile).mockRejectedValue(new Error('bad json'));
-
-      wrap(<ChatPanel onSettings={onSettings} />);
-      await sendAndAwaitReply();
-
-      fireEvent.click(screen.getByRole('button', { name: /remember this style/i }));
-
-      await waitFor(() => expect(screen.queryByText(/couldn't save/i)).not.toBeNull());
-      expect(saveStyleProfile).not.toHaveBeenCalled();
+      expect(screen.queryByRole('button', { name: /remember this style/i })).toBeNull();
     });
 
     it('ChatPanel_AfterADraftExists_DoesNotShowInlineToneOrLengthControls', async () => {

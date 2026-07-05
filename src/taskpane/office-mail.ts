@@ -1,3 +1,5 @@
+import { debugLog } from "./debug";
+
 export interface EmailContext {
   subject: string;
   body: string;
@@ -45,15 +47,24 @@ export async function readCurrentEmail(): Promise<EmailContext> {
     });
   });
 
-  const subject = await new Promise<string>((resolve, reject) => {
-    item.subject.getAsync((result: Office.AsyncResult<string>) => {
-      if (result.status === Office.AsyncResultStatus.Failed) {
-        reject(new Error(`Failed to read email subject: ${result.error?.message ?? "unknown"}`));
-        return;
-      }
-      resolve(result.value ?? "");
-    });
-  });
+  // In READ mode (an opened/selected message) item.subject is a plain string;
+  // the Subject object with getAsync() is compose-only (Office docs). Calling
+  // getAsync on the read-mode string throws "not a function" — the bug that left
+  // getEmailContext returning null and the assistant with no email context.
+  const subject =
+    typeof item.subject === "string"
+      ? item.subject
+      : await new Promise<string>((resolve, reject) => {
+          (item.subject as Office.Subject).getAsync((result: Office.AsyncResult<string>) => {
+            if (result.status === Office.AsyncResultStatus.Failed) {
+              reject(
+                new Error(`Failed to read email subject: ${result.error?.message ?? "unknown"}`)
+              );
+              return;
+            }
+            resolve(result.value ?? "");
+          });
+        });
 
   const from: string =
     (item.from as { emailAddress?: string } | undefined)?.emailAddress ??
@@ -98,7 +109,11 @@ export async function applyCategories(categories: string[]): Promise<void> {
 export async function getEmailContext(): Promise<EmailContext | null> {
   try {
     return await readCurrentEmail();
-  } catch {
+  } catch (error) {
+    // Returning null is intentional (no item / read failure → no context pill),
+    // but never swallow the reason silently: a broken read must be diagnosable
+    // (CLAUDE.md A3). Enable with localStorage.aiAssistantDebug = "1".
+    debugLog("office-mail:context-read-failed", error instanceof Error ? error.name : "unknown");
     return null;
   }
 }

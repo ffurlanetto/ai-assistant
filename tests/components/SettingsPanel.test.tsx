@@ -170,6 +170,20 @@ describe('SettingsPanel', () => {
     await waitFor(() => expect(listModels).toHaveBeenCalledTimes(2));
   });
 
+  // Bug 5: refresh worked but gave no visible feedback (identical reload → the
+  // user perceived "nothing happened"). Loading models must confirm the outcome.
+  it('SettingsPanel_WhenModelsLoad_ShowsLoadedCountFeedback', async () => {
+    vi.mocked(listModels).mockResolvedValue(['gpt-4o-mini', 'gpt-oss-120b']);
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    expect(await screen.findByText(/2 models loaded/i)).not.toBeNull();
+  });
+
+  it('SettingsPanel_WhenEndpointReturnsNoModels_ShowsManualEntryHint', async () => {
+    vi.mocked(listModels).mockResolvedValue([]);
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    expect(await screen.findByText(/no models/i)).not.toBeNull();
+  });
+
   it('SettingsPanel_WhenModelFieldLocked_DisablesCombobox', async () => {
     vi.mocked(loadPolicy).mockResolvedValue({ model: 'org-model', locked: ['model'] });
     render(<SettingsPanel onSave={onSave} onClose={onClose} />);

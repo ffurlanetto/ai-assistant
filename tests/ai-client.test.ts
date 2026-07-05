@@ -231,6 +231,21 @@ describe('listModels', () => {
     expect(headers.Authorization).toBeUndefined();
   });
 
+  it('ListModels_WhenResponseHasNoDataField_ReturnsEmptyArray', async () => {
+    // Some gateways return 200 with a non-standard schema (no `data`). This must
+    // yield [] (not crash) — the UI then surfaces the "no models" hint (Bug 5).
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ object: 'list' }) });
+    await expect(listModels(SETTINGS)).resolves.toEqual([]);
+  });
+
+  it('ListModels_WhenIdsAreNonString_FiltersThemOut', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: [{ id: 'gpt-4o' }, { id: null }, { name: 'no-id' }] }),
+    });
+    await expect(listModels(SETTINGS)).resolves.toEqual(['gpt-4o']);
+  });
+
   it('ListModels_WhenResponseNotOk_ThrowsAiError', async () => {
     global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 404, statusText: 'Not Found' });
     await expect(listModels(SETTINGS)).rejects.toThrow(AiError);

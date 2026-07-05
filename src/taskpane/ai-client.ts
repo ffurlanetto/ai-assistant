@@ -1,4 +1,5 @@
 import { isLoopbackBaseUrl, type AddinSettings } from "./settings";
+import { debugLog } from "./debug";
 
 /** A single tool invocation requested by the model. Shared by `Message` (what we
  * send back) and `ChatResponse` (what a provider returns) — the one boundary
@@ -305,7 +306,14 @@ export async function listModels(settings: AddinSettings): Promise<string[]> {
     throw new AiError(`AI provider error: ${response.statusText}`, response.status);
   }
 
-  const data = (await response.json()) as { data?: Array<{ id: string }> };
-  const ids = (data.data ?? []).map((m) => m.id);
+  const data = (await response.json()) as { data?: Array<{ id?: unknown }> };
+  const ids = (data.data ?? [])
+    .map((m) => m.id)
+    .filter((id): id is string => typeof id === "string" && id.length > 0);
+  // Instrumentation: an OK response that yields zero models is a real, silent
+  // failure mode (endpoint doesn't implement /models, or a non-standard schema).
+  // Log the count so it's diagnosable rather than looking like the button did
+  // nothing (Bug 5). Enable with localStorage.aiAssistantDebug = "1".
+  debugLog("models:loaded", { count: ids.length });
   return ids.sort((a, b) => a.localeCompare(b));
 }
