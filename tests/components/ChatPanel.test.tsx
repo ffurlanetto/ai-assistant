@@ -30,6 +30,15 @@ vi.mock('../../src/taskpane/agent-loop', () => ({
   EMAIL_TOOLS: [],
 }));
 
+vi.mock('../../src/taskpane/history', () => ({
+  listConversations: vi.fn(() => []),
+  loadConversation: vi.fn(() => null),
+  saveConversation: vi.fn(),
+  deleteConversation: vi.fn(),
+  newConversationId: vi.fn(() => 'conv-1'),
+  deriveTitle: vi.fn((t: string) => t.slice(0, 60)),
+}));
+
 vi.mock('../../src/taskpane/settings', () => {
   const loadSettings = vi.fn().mockReturnValue({
     baseUrl: 'https://api.openai.com/v1',
@@ -427,6 +436,36 @@ describe('ChatPanel', () => {
       await sendAndAwaitReply();
       expect(screen.queryByRole('combobox', { name: /tone/i })).toBeNull();
       expect(screen.queryByRole('combobox', { name: /length/i })).toBeNull();
+    });
+
+    it('ChatPanel_AfterAssistantReplies_PersistsConversation', async () => {
+      const { saveConversation } = await import('../../src/taskpane/history');
+      wrap(<ChatPanel onSettings={onSettings} />);
+      await sendAndAwaitReply();
+      await waitFor(() => expect(saveConversation).toHaveBeenCalled());
+    });
+
+    it('ChatPanel_WhenHistoryIconClicked_OpensHistoryPanel', async () => {
+      wrap(<ChatPanel onSettings={onSettings} />);
+      await waitFor(() => screen.queryByRole('textbox') !== null);
+      fireEvent.click(screen.getByRole('button', { name: /conversation history/i }));
+      expect(await screen.findByText(/new conversation/i)).not.toBeNull();
+    });
+
+    it('ChatPanel_WhenResumeSelected_RestoresMessages', async () => {
+      const { listConversations, loadConversation } = await import('../../src/taskpane/history');
+      vi.mocked(listConversations).mockReturnValue([
+        { id: 'x', title: 'Prior', createdAt: 1, updatedAt: 2, messages: [], displayMessages: [{ role: 'assistant', content: 'Restored reply' }] },
+      ]);
+      vi.mocked(loadConversation).mockReturnValue({
+        id: 'x', title: 'Prior', createdAt: 1, updatedAt: 2,
+        messages: [], displayMessages: [{ role: 'assistant', content: 'Restored reply' }],
+      });
+      wrap(<ChatPanel onSettings={onSettings} />);
+      await waitFor(() => screen.queryByRole('textbox') !== null);
+      fireEvent.click(screen.getByRole('button', { name: /conversation history/i }));
+      fireEvent.click(await screen.findByText('Prior'));
+      expect(await screen.findByText('Restored reply')).not.toBeNull();
     });
   });
 });

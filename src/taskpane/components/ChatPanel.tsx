@@ -15,12 +15,27 @@ import {
   MenuGroupHeader,
   tokens,
 } from "@fluentui/react-components";
-import { Settings24Regular, TextBulletListSquare24Regular, Dismiss24Regular } from "@fluentui/react-icons";
+import {
+  Settings24Regular,
+  TextBulletListSquare24Regular,
+  Dismiss24Regular,
+  HistoryRegular,
+} from "@fluentui/react-icons";
 import { ChatMessage } from "./ChatMessage";
 import { Citations } from "./Citations";
 import type { CitationSource } from "./Citations";
 import { QuickActions } from "./QuickActions";
 import { RulesPanel } from "./RulesPanel";
+import { HistoryPanel } from "./HistoryPanel";
+import {
+  listConversations,
+  loadConversation,
+  saveConversation,
+  deleteConversation,
+  newConversationId,
+  deriveTitle,
+  type ConversationRecord,
+} from "../history";
 import {
   getEmailContext,
   hasActiveMailItem,
@@ -85,6 +100,9 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   const [elevating, setElevating] = useState(false);
   const [styleProfile] = useState<StyleProfile | null>(() => loadStyleProfile());
   const [showRules, setShowRules] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const [activeConversationId, setActiveConversationId] = useState<string>(() => newConversationId());
+  const createdAtRef = useRef<number>(Date.now());
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -112,6 +130,26 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [displayMessages, isLoading]);
+
+  // Persist the current conversation to history whenever it changes and holds at
+  // least one user turn. Debounced so a streaming/tool loop doesn't thrash storage.
+  useEffect(() => {
+    const firstUser = displayMessages.find((m) => m.role === "user");
+    const hasAssistant = displayMessages.some((m) => m.role === "assistant" && !m.isToolStatus && !m.isTyping);
+    if (!firstUser || !hasAssistant) return;
+    const handle = setTimeout(() => {
+      const record: ConversationRecord = {
+        id: activeConversationId,
+        title: deriveTitle(firstUser.content),
+        createdAt: createdAtRef.current,
+        updatedAt: Date.now(),
+        messages,
+        displayMessages,
+      };
+      saveConversation(record);
+    }, 500);
+    return () => clearTimeout(handle);
+  }, [messages, displayMessages, activeConversationId]);
 
   async function handleSend(userText: string) {
     if (!userText.trim() || isLoading || !adapter) return;
@@ -189,6 +227,30 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
     setMessages([]);
     setDisplayMessages([]);
     setToolStatus(null);
+    setActiveConversationId(newConversationId());
+    createdAtRef.current = Date.now();
+  }
+
+  function handleResume(id: string) {
+    const record = loadConversation(id);
+    if (record) {
+      setMessages(record.messages);
+      setDisplayMessages(record.displayMessages);
+      setActiveConversationId(record.id);
+      createdAtRef.current = record.createdAt;
+    }
+    setShowHistory(false);
+  }
+
+  function handleDeleteConversation(id: string) {
+    deleteConversation(id);
+    // Deleting the open conversation resets to a fresh one.
+    if (id === activeConversationId) {
+      clearChat();
+    }
+    // Force the list to re-read on next render by toggling nothing — listConversations()
+    // is called during render, so a state change already re-runs it; trigger one:
+    setShowHistory((v) => v);
   }
 
   async function handleConnect() {
@@ -306,6 +368,22 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
     return <RulesPanel adapter={adapter} onClose={() => setShowRules(false)} policy={policy} />;
   }
 
+  if (showHistory) {
+    return (
+      <HistoryPanel
+        conversations={listConversations()}
+        activeId={activeConversationId}
+        onResume={handleResume}
+        onDelete={handleDeleteConversation}
+        onNew={() => {
+          clearChat();
+          setShowHistory(false);
+        }}
+        onClose={() => setShowHistory(false)}
+      />
+    );
+  }
+
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100vh", fontFamily: "Segoe UI, sans-serif" }}>
       {/* Header */}
@@ -390,6 +468,13 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
               Not connected
             </Badge>
           )}
+          <Button
+            appearance="subtle"
+            size="small"
+            icon={<HistoryRegular />}
+            aria-label="Conversation history"
+            onClick={() => setShowHistory(true)}
+          />
           <Tooltip content="Triage rules" relationship="label">
             <Button
               appearance="subtle"
