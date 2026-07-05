@@ -7,7 +7,11 @@ import {
   MessageBar,
   MessageBarBody,
   Option,
+  SelectTabData,
+  SelectTabEvent,
   Spinner,
+  Tab,
+  TabList,
   Text,
 } from '@fluentui/react-components';
 import {
@@ -42,7 +46,10 @@ export interface SettingsPanelProps {
   onClose: () => void;
 }
 
+type SettingsTab = 'ai' | 'mailbox' | 'style' | 'advanced';
+
 export function SettingsPanel({ onSave, onClose }: SettingsPanelProps) {
+  const [tab, setTab] = useState<SettingsTab>('ai');
   const [settings, setSettings] = useState<AddinSettings>(loadSettings());
   const [policy, setPolicy] = useState<OrgPolicy>({});
   const [policyLoaded, setPolicyLoaded] = useState(false);
@@ -197,120 +204,143 @@ export function SettingsPanel({ onSave, onClose }: SettingsPanelProps) {
           <MessageBarBody>Some settings are managed by your organization</MessageBarBody>
         </MessageBar>
       )}
-      {!isHidden('baseUrl') && (
-        <Field label="Base URL">
-          <Input
-            value={settings.baseUrl}
-            disabled={isLocked('baseUrl')}
-            onChange={(_, d) => setSettings((s) => ({ ...s, baseUrl: d.value }))}
-          />
-        </Field>
-      )}
-      {!isHidden('apiKey') && (
-        <Field label="API Key">
-          <Input
-            type="password"
-            value={settings.apiKey}
-            disabled={isLocked('apiKey')}
-            onChange={(_, d) => setSettings((s) => ({ ...s, apiKey: d.value }))}
-          />
-        </Field>
-      )}
-      {!isHidden('model') && (
-        <Field label="Model">
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-            <Combobox
-              aria-label="Model"
-              freeform
-              disabled={isLocked('model')}
-              value={settings.model}
-              selectedOptions={[settings.model]}
-              onOptionSelect={(_, data) => {
-                // Freeform typing that no longer matches any option fires this
-                // with both fields undefined (internal clearSelection) — the
-                // free-text value is already tracked via onChange, so ignore it.
-                if (data.optionValue === undefined && data.optionText === undefined) {
-                  return;
-                }
-                setSettings((s) => ({ ...s, model: data.optionText ?? (data.optionValue as string) ?? '' }));
-              }}
-              onChange={(e) =>
-                setSettings((s) => ({ ...s, model: (e.target as HTMLInputElement).value }))
-              }
-            >
-              {models.map((m) => (
-                <Option key={m} value={m}>
-                  {m}
-                </Option>
-              ))}
-            </Combobox>
-            {loadingModels ? (
-              <Spinner size="tiny" />
-            ) : (
-              <Button
-                size="small"
-                disabled={isLocked('model')}
-                onClick={loadModels}
-              >
-                Refresh models
-              </Button>
-            )}
-          </div>
-          {modelsError && (
-            <MessageBar intent="warning">
-              <MessageBarBody>Could not load models: {modelsError}</MessageBarBody>
-            </MessageBar>
+      <TabList
+        selectedValue={tab}
+        onTabSelect={(_: SelectTabEvent, d: SelectTabData) => setTab(d.value as SettingsTab)}
+      >
+        <Tab value="ai">Modèle IA</Tab>
+        <Tab value="mailbox">Boîte mail</Tab>
+        <Tab value="style">Style d'écriture</Tab>
+        <Tab value="advanced">Avancé</Tab>
+      </TabList>
+
+      {tab === 'ai' && (
+        <div style={{ marginTop: '12px' }}>
+          {!isHidden('baseUrl') && (
+            <Field label="Base URL">
+              <Input
+                value={settings.baseUrl}
+                disabled={isLocked('baseUrl')}
+                onChange={(_, d) => setSettings((s) => ({ ...s, baseUrl: d.value }))}
+              />
+            </Field>
           )}
-          {!modelsError && modelsFeedback && (
-            <MessageBar intent={models.length > 0 ? 'success' : 'info'}>
-              <MessageBarBody>{modelsFeedback}</MessageBarBody>
-            </MessageBar>
+          {!isHidden('apiKey') && (
+            <Field label="API Key">
+              <Input
+                type="password"
+                value={settings.apiKey}
+                disabled={isLocked('apiKey')}
+                onChange={(_, d) => setSettings((s) => ({ ...s, apiKey: d.value }))}
+              />
+            </Field>
           )}
-        </Field>
-      )}
-      <div style={{ marginTop: '16px' }}>
-        <h3>Mailbox access</h3>
-        {accountName ? (
-          <Text size={200} style={{ opacity: 0.8 }}>Connected as {accountName}</Text>
-        ) : (
-          <Text size={200} style={{ opacity: 0.8 }}>No account connected</Text>
-        )}
-        <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
-          {reconnecting ? (
-            <Spinner size="small" />
-          ) : (
-            <>
-              <Button onClick={() => void handleReconnect('switch_account')}>
-                Switch account
-              </Button>
-              <Button onClick={() => void handleReconnect('expand_permissions')}>
-                Re-grant permissions
-              </Button>
-              <Button onClick={() => void handleDisconnect()}>Disconnect</Button>
-            </>
+          {!isHidden('model') && (
+            <Field label="Model">
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                <Combobox
+                  aria-label="Model"
+                  freeform
+                  disabled={isLocked('model')}
+                  value={settings.model}
+                  selectedOptions={[settings.model]}
+                  onOptionSelect={(_, data) => {
+                    // Freeform typing that no longer matches any option fires this
+                    // with both fields undefined (internal clearSelection) — the
+                    // free-text value is already tracked via onChange, so ignore it.
+                    if (data.optionValue === undefined && data.optionText === undefined) {
+                      return;
+                    }
+                    setSettings((s) => ({ ...s, model: data.optionText ?? (data.optionValue as string) ?? '' }));
+                  }}
+                  onChange={(e) =>
+                    setSettings((s) => ({ ...s, model: (e.target as HTMLInputElement).value }))
+                  }
+                >
+                  {models.map((m) => (
+                    <Option key={m} value={m}>
+                      {m}
+                    </Option>
+                  ))}
+                </Combobox>
+                {loadingModels ? (
+                  <Spinner size="tiny" />
+                ) : (
+                  <Button
+                    size="small"
+                    disabled={isLocked('model')}
+                    onClick={loadModels}
+                  >
+                    Refresh models
+                  </Button>
+                )}
+              </div>
+              {modelsError && (
+                <MessageBar intent="warning">
+                  <MessageBarBody>Could not load models: {modelsError}</MessageBarBody>
+                </MessageBar>
+              )}
+              {!modelsError && modelsFeedback && (
+                <MessageBar intent={models.length > 0 ? 'success' : 'info'}>
+                  <MessageBarBody>{modelsFeedback}</MessageBarBody>
+                </MessageBar>
+              )}
+            </Field>
           )}
         </div>
-        {mailboxFeedback && (
-          <div style={{ marginTop: '8px' }}>
-            <MessageBar intent={mailboxFeedback.intent}>
-              <MessageBarBody>{mailboxFeedback.text}</MessageBarBody>
-            </MessageBar>
+      )}
+      {tab === 'mailbox' && (
+        <div style={{ marginTop: '12px' }}>
+          <h3>Mailbox access</h3>
+          {accountName ? (
+            <Text size={200} style={{ opacity: 0.8 }}>Connected as {accountName}</Text>
+          ) : (
+            <Text size={200} style={{ opacity: 0.8 }}>No account connected</Text>
+          )}
+          <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
+            {reconnecting ? (
+              <Spinner size="small" />
+            ) : (
+              <>
+                <Button onClick={() => void handleReconnect('switch_account')}>
+                  Switch account
+                </Button>
+                <Button onClick={() => void handleReconnect('expand_permissions')}>
+                  Re-grant permissions
+                </Button>
+                <Button onClick={() => void handleDisconnect()}>Disconnect</Button>
+              </>
+            )}
           </div>
-        )}
-        <Field
-          label="Graph client ID (optional)"
-          hint="Overrides the built-in Entra app registration. Leave empty to use the default."
-        >
-          <Input
-            value={settings.graphClientId}
-            onChange={(_, d) => setSettings((s) => ({ ...s, graphClientId: d.value }))}
-          />
-        </Field>
-      </div>
-      <div style={{ marginTop: '16px' }}>
-        <h3>Writing style</h3>
-        <StyleProfileEditor value={styleProfile} onChange={setStyleProfile} />
-      </div>
+          {mailboxFeedback && (
+            <div style={{ marginTop: '8px' }}>
+              <MessageBar intent={mailboxFeedback.intent}>
+                <MessageBarBody>{mailboxFeedback.text}</MessageBarBody>
+              </MessageBar>
+            </div>
+          )}
+        </div>
+      )}
+      {tab === 'style' && (
+        <div style={{ marginTop: '12px' }}>
+          <h3>Writing style</h3>
+          <StyleProfileEditor value={styleProfile} onChange={setStyleProfile} />
+        </div>
+      )}
+      {tab === 'advanced' && (
+        <div style={{ marginTop: '12px' }}>
+          <Field
+            label="Graph client ID (optional)"
+            hint="Overrides the built-in Entra app registration. Leave empty to use the default."
+          >
+            <Input
+              value={settings.graphClientId}
+              onChange={(_, d) => setSettings((s) => ({ ...s, graphClientId: d.value }))}
+            />
+          </Field>
+        </div>
+      )}
+
       <div style={{ marginTop: '12px', display: 'flex', gap: '8px' }}>
         {saving ? (
           <Spinner size="small" />

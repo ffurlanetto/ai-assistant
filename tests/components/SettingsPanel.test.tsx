@@ -200,6 +200,24 @@ describe('SettingsPanel', () => {
     expect(screen.queryByRole('combobox', { name: /model/i })).toBeNull();
     expect(listModels).not.toHaveBeenCalled();
   });
+
+  it('SettingsPanel_ByDefault_ShowsAiTabWithModelField', async () => {
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    expect(screen.getByRole('tab', { name: /modèle ia/i })).not.toBeNull();
+    expect(screen.getByLabelText(/base url/i)).not.toBeNull();
+  });
+
+  it('SettingsPanel_WhenMailboxTabSelected_ShowsMailboxControls', async () => {
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('tab', { name: /boîte mail/i }));
+    expect(await screen.findByText(/switch account/i)).not.toBeNull();
+  });
+
+  it('SettingsPanel_WhenAdvancedTabSelected_ShowsGraphClientId', async () => {
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('tab', { name: /avancé/i }));
+    expect(await screen.findByLabelText(/graph client id/i)).not.toBeNull();
+  });
 });
 
 describe('SettingsPanel mailbox access', () => {
@@ -219,6 +237,7 @@ describe('SettingsPanel mailbox access', () => {
 
   it('SettingsPanel_WhenRendered_ShowsMailboxAccessSection', async () => {
     render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('tab', { name: /boîte mail/i }));
     expect(await screen.findByText(/mailbox access/i)).not.toBeNull();
     expect(screen.getByRole('button', { name: /switch account/i })).not.toBeNull();
     expect(screen.getByRole('button', { name: /re-grant permissions/i })).not.toBeNull();
@@ -227,11 +246,13 @@ describe('SettingsPanel mailbox access', () => {
   it('SettingsPanel_WhenConnected_ShowsAccountName', async () => {
     vi.mocked(getConnectedAccountName).mockResolvedValue('user@corp.com');
     render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('tab', { name: /boîte mail/i }));
     expect(await screen.findByText(/user@corp\.com/)).not.toBeNull();
   });
 
   it('SettingsPanel_WhenSwitchAccountClicked_CallsReconnectSwitch', async () => {
     render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('tab', { name: /boîte mail/i }));
     fireEvent.click(await screen.findByRole('button', { name: /switch account/i }));
     await waitFor(() =>
       expect(reconnectGraphAdapter).toHaveBeenCalledWith(expect.anything(), 'switch_account')
@@ -240,6 +261,7 @@ describe('SettingsPanel mailbox access', () => {
 
   it('SettingsPanel_WhenRegrantClicked_CallsReconnectExpand', async () => {
     render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('tab', { name: /boîte mail/i }));
     fireEvent.click(await screen.findByRole('button', { name: /re-grant permissions/i }));
     await waitFor(() =>
       expect(reconnectGraphAdapter).toHaveBeenCalledWith(expect.anything(), 'expand_permissions')
@@ -248,6 +270,7 @@ describe('SettingsPanel mailbox access', () => {
 
   it('SettingsPanel_WhenReconnectSucceeds_ShowsConfirmationFeedback', async () => {
     render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('tab', { name: /boîte mail/i }));
     fireEvent.click(await screen.findByRole('button', { name: /switch account/i }));
     expect(await screen.findByText(/reconnected/i)).not.toBeNull();
   });
@@ -255,12 +278,14 @@ describe('SettingsPanel mailbox access', () => {
   it('SettingsPanel_WhenReconnectFails_ShowsErrorFeedback', async () => {
     vi.mocked(reconnectGraphAdapter).mockResolvedValue({ type: 'unavailable' } as never);
     render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('tab', { name: /boîte mail/i }));
     fireEvent.click(await screen.findByRole('button', { name: /switch account/i }));
     expect(await screen.findByText(/reconnection failed/i)).not.toBeNull();
   });
 
   it('SettingsPanel_WhenDisconnectClicked_CallsDisconnectAndConfirms', async () => {
     render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('tab', { name: /boîte mail/i }));
     fireEvent.click(await screen.findByRole('button', { name: /disconnect/i }));
     await waitFor(() => expect(disconnectGraphAdapter).toHaveBeenCalled());
     expect(await screen.findByText(/^disconnected\.?$/i)).not.toBeNull();
@@ -288,12 +313,14 @@ describe('SettingsPanel writing style', () => {
   it('SettingsPanel_WhenRendered_ShowsWritingStyleSection', async () => {
     vi.mocked(loadStyleProfile).mockReturnValue({ ...SAMPLE });
     render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('tab', { name: /style d'écriture/i }));
     expect(await screen.findByText(/writing style/i)).not.toBeNull();
   });
 
   it('SettingsPanel_WhenSaved_PersistsStyleProfile', async () => {
     vi.mocked(loadStyleProfile).mockReturnValue({ ...SAMPLE });
     render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('tab', { name: /style d'écriture/i }));
     fireEvent.change(await screen.findByLabelText(/greeting/i), { target: { value: 'Hello' } });
     fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
     await waitFor(() =>
