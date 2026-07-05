@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Add browse-and-resume conversation history, reorganize Settings into four tabs, and fix the "no models ever returned" refresh-models bug.
+**Goal:** Add browse-and-resume conversation history and reorganize Settings into four tabs. (The refresh-models "bug" was traced to Ollama's `/models` endpoint, not our code — descoped; see Task 1.)
 
 **Architecture:** History persistence lives in a new `localStorage`-backed boundary module (`history.ts`) — pure functions, no React, no Office.js — consumed by a presentational `HistoryPanel` and wired into `ChatPanel`. `DisplayMessage` is extracted to a shared type module so the boundary can reference it without importing React. Settings gains a Fluent v9 `TabList`. The models fix normalizes the `/models` URL join.
 
@@ -30,69 +30,26 @@
 - Modify `src/taskpane/components/ChatPanel.tsx` — extract `DisplayMessage`, wire autosave/resume/new + header history icon.
 - Tests alongside each under `tests/`.
 
-Build order: models fix → settings tabs → type extraction → history module → history panel → ChatPanel wiring.
+Build order: settings tabs → type extraction → history module → history panel → ChatPanel wiring. (Task 1 / refresh-models is descoped — see below.)
 
 ---
 
-### Task 1: Fix `listModels` URL join (refresh-models bug)
+### Task 1: Refresh-models — DESCOPED (Ollama-side, not our code)
 
-**Files:**
-- Modify: `src/taskpane/ai-client.ts:297-319` (`listModels`)
-- Test: `tests/ai-client.test.ts` (existing `describe('listModels')`)
+**Status: do not implement.** Investigation traced the "no models ever returned"
+symptom to the **Ollama** provider: its `/v1/models` endpoint does not return a
+usable model list in the user's setup — an environment/provider issue, not a bug
+in `listModels`. No code fix is warranted ("ne force pas dessus").
 
-**Interfaces:**
-- Consumes: `AddinSettings` (existing), `AiError` (existing).
-- Produces: `listModels(settings: AddinSettings): Promise<string[]>` — signature unchanged.
+The graceful behavior already exists in the working tree: `listModels` filters
+non-string ids and the SettingsPanel shows an explicit empty-endpoint hint
+("This endpoint returned no models — enter the model name manually."), plus the
+`debugLog("models:loaded", …)` instrumentation. That is the correct outcome when
+a provider returns no models. Nothing further to build here.
 
-> **Execution note:** the reported symptom is "no models are ever returned". Before editing, reproduce it (systematic-debugging): the leading cause is a trailing slash on `baseUrl` producing `…//models`, which some gateways answer with an empty/404 body. If reproduction reveals a different root cause, follow the evidence — but the trailing-slash normalization below is a correctness fix worth keeping regardless.
-
-- [ ] **Step 1: Write the failing test**
-
-Add inside `describe('listModels', ...)` in `tests/ai-client.test.ts`:
-
-```typescript
-it('ListModels_WhenBaseUrlHasTrailingSlash_RequestsModelsWithoutDoubleSlash', async () => {
-  const fetchMock = vi.fn().mockResolvedValue({
-    ok: true,
-    json: async () => ({ data: [{ id: 'gpt-4o' }] }),
-  });
-  global.fetch = fetchMock;
-  await listModels({ ...SETTINGS, baseUrl: 'https://api.example.com/v1/' });
-  expect(fetchMock).toHaveBeenCalledWith(
-    'https://api.example.com/v1/models',
-    expect.anything()
-  );
-});
-```
-
-- [ ] **Step 2: Run test to verify it fails**
-
-Run: `npm run test -- tests/ai-client.test.ts`
-Expected: FAIL — fetch is called with `https://api.example.com/v1//models` (double slash).
-
-- [ ] **Step 3: Implement**
-
-In `src/taskpane/ai-client.ts`, replace the fetch line in `listModels`:
-
-```typescript
-  // Normalize the join: a trailing slash on baseUrl (e.g. ".../v1/") would
-  // otherwise produce ".../v1//models", which some gateways answer with an
-  // empty body or 404 — the "no models ever returned" bug.
-  const base = settings.baseUrl.replace(/\/+$/, "");
-  const response = await fetch(`${base}/models`, { headers });
-```
-
-- [ ] **Step 4: Run tests to verify they pass**
-
-Run: `npm run test -- tests/ai-client.test.ts`
-Expected: PASS — including the existing `listModels` tests.
-
-- [ ] **Step 5: Commit**
-
-```bash
-git add src/taskpane/ai-client.ts tests/ai-client.test.ts
-git commit -m "fix(ai-client): normalize /models URL join so trailing slash no longer yields empty list"
-```
+> If a *different* provider later exhibits a genuine client-side bug (e.g. a
+> trailing-slash `//models` join), revisit with systematic-debugging then — but
+> do not add a speculative fix now.
 
 ---
 
@@ -896,7 +853,7 @@ git commit -m "feat(chat): conversation history — autosave, resume, new, heade
 
 ## Self-Review notes
 
-- **Spec coverage:** Slice 1 (history) → Tasks 3–6; Slice 2 (refresh models) → Task 1; Slice 3 (settings tabs) → Task 2; verification → Task 7. All spec sections mapped.
+- **Spec coverage:** Slice 1 (history) → Tasks 3–6; Slice 2 (refresh models) → Task 1, **descoped** (Ollama-side, handled by existing UI feedback); Slice 3 (settings tabs) → Task 2; verification → Task 7. All spec sections mapped.
 - **Type consistency:** `ConversationRecord`, `DisplayMessage`, and the `history.ts` function names are used identically across Tasks 3–6. `HISTORY_KEY`/`MAX_CONVERSATIONS` referenced by tests match the module. `saveConversation`/`loadConversation`/`deleteConversation`/`listConversations` signatures are stable.
 - **Placeholders:** none — every code step shows full code; the only prose-guided step (Task 2 field moves) references exact line ranges and names the blocks to move verbatim.
 - **Known follow-up:** `handleDeleteConversation`'s `setShowHistory((v) => v)` re-render nudge is a pragmatic choice because `listConversations()` is read during render; if it proves flaky in tests, promote the list to state loaded on panel open. Left as-is unless a test forces the change.

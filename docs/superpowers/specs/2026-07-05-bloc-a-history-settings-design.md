@@ -6,7 +6,7 @@
 
 **Goal.** Three focused improvements to the Outlook add-in task pane:
 1. **Conversation history** — browse past conversations and resume them.
-2. **Refresh models** — fix the real "no models ever returned" bug.
+2. **Refresh models** — investigated and **descoped**: the symptom is Ollama-side, already handled gracefully by existing UI feedback (see Slice 2).
 3. **Settings tabs** — reorganize `SettingsPanel` into four tabs.
 
 **Scope guard (YAGNI).** No cross-device sync, no server storage, no LLM-generated
@@ -93,24 +93,22 @@ by stubbing `localStorage` in the Vitest setup.
 
 ---
 
-## Slice 2 — Refresh models fix
+## Slice 2 — Refresh models — DESCOPED
 
-**Approach: reproduce first (systematic-debugging), then fix.** The symptom to
-reproduce is "no models are ever returned" (an OK response yielding an empty
-list, or a silent failure), per the user.
+Investigation traced the "no models ever returned" symptom to the **Ollama**
+provider: its `/v1/models` endpoint does not return a usable model list in the
+user's environment. This is a provider/environment issue, **not** a bug in
+`listModels` — no code fix is warranted.
 
-Ranked hypotheses:
-1. **URL join** — `` `${settings.baseUrl}/models` `` produces `…//models` when `baseUrl` has a trailing slash, or otherwise malforms the path. Fix: normalize the join (strip a single trailing slash from `baseUrl` before appending `/models`).
-2. **Non-standard schema** — already mitigated in the in-flight diff (filters non-string `id`), plus the empty-endpoint UI hint. Kept.
+The graceful degradation already exists in the working tree and is kept as-is:
+`listModels` filters non-string `id`s, and `SettingsPanel` surfaces an explicit
+empty-endpoint hint ("This endpoint returned no models — enter the model name
+manually.") plus `debugLog("models:loaded", …)` instrumentation. That is the
+correct behavior when a provider returns no models. No new tests or code.
 
-Once reproduced, the fix is a minimal change in `listModels` (`ai-client.ts`)
-with a regression test for the offending base-URL shape. The UI feedback added
-in the current working diff (loaded-count / manual-entry hint) stays.
-
-### Tests (Slice 2)
-
-- `ListModels_WhenBaseUrlHasTrailingSlash_RequestsModelsWithoutDoubleSlash` (or whatever the reproduction pins down).
-- Existing `listModels` tests remain green.
+> If a different provider later shows a genuine client-side defect (e.g. a
+> trailing-slash `//models` join), revisit with systematic-debugging at that
+> point — do not add a speculative fix now.
 
 ---
 
@@ -139,9 +137,10 @@ fields move into them unchanged:
 
 ## Build order
 
-1. Slice 2 (refresh-models fix) — smallest, unblocks confidence in the settings area.
-2. Slice 3 (settings tabs) — pure reorg, touches the same file next.
-3. Slice 1 (history) — the largest, new module + component + ChatPanel wiring.
+1. Slice 3 (settings tabs) — pure reorg of `SettingsPanel`, self-contained.
+2. Slice 1 (history) — the largest, new module + component + ChatPanel wiring.
+
+(Slice 2 / refresh-models is descoped — Ollama-side, no code work.)
 
 Each slice is an independent commit (or a small commit series) following TDD.
 
