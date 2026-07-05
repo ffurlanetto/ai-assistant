@@ -467,6 +467,37 @@ describe('ChatPanel', () => {
       fireEvent.click(await screen.findByText('Prior'));
       expect(await screen.findByText('Restored reply')).not.toBeNull();
     });
+
+    it('ChatPanel_WhenNonActiveConversationDeleted_RemovesItFromTheList', async () => {
+      const { listConversations, deleteConversation } = await import('../../src/taskpane/history');
+      const recordA = {
+        id: 'a', title: 'Conversation A', createdAt: 1, updatedAt: 2,
+        messages: [], displayMessages: [],
+      };
+      const recordB = {
+        id: 'b', title: 'Conversation B', createdAt: 3, updatedAt: 4,
+        messages: [], displayMessages: [],
+      };
+      vi.mocked(listConversations).mockReturnValue([recordA, recordB]);
+      vi.mocked(deleteConversation).mockImplementation(() => {
+        vi.mocked(listConversations).mockReturnValue([recordB]);
+      });
+
+      wrap(<ChatPanel onSettings={onSettings} />);
+      await waitFor(() => screen.queryByRole('textbox') !== null);
+      fireEvent.click(screen.getByRole('button', { name: /conversation history/i }));
+
+      expect(await screen.findByText('Conversation A')).not.toBeNull();
+      expect(screen.getByText('Conversation B')).not.toBeNull();
+
+      fireEvent.click(screen.getByRole('button', { name: /delete conversation a/i }));
+
+      expect(deleteConversation).toHaveBeenCalledWith('a');
+      await waitFor(() => expect(screen.queryByText('Conversation A')).toBeNull());
+      // Panel stays open and the surviving conversation is still visible.
+      expect(screen.getByText('Conversation B')).not.toBeNull();
+      expect(screen.queryByText(/new conversation/i)).not.toBeNull();
+    });
   });
 });
 

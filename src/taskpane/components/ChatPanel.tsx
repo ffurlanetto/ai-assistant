@@ -101,6 +101,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   const [styleProfile] = useState<StyleProfile | null>(() => loadStyleProfile());
   const [showRules, setShowRules] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  const [conversations, setConversations] = useState<ConversationRecord[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<string>(() => newConversationId());
   const createdAtRef = useRef<number>(Date.now());
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -248,9 +249,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
     if (id === activeConversationId) {
       clearChat();
     }
-    // Force the list to re-read on next render by toggling nothing — listConversations()
-    // is called during render, so a state change already re-runs it; trigger one:
-    setShowHistory((v) => v);
+    setConversations(listConversations());
   }
 
   async function handleConnect() {
@@ -371,7 +370,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   if (showHistory) {
     return (
       <HistoryPanel
-        conversations={listConversations()}
+        conversations={conversations}
         activeId={activeConversationId}
         onResume={handleResume}
         onDelete={handleDeleteConversation}
@@ -473,7 +472,10 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
             size="small"
             icon={<HistoryRegular />}
             aria-label="Conversation history"
-            onClick={() => setShowHistory(true)}
+            onClick={() => {
+              setConversations(listConversations());
+              setShowHistory(true);
+            }}
           />
           <Tooltip content="Triage rules" relationship="label">
             <Button
