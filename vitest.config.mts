@@ -14,6 +14,7 @@ export default defineConfig({
         'src/taskpane/office-mail.ts',
         'src/taskpane/ai-client.ts',
         'src/taskpane/settings.ts',
+        'src/taskpane/history.ts',
       ],
       thresholds: { branches: 80 },
     },

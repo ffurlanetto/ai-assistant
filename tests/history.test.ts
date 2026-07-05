@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ConversationRecord,
   deleteConversation,
   deriveTitle,
+  HISTORY_KEY,
   listConversations,
   loadConversation,
   saveConversation,
@@ -15,6 +16,7 @@ function record(id: string, updatedAt: number, title = "t"): ConversationRecord 
 
 describe("history store", () => {
   beforeEach(() => localStorage.clear());
+  afterEach(() => vi.restoreAllMocks());
 
   it("SaveConversation_ThenLoad_RoundTripsTheRecord", () => {
     const r = record("a", 100, "Hello");
@@ -55,7 +57,7 @@ describe("history store", () => {
   });
 
   it("ListConversations_WhenStorageCorrupt_ReturnsEmptyArray", () => {
-    localStorage.setItem("aiAssistant.history.v1", "{not json");
+    localStorage.setItem(HISTORY_KEY, "{not json");
     expect(listConversations()).toEqual([]);
   });
 
@@ -83,5 +85,14 @@ describe("history store", () => {
     });
     const r = record("a", 100, "Hello");
     expect(() => saveConversation(r)).not.toThrow();
+  });
+
+  it("ListConversations_WhenStoredJsonIsNotArray_ReturnsEmptyArray", () => {
+    localStorage.setItem(HISTORY_KEY, "{}");
+    expect(listConversations()).toEqual([]);
+  });
+
+  it("DeriveTitle_WhenShort_ReturnsUnchanged", () => {
+    expect(deriveTitle("Quick question")).toBe("Quick question");
   });
 });
