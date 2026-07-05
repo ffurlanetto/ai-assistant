@@ -62,7 +62,8 @@ function describeAction(rule: Rule): string {
  * Rules CRUD (create/update/delete triage assignment rules) plus an on-demand
  * "Sort now" action: batch-classifies recent unread mail against the rules in
  * review mode by default (nothing is written until the user reviews and taps
- * Apply, which routes through `applyProposals`'s confirmation dialog). See
+ * Apply, which routes through `applyProposals`). Move/categorize are
+ * non-destructive and are written directly without a confirmation dialog. See
  * docs/superpowers/plans/2026-07-02-gap-4-triage-auto-categorization.md.
  */
 export function RulesPanel({ adapter, onClose, policy = {} }: RulesPanelProps) {
@@ -163,15 +164,11 @@ export function RulesPanel({ adapter, onClose, policy = {} }: RulesPanelProps) {
     setApplyFeedback(null);
     try {
       const result = await applyProposals(proposals, adapter);
-      if (result.cancelled) {
-        setApplyFeedback({ intent: "warning", text: "Triage application cancelled." });
-      } else {
-        setApplyFeedback({
-          intent: "success",
-          text: `Applied triage to ${result.applied.length} email(s).`,
-        });
-        setProposals(null);
-      }
+      setApplyFeedback({
+        intent: "success",
+        text: `Applied triage to ${result.applied.length} email(s).`,
+      });
+      setProposals(null);
       if (result.errors.length > 0) {
         setTriageErrors(result.errors);
       }
