@@ -46,6 +46,7 @@ import type { MailboxAdapter, ReconnectIntent } from "../mailbox-adapter";
 import type { Message } from "../ai-client";
 import type { StyleProfile } from "../settings";
 import type { OrgPolicy } from "../policy";
+import type { DisplayMessage } from "../conversation-types";
 
 interface ChatPanelProps {
   onSettings: () => void;
@@ -59,14 +60,6 @@ interface ChatPanelProps {
    * user override — see CLAUDE.md B6/B7 and the governance (gap-5) plan.
    */
   policy?: OrgPolicy;
-}
-
-interface DisplayMessage {
-  role: "user" | "assistant";
-  content: string;
-  isToolStatus?: boolean;
-  isTyping?: boolean;
-  sources?: CitationSource[];
 }
 
 export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} }: ChatPanelProps) {
