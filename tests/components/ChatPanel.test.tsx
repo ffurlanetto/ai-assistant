@@ -39,6 +39,26 @@ vi.mock('../../src/taskpane/history', () => ({
   deriveTitle: vi.fn((t: string) => t.slice(0, 60)),
 }));
 
+vi.mock('../../src/taskpane/dashboard', () => ({
+  loadDashboard: vi.fn().mockResolvedValue({
+    unreadCount: 3,
+    needsReply: [{ id: 'e1', subject: 'Follow up', from: 'a@corp.com', categories: [] }],
+    meetings: [],
+    categories: [],
+    meetingsUnavailable: false,
+  }),
+}));
+
+vi.mock('../../src/taskpane/ai-client', async () => {
+  const actual = await vi.importActual<typeof import('../../src/taskpane/ai-client')>(
+    '../../src/taskpane/ai-client'
+  );
+  return {
+    ...actual,
+    sendChat: vi.fn().mockResolvedValue({ content: 'Here is your answer.', tool_calls: null }),
+  };
+});
+
 vi.mock('../../src/taskpane/settings', () => {
   const loadSettings = vi.fn().mockReturnValue({
     baseUrl: 'https://api.openai.com/v1',
@@ -93,6 +113,8 @@ import {
   isGraphConsentError,
   getConsentScopes,
 } from '../../src/taskpane/mailbox-adapter';
+import { loadDashboard } from '../../src/taskpane/dashboard';
+import { sendChat } from '../../src/taskpane/ai-client';
 
 function wrap(ui: React.ReactElement) {
   return render(<FluentProvider theme={bnpLightTheme}>{ui}</FluentProvider>);
@@ -114,6 +136,14 @@ describe('ChatPanel', () => {
     vi.mocked(loadStyleProfile).mockReturnValue(null);
     vi.mocked(isGraphConsentError).mockReturnValue(false);
     vi.mocked(getConsentScopes).mockReturnValue([]);
+    vi.mocked(loadDashboard).mockResolvedValue({
+      unreadCount: 3,
+      needsReply: [{ id: 'e1', subject: 'Follow up', from: 'a@corp.com', categories: [] }],
+      meetings: [],
+      categories: [],
+      meetingsUnavailable: false,
+    });
+    vi.mocked(sendChat).mockResolvedValue({ content: 'Here is your answer.', tool_calls: null });
   });
 
   it('ChatPanel_OnMount_ShowsAccessBadge', async () => {
@@ -497,6 +527,48 @@ describe('ChatPanel', () => {
       // Panel stays open and the surviving conversation is still visible.
       expect(screen.getByText('Conversation B')).not.toBeNull();
       expect(screen.queryByText(/new conversation/i)).not.toBeNull();
+    });
+
+    it('ChatPanel_DashboardIconClicked_OpensDashboardAndLoads', async () => {
+      wrap(<ChatPanel onSettings={onSettings} />);
+      await waitFor(() => screen.queryByRole('textbox') !== null);
+      fireEvent.click(screen.getByRole('button', { name: /dashboard/i }));
+      await waitFor(() => expect(loadDashboard).toHaveBeenCalled());
+      expect(await screen.findByText('Dashboard')).not.toBeNull();
+    });
+
+    it('ChatPanel_SummarizeMyDay_CallsAiWithDigest', async () => {
+      wrap(<ChatPanel onSettings={onSettings} />);
+      await waitFor(() => screen.queryByRole('textbox') !== null);
+      fireEvent.click(screen.getByRole('button', { name: /dashboard/i }));
+      await waitFor(() => expect(loadDashboard).toHaveBeenCalled());
+
+      fireEvent.click(await screen.findByRole('button', { name: /summarize my day/i }));
+
+      await waitFor(() => expect(sendChat).toHaveBeenCalled());
+      expect(await screen.findByText('Here is your answer.')).not.toBeNull();
+
+      // The digest must be built from DashboardData (counts/subjects/senders),
+      // never raw mail bodies, and framed as untrusted data in the system prompt.
+      const [messages] = vi.mocked(sendChat).mock.calls[0];
+      expect(messages[0].role).toBe('system');
+      expect(messages[0].content).toMatch(/untrusted/i);
+      expect(messages[1].role).toBe('user');
+      expect(messages[1].content).toContain('Follow up');
+      expect(messages[1].content).toContain('a@corp.com');
+    });
+
+    it('ChatPanel_SummarizeMyDayWithoutApiKey_CallsOnSettingsInsteadOfAi', async () => {
+      vi.mocked(loadSettings).mockReturnValue({ baseUrl: '', apiKey: '', model: '', graphClientId: '' });
+      wrap(<ChatPanel onSettings={onSettings} />);
+      await waitFor(() => screen.queryByRole('textbox') !== null);
+      fireEvent.click(screen.getByRole('button', { name: /dashboard/i }));
+      await waitFor(() => expect(loadDashboard).toHaveBeenCalled());
+
+      fireEvent.click(await screen.findByRole('button', { name: /summarize my day/i }));
+
+      await waitFor(() => expect(onSettings).toHaveBeenCalled());
+      expect(sendChat).not.toHaveBeenCalled();
     });
   });
 });
