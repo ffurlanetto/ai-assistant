@@ -15,6 +15,7 @@ export default defineConfig({
         'src/taskpane/ai-client.ts',
         'src/taskpane/settings.ts',
         'src/taskpane/history.ts',
+        'src/taskpane/dashboard.ts',
       ],
       thresholds: { branches: 80 },
     },
