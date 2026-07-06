@@ -8,7 +8,7 @@ import {
   Button,
   tokens,
 } from "@fluentui/react-components";
-import { ArrowClockwise16Regular, Sparkle16Regular } from "@fluentui/react-icons";
+import { ArrowClockwise16Regular, Sparkle16Regular, Add16Regular } from "@fluentui/react-icons";
 import type { EmailInsight, SuggestedAction, Urgency } from "../insights";
 import type { InsightState } from "../use-email-insight";
 
@@ -18,6 +18,7 @@ interface EmailInsightBannerProps {
   autoAnalyze: boolean;
   onAnalyze: () => void;
   onRefresh: () => void;
+  onCreateTask?: () => void;
 }
 
 const ACTION_LABELS: Record<SuggestedAction, string> = {
@@ -49,6 +50,7 @@ export function EmailInsightBanner({
   autoAnalyze,
   onAnalyze,
   onRefresh,
+  onCreateTask,
 }: EmailInsightBannerProps) {
   if (state === "loading") {
     return (
@@ -98,6 +100,15 @@ export function EmailInsightBanner({
         <Text size={300} weight="semibold" style={{ flex: 1 }}>
           {insight.intent}
         </Text>
+        {onCreateTask && (
+          <Button
+            size="small"
+            appearance="subtle"
+            icon={<Add16Regular />}
+            onClick={onCreateTask}
+            aria-label="Create task"
+          />
+        )}
         <Button
           size="small"
           appearance="subtle"

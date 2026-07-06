@@ -78,4 +78,21 @@ describe("EmailInsightBanner", () => {
     wrap(<EmailInsightBanner {...props({ insight })} />);
     expect(screen.getByText(/high/i)).not.toBeNull();
   });
+
+  it("EmailInsightBanner_WithInsightAndOnCreateTask_ShowsCreateTaskButton", () => {
+    wrap(<EmailInsightBanner {...props({ insight, onCreateTask: vi.fn() })} />);
+    expect(screen.getByRole("button", { name: /create task/i })).not.toBeNull();
+  });
+
+  it("EmailInsightBanner_CreateTaskClicked_FiresOnCreateTask", () => {
+    const onCreateTask = vi.fn();
+    wrap(<EmailInsightBanner {...props({ insight, onCreateTask })} />);
+    fireEvent.click(screen.getByRole("button", { name: /create task/i }));
+    expect(onCreateTask).toHaveBeenCalled();
+  });
+
+  it("EmailInsightBanner_NoInsight_HidesCreateTaskButton", () => {
+    wrap(<EmailInsightBanner {...props({ onCreateTask: vi.fn() })} />);
+    expect(screen.queryByRole("button", { name: /create task/i })).toBeNull();
+  });
 });
