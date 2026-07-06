@@ -67,6 +67,11 @@ import type { StyleProfile } from "../settings";
 import type { OrgPolicy } from "../policy";
 import type { DisplayMessage } from "../conversation-types";
 
+function formatTime(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
 interface ChatPanelProps {
   onSettings: () => void;
   /** Resolved via config.json's appName, defaulting to DEFAULT_APP_NAME (see policy.ts). */
@@ -276,7 +281,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
       data.meetingsUnavailable
         ? "Meetings: unavailable"
         : `Meetings today (${data.meetings.length}): ` +
-            data.meetings.map((m) => m.subject).join("; ")
+            data.meetings.map((m) => `${formatTime(m.start)} ${m.subject}`).join("; ")
     );
     lines.push("Top categories: " + data.categories.map((c) => `${c.name} (${c.count})`).join(", "));
     return lines.join("\n");

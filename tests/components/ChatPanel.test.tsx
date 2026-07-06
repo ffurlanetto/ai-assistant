@@ -139,7 +139,7 @@ describe('ChatPanel', () => {
     vi.mocked(loadDashboard).mockResolvedValue({
       unreadCount: 3,
       needsReply: [{ id: 'e1', subject: 'Follow up', from: 'a@corp.com', categories: [] }],
-      meetings: [],
+      meetings: [{ id: 'm1', subject: 'Team Standup', start: '2026-07-06T09:30:00Z', end: '2026-07-06T10:00:00Z', organizer: 'alice@corp.com', location: 'Room A' }],
       categories: [],
       meetingsUnavailable: false,
     });
@@ -556,6 +556,8 @@ describe('ChatPanel', () => {
       expect(messages[1].role).toBe('user');
       expect(messages[1].content).toContain('Follow up');
       expect(messages[1].content).toContain('a@corp.com');
+      // Meeting digest must include times formatted as HH:MM (AM/PM optional depending on locale) and subject
+      expect(messages[1].content).toMatch(/\d{1,2}:\d{2}.*Team Standup/);
     });
 
     it('ChatPanel_SummarizeMyDayWithoutApiKey_CallsOnSettingsInsteadOfAi', async () => {
