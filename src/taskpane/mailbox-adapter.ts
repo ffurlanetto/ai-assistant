@@ -44,6 +44,7 @@ export interface EmailSummary {
   receivedAt: string;
   isRead: boolean;
   preview: string;
+  categories: string[];
 }
 
 export interface SearchOptions {
@@ -53,7 +54,7 @@ export interface SearchOptions {
   from?: string;
 }
 
-export type ListFilter = "today" | "unread" | "needs_reply";
+export type ListFilter = "today" | "unread" | "needs_reply" | "recent";
 
 export interface CalendarEvent {
   id: string;
@@ -239,7 +240,21 @@ function parseEwsItems(doc: Document): EmailSummary[] {
     const receivedAt = tag(msg, "DateTimeReceived")?.textContent ?? "";
     const isRead = tag(msg, "IsRead")?.textContent?.toLowerCase() === "true";
     const bodyText = tag(msg, "Body")?.textContent ?? "";
-    results.push({ id, subject, from, receivedAt, isRead, preview: bodyText.slice(0, 200) });
+    const categoriesEl = tag(msg, "Categories");
+    const categories = categoriesEl
+      ? Array.from(categoriesEl.getElementsByTagNameNS(EWS_NS.T, "String"))
+          .map((s) => s.textContent ?? "")
+          .filter((c) => c.length > 0)
+      : [];
+    results.push({
+      id,
+      subject,
+      from,
+      receivedAt,
+      isRead,
+      preview: bodyText.slice(0, 200),
+      categories,
+    });
   }
   return results;
 }
@@ -282,6 +297,7 @@ export class OfficeJsAdapter implements MailboxAdapter {
                     <t:FieldURI FieldURI="item:DateTimeReceived"/>
                     <t:FieldURI FieldURI="message:IsRead"/>
                     <t:FieldURI FieldURI="item:Body"/>
+                    <t:FieldURI FieldURI="item:Categories"/>
                 </t:AdditionalProperties>
                 <t:BodyType>Text</t:BodyType>
             </m:ItemShape>
@@ -474,7 +490,7 @@ export class OfficeJsAdapter implements MailboxAdapter {
 // ─── GraphAdapter ─────────────────────────────────────────────────────────────
 
 const GRAPH_BASE = "https://graph.microsoft.com/v1.0";
-const GRAPH_FIELDS = "$select=id,subject,from,receivedDateTime,isRead,body";
+const GRAPH_FIELDS = "$select=id,subject,from,receivedDateTime,isRead,body,categories";
 
 interface GraphMessage {
   id: string;
@@ -483,6 +499,7 @@ interface GraphMessage {
   receivedDateTime: string;
   isRead: boolean;
   body: { contentType: string; content: string };
+  categories?: string[];
 }
 
 interface GraphCalendarEvent {
@@ -573,6 +590,7 @@ export class GraphAdapter implements MailboxAdapter {
       receivedAt: msg.receivedDateTime,
       isRead: msg.isRead,
       preview: (msg.body?.content ?? "").slice(0, 200),
+      categories: msg.categories ?? [],
     };
   }
 
@@ -588,10 +606,12 @@ export class GraphAdapter implements MailboxAdapter {
     } else if (filter === "needs_reply") {
       filterParam = `isRead eq false and receivedDateTime ge ${sevenDaysAgo}T00:00:00Z`;
     }
+    // filter === "recent" → no $filter clause (most-recent inbox slice)
 
+    const filterClause = filterParam ? `&$filter=${encodeURIComponent(filterParam)}` : "";
     const url =
       `${GRAPH_BASE}/me/messages?${GRAPH_FIELDS}` +
-      `&$filter=${encodeURIComponent(filterParam)}` +
+      filterClause +
       `&$orderby=${encodeURIComponent("receivedDateTime desc")}` +
       `&$top=50`;
 

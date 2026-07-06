@@ -63,6 +63,7 @@ function makeFindItemResponse(
     received: string;
     isRead: boolean;
     body: string;
+    categories?: string[];
   }>
 ): string {
   const itemsXml = items
@@ -75,6 +76,13 @@ function makeFindItemResponse(
           <t:From><t:Mailbox><t:EmailAddress>${item.from}</t:EmailAddress></t:Mailbox></t:From>
           <t:IsRead>${item.isRead}</t:IsRead>
           <t:Body BodyType="Text">${item.body}</t:Body>
+          ${
+            item.categories
+              ? `<t:Categories>${item.categories
+                  .map((c) => `<t:String>${c}</t:String>`)
+                  .join("")}</t:Categories>`
+              : ""
+          }
         </t:Message>`
     )
     .join("");
@@ -185,6 +193,40 @@ describe("OfficeJsAdapter", () => {
     expect(results[0].from).toBe("alice@example.com");
     expect(results[0].isRead).toBe(false);
     expect(results[0].preview).toBe("Body text here");
+  });
+
+  it("ListEmails_EwsMessageWithCategories_MapsCategoriesArray", async () => {
+    const xml = makeFindItemResponse([
+      {
+        id: "msg1",
+        subject: "Hello",
+        from: "alice@example.com",
+        received: "2026-06-30T09:00:00Z",
+        isRead: false,
+        body: "Body",
+        categories: ["Invoice", "Finance"],
+      },
+    ]);
+    vi.mocked(Office.context.mailbox.makeEwsRequestAsync).mockImplementation(
+      (_: unknown, cb: (r: { status: string; value: string }) => void) => {
+        cb({ status: "succeeded", value: xml });
+      }
+    );
+    const results = await adapter.listEmails("recent");
+    expect(results[0].categories).toEqual(["Invoice", "Finance"]);
+  });
+
+  it("ListEmails_EwsMessageWithoutCategories_DefaultsToEmptyArray", async () => {
+    const xml = makeFindItemResponse([
+      { id: "m2", subject: "Hi", from: "b@x.com", received: "2026-06-30T09:00:00Z", isRead: true, body: "B" },
+    ]);
+    vi.mocked(Office.context.mailbox.makeEwsRequestAsync).mockImplementation(
+      (_: unknown, cb: (r: { status: string; value: string }) => void) => {
+        cb({ status: "succeeded", value: xml });
+      }
+    );
+    const results = await adapter.listEmails("recent");
+    expect(results[0].categories).toEqual([]);
   });
 
   it("ListEmails_WhenEwsFails_ThrowsError", async () => {
@@ -513,6 +555,36 @@ describe("GraphAdapter", () => {
     const url = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
     expect(url).toContain("graph.microsoft.com");
     expect(url).toContain("receivedDateTime");
+  });
+
+  it("ListEmails_GraphMessageWithCategories_MapsCategoriesArray", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        value: [
+          {
+            id: "gm1",
+            subject: "S",
+            from: { emailAddress: { name: "A", address: "a@x.com" } },
+            receivedDateTime: "2026-06-30T09:00:00Z",
+            isRead: false,
+            body: { contentType: "text", content: "B" },
+            categories: ["Red category"],
+          },
+        ],
+      }),
+    });
+    const results = await adapter.listEmails("recent");
+    expect(results[0].categories).toEqual(["Red category"]);
+  });
+
+  it("ListEmails_GraphRecentFilter_OmitsFilterAndSelectsCategories", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ value: [] }) });
+    await adapter.listEmails("recent");
+    const url = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
+    expect(url).toContain("categories");
+    expect(url).not.toContain("$filter=");
+    expect(url).toContain("receivedDateTime%20desc");
   });
 
   it("SearchEmails_WithQuery_CallsGraphSearchEndpoint", async () => {
