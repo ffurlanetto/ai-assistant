@@ -5,6 +5,7 @@
 // docs/superpowers/plans/2026-07-02-gap-4-triage-auto-categorization.md.
 
 import { sendChat } from "./ai-client";
+import { stripCodeFence } from "./json-extract";
 import type { AddinSettings } from "./settings";
 import type { Rule } from "./triage-rules";
 import type { MailboxAdapter, EmailSummary } from "./mailbox-adapter";
@@ -17,13 +18,6 @@ export interface ClassificationResult {
   ruleId: string;
   folder?: string;
   categories?: string[];
-}
-
-/** Strips a leading/trailing markdown code fence, if present. */
-function stripCodeFence(raw: string): string {
-  const trimmed = raw.trim();
-  const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
-  return fenced ? fenced[1] : trimmed;
 }
 
 function isClassificationShape(value: unknown): value is { ruleId: string | null } {

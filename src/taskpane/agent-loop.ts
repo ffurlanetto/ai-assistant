@@ -1,5 +1,6 @@
 import { sendChat, sendChatStream } from "./ai-client";
 import type { Message, ToolDefinition } from "./ai-client";
+import { stripCodeFence } from "./json-extract";
 import type { MailboxAdapter, ListFilter, SearchOptions, EmailSummary } from "./mailbox-adapter";
 import type { AddinSettings, StyleProfile } from "./settings";
 import { MAX_STYLE_PROFILE_BYTES } from "./settings";
@@ -870,13 +871,6 @@ const STYLE_DISTILL_INSTRUCTION = `Based on the conversation above, extract a co
 no prose, no markdown code fence, just the JSON object — matching exactly this shape:
 {"tone": string, "length": string, "greeting": string, "signature": string, "dosAndDonts": string[], "language": string}.
 Keep the entire JSON output under ${MAX_STYLE_PROFILE_BYTES} characters.`;
-
-/** Strips a leading/trailing markdown code fence (```json ... ``` or ``` ... ```), if present. */
-function stripCodeFence(raw: string): string {
-  const trimmed = raw.trim();
-  const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
-  return fenced ? fenced[1] : trimmed;
-}
 
 function isStyleProfileShape(value: unknown): value is StyleProfile {
   if (typeof value !== "object" || value === null) {
