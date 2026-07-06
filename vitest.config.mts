@@ -16,6 +16,7 @@ export default defineConfig({
         'src/taskpane/settings.ts',
         'src/taskpane/history.ts',
         'src/taskpane/dashboard.ts',
+        'src/taskpane/insights.ts',
       ],
       thresholds: { branches: 80 },
     },
