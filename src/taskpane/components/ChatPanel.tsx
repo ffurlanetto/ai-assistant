@@ -21,6 +21,7 @@ import {
   Dismiss24Regular,
   HistoryRegular,
   Board24Regular,
+  TaskListSquareLtr24Regular,
 } from "@fluentui/react-icons";
 import { ChatMessage } from "./ChatMessage";
 import { Citations } from "./Citations";
@@ -31,6 +32,16 @@ import { HistoryPanel } from "./HistoryPanel";
 import { DashboardPanel } from "./DashboardPanel";
 import { EmailInsightBanner } from "./EmailInsightBanner";
 import { useEmailInsight } from "../use-email-insight";
+import { TasksPanel } from "./TasksPanel";
+import {
+  loadTasks,
+  createTask,
+  toggleTaskDone,
+  updateTaskTitle,
+  updateTaskDueDate,
+  deleteTask,
+  type FollowUpTask,
+} from "../tasks";
 import { loadDashboard, formatTime, type DashboardData } from "../dashboard";
 import {
   listConversations,
@@ -135,6 +146,29 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
       return;
     }
     analyzeEmail();
+  };
+
+  const [showTasks, setShowTasks] = useState(false);
+  const [tasks, setTasks] = useState<FollowUpTask[]>([]);
+
+  const openTasks = () => {
+    setTasks(loadTasks());
+    setShowTasks(true);
+  };
+
+  // Build a task from the open email. No-op when no email is open.
+  const handleCreateTaskFromEmail = (title: string) => {
+    if (!emailContext) return;
+    createTask({ title, email: { subject: emailContext.subject, from: emailContext.from } });
+    setTasks(loadTasks());
+  };
+
+  // Banner one-click: title seeds from the insight intent, else "Re: <subject>".
+  const handleCreateTaskFromBanner = () => {
+    if (!emailContext) return;
+    const title = emailInsight?.intent?.trim() || `Re: ${emailContext.subject}`;
+    createTask({ title, email: { subject: emailContext.subject, from: emailContext.from } });
+    setTasks(loadTasks());
   };
 
   useEffect(() => {
@@ -487,6 +521,22 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
     );
   }
 
+  if (showTasks) {
+    return (
+      <TasksPanel
+        tasks={tasks}
+        canAddFromEmail={!!emailContext}
+        defaultNewTitle={emailContext ? `Re: ${emailContext.subject}` : ""}
+        onAdd={handleCreateTaskFromEmail}
+        onToggleDone={(id) => setTasks(toggleTaskDone(id))}
+        onUpdateTitle={(id, title) => setTasks(updateTaskTitle(id, title))}
+        onUpdateDueDate={(id, dueDate) => setTasks(updateTaskDueDate(id, dueDate))}
+        onDelete={(id) => setTasks(deleteTask(id))}
+        onClose={() => setShowTasks(false)}
+      />
+    );
+  }
+
   if (showHistory) {
     return (
       <HistoryPanel
@@ -604,6 +654,13 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
           <Button
             appearance="subtle"
             size="small"
+            icon={<TaskListSquareLtr24Regular />}
+            aria-label="Tasks"
+            onClick={openTasks}
+          />
+          <Button
+            appearance="subtle"
+            size="small"
             icon={<HistoryRegular />}
             aria-label="Conversation history"
             onClick={() => {
@@ -710,6 +767,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
         autoAnalyze={insightSettings.autoAnalyze}
         onAnalyze={handleAnalyze}
         onRefresh={refreshInsight}
+        onCreateTask={handleCreateTaskFromBanner}
       />
 
       {/* Message list */}

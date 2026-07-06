@@ -194,6 +194,39 @@ describe("ChatPanel", () => {
     expect(screen.queryByText("AI Assistant")).not.toBeNull();
   });
 
+  it("ChatPanel_TasksButton_OpensTasksPanel", async () => {
+    localStorage.clear();
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: /^tasks$/i }));
+    expect(screen.getByText(/no tasks yet/i)).not.toBeNull();
+  });
+
+  it("ChatPanel_CreateTaskFromBanner_PersistsTask", async () => {
+    localStorage.clear();
+    vi.mocked(loadSettings).mockReturnValue({
+      baseUrl: "https://api.openai.com/v1",
+      apiKey: "sk-test",
+      model: "gpt-4o-mini",
+      graphClientId: "",
+      autoAnalyze: true,
+    });
+    vi.mocked(getEmailContext).mockResolvedValue({
+      subject: "Invoice",
+      from: "billing@x.com",
+      body: "Pay.",
+    });
+    vi.mocked(classifyEmail).mockResolvedValue({
+      urgency: "high",
+      actions: ["reply"],
+      asks: [],
+      intent: "Wants payment",
+    });
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: /create task/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /^tasks$/i }));
+    expect(await screen.findByDisplayValue("Wants payment")).not.toBeNull();
+  });
+
   it("ChatPanel_WhenUserSendsMessage_AppendsUserAndAssistantBubbles", async () => {
     wrap(<ChatPanel onSettings={onSettings} />);
     await waitFor(() => screen.queryByRole("textbox") !== null);
