@@ -29,6 +29,8 @@ import { QuickActions } from "./QuickActions";
 import { RulesPanel } from "./RulesPanel";
 import { HistoryPanel } from "./HistoryPanel";
 import { DashboardPanel } from "./DashboardPanel";
+import { EmailInsightBanner } from "./EmailInsightBanner";
+import { useEmailInsight } from "../use-email-insight";
 import { loadDashboard, formatTime, type DashboardData } from "../dashboard";
 import {
   listConversations,
@@ -111,9 +113,29 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   const [daySummary, setDaySummary] = useState<string | null>(null);
   const [daySummaryState, setDaySummaryState] = useState<"idle" | "loading" | "error">("idle");
   const [conversations, setConversations] = useState<ConversationRecord[]>([]);
-  const [activeConversationId, setActiveConversationId] = useState<string>(() => newConversationId());
+  const [activeConversationId, setActiveConversationId] = useState<string>(() =>
+    newConversationId()
+  );
   const createdAtRef = useRef<number>(Date.now());
   const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  const insightSettings = resolveSettings(policy);
+  const {
+    insight: emailInsight,
+    state: insightState,
+    analyze: analyzeEmail,
+    refresh: refreshInsight,
+  } = useEmailInsight(emailContext, insightSettings, insightSettings.autoAnalyze);
+
+  // The manual analyze path needs the same no-key guard as handleSend: route to
+  // Settings instead of firing a call that would fail.
+  const handleAnalyze = () => {
+    if (!insightSettings.apiKey && !isLoopbackBaseUrl(insightSettings.baseUrl)) {
+      onSettings();
+      return;
+    }
+    analyzeEmail();
+  };
 
   useEffect(() => {
     setHasItem(hasActiveMailItem());
@@ -131,7 +153,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
       // Item presence is what gates the quick actions — read it synchronously so
       // a flaky/slow body read never leaves the actions stuck disabled.
       setHasItem(hasActiveMailItem());
-      void getEmailContext().then(ctx => setEmailContext(ctx));
+      void getEmailContext().then((ctx) => setEmailContext(ctx));
     };
     addItemChangedHandler(refreshContext);
     return () => removeItemChangedHandler();
@@ -145,7 +167,9 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   // least one user turn. Debounced so a streaming/tool loop doesn't thrash storage.
   useEffect(() => {
     const firstUser = displayMessages.find((m) => m.role === "user");
-    const hasAssistant = displayMessages.some((m) => m.role === "assistant" && !m.isToolStatus && !m.isTyping);
+    const hasAssistant = displayMessages.some(
+      (m) => m.role === "assistant" && !m.isToolStatus && !m.isTyping
+    );
     if (!firstUser || !hasAssistant) return;
     const handle = setTimeout(() => {
       const record: ConversationRecord = {
@@ -176,8 +200,8 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
       content: buildSystemPrompt(adapter, emailContext, styleProfile),
     };
 
-    setMessages(prev => [...prev, userMessage]);
-    setDisplayMessages(prev => [...prev, { role: "user", content: userText }]);
+    setMessages((prev) => [...prev, userMessage]);
+    setDisplayMessages((prev) => [...prev, { role: "user", content: userText }]);
     setInput("");
     setIsLoading(true);
     setToolStatus(null);
@@ -189,18 +213,18 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
         history,
         adapter,
         settings,
-        label => {
+        (label) => {
           setToolStatus(label);
         },
-        chunk => {
+        (chunk) => {
           // The final answer is streaming in — clear any stale tool status so the
           // incremental text (not the tool label) is what the user sees updating.
           setToolStatus(null);
-          setStreamingContent(prev => (prev ?? "") + chunk);
+          setStreamingContent((prev) => (prev ?? "") + chunk);
         }
       );
-      setMessages(prev => [...prev, { role: "assistant", content: reply.text }]);
-      setDisplayMessages(prev => [
+      setMessages((prev) => [...prev, { role: "assistant", content: reply.text }]);
+      setDisplayMessages((prev) => [
         ...prev,
         { role: "assistant", content: reply.text, sources: reply.sources },
       ]);
@@ -216,15 +240,15 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
         setConsentScopes(getConsentScopes(error));
         const consentText =
           "This action needs additional mailbox permission. Grant it below to continue.";
-        setMessages(prev => [...prev, { role: "assistant", content: consentText }]);
-        setDisplayMessages(prev => [...prev, { role: "assistant", content: consentText }]);
+        setMessages((prev) => [...prev, { role: "assistant", content: consentText }]);
+        setDisplayMessages((prev) => [...prev, { role: "assistant", content: consentText }]);
       } else {
         const errorText =
           error instanceof AiError
             ? `Something went wrong: ${error.message}`
             : "Something went wrong. Please try again.";
-        setMessages(prev => [...prev, { role: "assistant", content: errorText }]);
-        setDisplayMessages(prev => [...prev, { role: "assistant", content: errorText }]);
+        setMessages((prev) => [...prev, { role: "assistant", content: errorText }]);
+        setDisplayMessages((prev) => [...prev, { role: "assistant", content: errorText }]);
       }
     } finally {
       setIsLoading(false);
@@ -278,7 +302,9 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
         : `Meetings today (${data.meetings.length}): ` +
             data.meetings.map((m) => `${formatTime(m.start)} ${m.subject}`).join("; ")
     );
-    lines.push("Top categories: " + data.categories.map((c) => `${c.name} (${c.count})`).join(", "));
+    lines.push(
+      "Top categories: " + data.categories.map((c) => `${c.name} (${c.count})`).join(", ")
+    );
     return lines.join("\n");
   }
 
@@ -443,7 +469,15 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   if (showDashboard) {
     return (
       <DashboardPanel
-        data={dashboardData ?? { unreadCount: 0, needsReply: [], meetings: [], categories: [], meetingsUnavailable: false }}
+        data={
+          dashboardData ?? {
+            unreadCount: 0,
+            needsReply: [],
+            meetings: [],
+            categories: [],
+            meetingsUnavailable: false,
+          }
+        }
         loading={dashboardLoading}
         summary={daySummary}
         summaryState={daySummaryState}
@@ -470,7 +504,14 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100vh", fontFamily: "Segoe UI, sans-serif" }}>
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        height: "100vh",
+        fontFamily: "Segoe UI, sans-serif",
+      }}
+    >
       {/* Header */}
       <div
         style={{
@@ -610,7 +651,9 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
             flexShrink: 0,
           }}
         >
-          <Text size={100} style={{ opacity: 0.7 }}>📧</Text>
+          <Text size={100} style={{ opacity: 0.7 }}>
+            📧
+          </Text>
           <Text size={100} truncate style={{ opacity: 0.7 }}>
             {emailContext.subject}
           </Text>
@@ -661,6 +704,14 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
         </div>
       )}
 
+      <EmailInsightBanner
+        insight={emailInsight}
+        state={insightState}
+        autoAnalyze={insightSettings.autoAnalyze}
+        onAnalyze={handleAnalyze}
+        onRefresh={refreshInsight}
+      />
+
       {/* Message list */}
       <div
         style={{
@@ -678,9 +729,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
             {m.role === "assistant" && m.sources && <Citations sources={m.sources} />}
           </React.Fragment>
         ))}
-        {toolStatus && (
-          <ChatMessage role="assistant" content={toolStatus} isToolStatus />
-        )}
+        {toolStatus && <ChatMessage role="assistant" content={toolStatus} isToolStatus />}
         {isLoading && !toolStatus && streamingContent !== null && (
           <ChatMessage role="assistant" content={streamingContent} />
         )}
@@ -703,15 +752,15 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
       >
         <QuickActions
           hasEmail={hasItem}
-          onAction={prompt => void handleSend(prompt)}
+          onAction={(prompt) => void handleSend(prompt)}
           disabled={isLoading || !adapter}
         />
         <div style={{ display: "flex", gap: 8 }}>
           <textarea
             role="textbox"
             value={input}
-            onChange={e => setInput(e.target.value)}
-            onKeyDown={e => {
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
                 void handleSend(input);

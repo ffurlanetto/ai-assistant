@@ -1,73 +1,77 @@
-import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { FluentProvider } from '@fluentui/react-components';
-import { ChatPanel } from '../../src/taskpane/components/ChatPanel';
-import { bnpLightTheme } from '../../src/taskpane/theme';
+import React from "react";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { FluentProvider } from "@fluentui/react-components";
+import { ChatPanel } from "../../src/taskpane/components/ChatPanel";
+import { bnpLightTheme } from "../../src/taskpane/theme";
 
-vi.mock('../../src/taskpane/office-mail', () => ({
+vi.mock("../../src/taskpane/office-mail", () => ({
   getEmailContext: vi.fn().mockResolvedValue(null),
   hasActiveMailItem: vi.fn(() => false),
   addItemChangedHandler: vi.fn(),
   removeItemChangedHandler: vi.fn(),
 }));
 
-vi.mock('../../src/taskpane/mailbox-adapter', () => ({
-  detectAdapter: vi.fn().mockResolvedValue({ type: 'officejs' }),
+vi.mock("../../src/taskpane/mailbox-adapter", () => ({
+  detectAdapter: vi.fn().mockResolvedValue({ type: "officejs" }),
   connectGraphAdapter: vi.fn(),
   elevateGraphAdapter: vi.fn(),
-  reconnectGraphAdapter: vi.fn().mockResolvedValue({ type: 'graph' }),
-  disconnectGraphAdapter: vi.fn().mockResolvedValue({ type: 'unavailable' }),
-  getConnectedAccountName: vi.fn().mockResolvedValue('user@corp.com'),
+  reconnectGraphAdapter: vi.fn().mockResolvedValue({ type: "graph" }),
+  disconnectGraphAdapter: vi.fn().mockResolvedValue({ type: "unavailable" }),
+  getConnectedAccountName: vi.fn().mockResolvedValue("user@corp.com"),
   isGraphConsentError: vi.fn(() => false),
   getConsentScopes: vi.fn(() => []),
 }));
 
-vi.mock('../../src/taskpane/agent-loop', () => ({
-  runAgentLoop: vi.fn().mockResolvedValue({ text: 'Here is your answer.', sources: [] }),
-  buildSystemPrompt: vi.fn().mockReturnValue('System prompt'),
+vi.mock("../../src/taskpane/agent-loop", () => ({
+  runAgentLoop: vi.fn().mockResolvedValue({ text: "Here is your answer.", sources: [] }),
+  buildSystemPrompt: vi.fn().mockReturnValue("System prompt"),
   distillStyleProfile: vi.fn(),
   EMAIL_TOOLS: [],
 }));
 
-vi.mock('../../src/taskpane/history', () => ({
+vi.mock("../../src/taskpane/history", () => ({
   listConversations: vi.fn(() => []),
   loadConversation: vi.fn(() => null),
   saveConversation: vi.fn(),
   deleteConversation: vi.fn(),
-  newConversationId: vi.fn(() => 'conv-1'),
+  newConversationId: vi.fn(() => "conv-1"),
   deriveTitle: vi.fn((t: string) => t.slice(0, 60)),
 }));
 
-vi.mock('../../src/taskpane/dashboard', () => ({
+vi.mock("../../src/taskpane/dashboard", () => ({
   formatTime: (iso: string) => {
     const d = new Date(iso);
-    return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return Number.isNaN(d.getTime())
+      ? ""
+      : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   },
   loadDashboard: vi.fn().mockResolvedValue({
     unreadCount: 3,
-    needsReply: [{ id: 'e1', subject: 'Follow up', from: 'a@corp.com', categories: [] }],
+    needsReply: [{ id: "e1", subject: "Follow up", from: "a@corp.com", categories: [] }],
     meetings: [],
     categories: [],
     meetingsUnavailable: false,
   }),
 }));
 
-vi.mock('../../src/taskpane/ai-client', async () => {
-  const actual = await vi.importActual<typeof import('../../src/taskpane/ai-client')>(
-    '../../src/taskpane/ai-client'
+vi.mock("../../src/taskpane/ai-client", async () => {
+  const actual = await vi.importActual<typeof import("../../src/taskpane/ai-client")>(
+    "../../src/taskpane/ai-client"
   );
   return {
     ...actual,
-    sendChat: vi.fn().mockResolvedValue({ content: 'Here is your answer.', tool_calls: null }),
+    sendChat: vi.fn().mockResolvedValue({ content: "Here is your answer.", tool_calls: null }),
   };
 });
 
-vi.mock('../../src/taskpane/settings', () => {
+vi.mock("../../src/taskpane/insights", () => ({ classifyEmail: vi.fn() }));
+
+vi.mock("../../src/taskpane/settings", () => {
   const loadSettings = vi.fn().mockReturnValue({
-    baseUrl: 'https://api.openai.com/v1',
-    apiKey: 'sk-test',
-    model: 'gpt-4o-mini',
+    baseUrl: "https://api.openai.com/v1",
+    apiKey: "sk-test",
+    model: "gpt-4o-mini",
   });
   // Mirrors the real resolveSettings/applyPolicy resolution order (imposed
   // policy field > stored/user setting) against whatever `loadSettings` is
@@ -91,7 +95,9 @@ vi.mock('../../src/taskpane/settings', () => {
     saveStyleProfile: vi.fn().mockResolvedValue(undefined),
     isLoopbackBaseUrl: (url: string) => {
       try {
-        return ['localhost', '127.0.0.1', '[::1]', '::1'].includes(new URL(url).hostname.toLowerCase());
+        return ["localhost", "127.0.0.1", "[::1]", "::1"].includes(
+          new URL(url).hostname.toLowerCase()
+        );
       } catch {
         return false;
       }
@@ -104,9 +110,9 @@ import {
   hasActiveMailItem,
   addItemChangedHandler,
   removeItemChangedHandler,
-} from '../../src/taskpane/office-mail';
-import { runAgentLoop } from '../../src/taskpane/agent-loop';
-import { loadSettings, resolveSettings, loadStyleProfile } from '../../src/taskpane/settings';
+} from "../../src/taskpane/office-mail";
+import { runAgentLoop } from "../../src/taskpane/agent-loop";
+import { loadSettings, resolveSettings, loadStyleProfile } from "../../src/taskpane/settings";
 import {
   detectAdapter,
   connectGraphAdapter,
@@ -116,26 +122,27 @@ import {
   getConnectedAccountName,
   isGraphConsentError,
   getConsentScopes,
-} from '../../src/taskpane/mailbox-adapter';
-import { loadDashboard } from '../../src/taskpane/dashboard';
-import { sendChat } from '../../src/taskpane/ai-client';
+} from "../../src/taskpane/mailbox-adapter";
+import { loadDashboard } from "../../src/taskpane/dashboard";
+import { sendChat } from "../../src/taskpane/ai-client";
+import { classifyEmail } from "../../src/taskpane/insights";
 
 function wrap(ui: React.ReactElement) {
   return render(<FluentProvider theme={bnpLightTheme}>{ui}</FluentProvider>);
 }
 
-describe('ChatPanel', () => {
+describe("ChatPanel", () => {
   const onSettings = vi.fn();
 
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(getEmailContext).mockResolvedValue(null);
-    vi.mocked(runAgentLoop).mockResolvedValue({ text: 'Here is your answer.', sources: [] });
+    vi.mocked(runAgentLoop).mockResolvedValue({ text: "Here is your answer.", sources: [] });
     vi.mocked(loadSettings).mockReturnValue({
-      baseUrl: 'https://api.openai.com/v1',
-      apiKey: 'sk-test',
-      model: 'gpt-4o-mini',
-      graphClientId: '',
+      baseUrl: "https://api.openai.com/v1",
+      apiKey: "sk-test",
+      model: "gpt-4o-mini",
+      graphClientId: "",
     });
     vi.mocked(loadStyleProfile).mockReturnValue(null);
     vi.mocked(isGraphConsentError).mockReturnValue(false);
@@ -144,202 +151,218 @@ describe('ChatPanel', () => {
       unreadCount: 3,
       needsReply: [
         {
-          id: 'e1',
-          subject: 'Follow up',
-          from: 'a@corp.com',
-          receivedAt: '2026-07-06T08:00:00Z',
+          id: "e1",
+          subject: "Follow up",
+          from: "a@corp.com",
+          receivedAt: "2026-07-06T08:00:00Z",
           isRead: false,
           // Distinctive body preview text — must never leak into the AI digest,
           // which is metadata-only (see buildDaySummaryDigest security invariant).
-          preview: 'SECRET_BODY_TEXT_SHOULD_NOT_LEAK',
+          preview: "SECRET_BODY_TEXT_SHOULD_NOT_LEAK",
           categories: [],
         },
       ],
-      meetings: [{ id: 'm1', subject: 'Team Standup', start: '2026-07-06T09:30:00Z', end: '2026-07-06T10:00:00Z', organizer: 'alice@corp.com', location: 'Room A' }],
+      meetings: [
+        {
+          id: "m1",
+          subject: "Team Standup",
+          start: "2026-07-06T09:30:00Z",
+          end: "2026-07-06T10:00:00Z",
+          organizer: "alice@corp.com",
+          location: "Room A",
+        },
+      ],
       categories: [],
       meetingsUnavailable: false,
     });
-    vi.mocked(sendChat).mockResolvedValue({ content: 'Here is your answer.', tool_calls: null });
+    vi.mocked(sendChat).mockResolvedValue({ content: "Here is your answer.", tool_calls: null });
   });
 
-  it('ChatPanel_OnMount_ShowsAccessBadge', async () => {
+  it("ChatPanel_OnMount_ShowsAccessBadge", async () => {
     wrap(<ChatPanel onSettings={onSettings} />);
     await waitFor(() => expect(screen.queryByText(/access/i)).not.toBeNull());
   });
 
-  it('ChatPanel_WithAppNameProp_RendersProvidedName', () => {
+  it("ChatPanel_WithAppNameProp_RendersProvidedName", () => {
     wrap(<ChatPanel onSettings={onSettings} appName="Acme Mail AI" />);
-    expect(screen.queryByText('Acme Mail AI')).not.toBeNull();
-    expect(screen.queryByText('AI Assistant')).toBeNull();
+    expect(screen.queryByText("Acme Mail AI")).not.toBeNull();
+    expect(screen.queryByText("AI Assistant")).toBeNull();
   });
 
-  it('ChatPanel_WithoutAppNameProp_RendersDefaultName', () => {
+  it("ChatPanel_WithoutAppNameProp_RendersDefaultName", () => {
     wrap(<ChatPanel onSettings={onSettings} />);
-    expect(screen.queryByText('AI Assistant')).not.toBeNull();
+    expect(screen.queryByText("AI Assistant")).not.toBeNull();
   });
 
-  it('ChatPanel_WhenUserSendsMessage_AppendsUserAndAssistantBubbles', async () => {
+  it("ChatPanel_WhenUserSendsMessage_AppendsUserAndAssistantBubbles", async () => {
     wrap(<ChatPanel onSettings={onSettings} />);
-    await waitFor(() => screen.queryByRole('textbox') !== null);
+    await waitFor(() => screen.queryByRole("textbox") !== null);
 
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Show me today emails' } });
-    fireEvent.click(screen.getByRole('button', { name: /send/i }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Show me today emails" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
-    await waitFor(() => expect(screen.queryByText('Here is your answer.')).not.toBeNull());
-    expect(screen.queryByText('Show me today emails')).not.toBeNull();
+    await waitFor(() => expect(screen.queryByText("Here is your answer.")).not.toBeNull());
+    expect(screen.queryByText("Show me today emails")).not.toBeNull();
   });
 
-  it('ChatPanel_WithImposedOrgPolicy_UsesImposedBaseUrlOverStoredSettingsOnLiveAiCall', async () => {
+  it("ChatPanel_WithImposedOrgPolicy_UsesImposedBaseUrlOverStoredSettingsOnLiveAiCall", async () => {
     // roamingSettings holds a user-stored endpoint...
     vi.mocked(loadSettings).mockReturnValue({
-      baseUrl: 'https://stored.example/v1',
-      apiKey: 'stored-key',
-      model: 'stored-model',
-      graphClientId: '',
+      baseUrl: "https://stored.example/v1",
+      apiKey: "stored-key",
+      model: "stored-model",
+      graphClientId: "",
     });
     // ...but the org imposes a different one via config.json. The live chat
     // path must resolve through the policy, not the raw stored value.
     wrap(
       <ChatPanel
         onSettings={onSettings}
-        policy={{ baseUrl: 'https://imposed.example/v1', model: 'imposed-model' }}
+        policy={{ baseUrl: "https://imposed.example/v1", model: "imposed-model" }}
       />
     );
-    await waitFor(() => screen.queryByRole('textbox') !== null);
+    await waitFor(() => screen.queryByRole("textbox") !== null);
 
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Hello' } });
-    fireEvent.click(screen.getByRole('button', { name: /send/i }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Hello" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
     await waitFor(() => expect(runAgentLoop).toHaveBeenCalled());
     expect(resolveSettings).toHaveBeenCalledWith({
-      baseUrl: 'https://imposed.example/v1',
-      model: 'imposed-model',
+      baseUrl: "https://imposed.example/v1",
+      model: "imposed-model",
     });
     const settingsArg = vi.mocked(runAgentLoop).mock.calls[0][2] as {
       baseUrl: string;
       apiKey: string;
       model: string;
     };
-    expect(settingsArg.baseUrl).toBe('https://imposed.example/v1');
-    expect(settingsArg.model).toBe('imposed-model');
+    expect(settingsArg.baseUrl).toBe("https://imposed.example/v1");
+    expect(settingsArg.model).toBe("imposed-model");
     // Fields the policy doesn't touch still come from the stored setting.
-    expect(settingsArg.apiKey).toBe('stored-key');
+    expect(settingsArg.apiKey).toBe("stored-key");
   });
 
-  it('ChatPanel_WhenClearButtonClicked_ResetsMessages', async () => {
+  it("ChatPanel_WhenClearButtonClicked_ResetsMessages", async () => {
     wrap(<ChatPanel onSettings={onSettings} />);
-    await waitFor(() => screen.queryByRole('textbox') !== null);
+    await waitFor(() => screen.queryByRole("textbox") !== null);
 
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Hello' } });
-    fireEvent.click(screen.getByRole('button', { name: /send/i }));
-    await waitFor(() => screen.queryByText('Here is your answer.') !== null);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Hello" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+    await waitFor(() => screen.queryByText("Here is your answer.") !== null);
 
-    fireEvent.click(screen.getByRole('button', { name: /clear/i }));
-    expect(screen.queryByText('Here is your answer.')).toBeNull();
-    expect(screen.queryByText('Hello')).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /clear/i }));
+    expect(screen.queryByText("Here is your answer.")).toBeNull();
+    expect(screen.queryByText("Hello")).toBeNull();
   });
 
-  it('ChatPanel_WhenApiKeyMissing_CallsOnSettings', async () => {
-    vi.mocked(loadSettings).mockReturnValue({ baseUrl: '', apiKey: '', model: '', graphClientId: '' });
+  it("ChatPanel_WhenApiKeyMissing_CallsOnSettings", async () => {
+    vi.mocked(loadSettings).mockReturnValue({
+      baseUrl: "",
+      apiKey: "",
+      model: "",
+      graphClientId: "",
+    });
     wrap(<ChatPanel onSettings={onSettings} />);
-    await waitFor(() => screen.queryByRole('textbox') !== null);
+    await waitFor(() => screen.queryByRole("textbox") !== null);
 
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Hello' } });
-    fireEvent.click(screen.getByRole('button', { name: /send/i }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Hello" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
     await waitFor(() => expect(onSettings).toHaveBeenCalled());
     expect(runAgentLoop).not.toHaveBeenCalled();
   });
 
-  it('ChatPanel_WhenApiKeyBlankButLoopbackBaseUrl_SendsWithoutOpeningSettings', async () => {
+  it("ChatPanel_WhenApiKeyBlankButLoopbackBaseUrl_SendsWithoutOpeningSettings", async () => {
     vi.mocked(loadSettings).mockReturnValue({
-      baseUrl: 'http://localhost:11434/v1',
-      apiKey: '',
-      model: 'gpt-oss-120b',
-      graphClientId: '',
+      baseUrl: "http://localhost:11434/v1",
+      apiKey: "",
+      model: "gpt-oss-120b",
+      graphClientId: "",
     });
     wrap(<ChatPanel onSettings={onSettings} />);
-    await waitFor(() => screen.queryByRole('textbox') !== null);
+    await waitFor(() => screen.queryByRole("textbox") !== null);
 
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Hello' } });
-    fireEvent.click(screen.getByRole('button', { name: /send/i }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Hello" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
-    await waitFor(() => expect(screen.queryByText('Here is your answer.')).not.toBeNull());
+    await waitFor(() => expect(screen.queryByText("Here is your answer.")).not.toBeNull());
     expect(onSettings).not.toHaveBeenCalled();
   });
 
-  it('ChatPanel_WithEmailContext_ShowsContextPill', async () => {
+  it("ChatPanel_WithEmailContext_ShowsContextPill", async () => {
     vi.mocked(getEmailContext).mockResolvedValue({
-      subject: 'Q3 Budget Review',
-      from: 'boss@corp.com',
-      body: 'Please review.',
+      subject: "Q3 Budget Review",
+      from: "boss@corp.com",
+      body: "Please review.",
     });
     wrap(<ChatPanel onSettings={onSettings} />);
     await waitFor(() => expect(screen.queryByText(/Q3 Budget Review/)).not.toBeNull());
   });
 
-  it('ChatPanel_WhenAgentLoopStreamsDeltas_ShowsProgressiveTextThenSettlesToFinalReply', async () => {
-    vi.mocked(runAgentLoop).mockImplementation(async (_history, _adapter, _settings, _onToolStatus, onDelta) => {
-      await new Promise(resolve => setTimeout(resolve, 0));
-      onDelta?.('Hel');
-      await new Promise(resolve => setTimeout(resolve, 0));
-      onDelta?.('lo!');
-      return { text: 'Hello!', sources: [] };
-    });
+  it("ChatPanel_WhenAgentLoopStreamsDeltas_ShowsProgressiveTextThenSettlesToFinalReply", async () => {
+    vi.mocked(runAgentLoop).mockImplementation(
+      async (_history, _adapter, _settings, _onToolStatus, onDelta) => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        onDelta?.("Hel");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        onDelta?.("lo!");
+        return { text: "Hello!", sources: [] };
+      }
+    );
 
     wrap(<ChatPanel onSettings={onSettings} />);
-    await waitFor(() => screen.queryByRole('textbox') !== null);
+    await waitFor(() => screen.queryByRole("textbox") !== null);
 
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Hi' } });
-    fireEvent.click(screen.getByRole('button', { name: /send/i }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Hi" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
-    await waitFor(() => expect(screen.queryByText('Hel')).not.toBeNull());
-    await waitFor(() => expect(screen.queryByText('Hello!')).not.toBeNull());
+    await waitFor(() => expect(screen.queryByText("Hel")).not.toBeNull());
+    await waitFor(() => expect(screen.queryByText("Hello!")).not.toBeNull());
   });
 
-  it('ChatPanel_WhenRunAgentLoopReturnsSources_RendersSourcesUnderTheAnswer', async () => {
+  it("ChatPanel_WhenRunAgentLoopReturnsSources_RendersSourcesUnderTheAnswer", async () => {
     vi.mocked(runAgentLoop).mockResolvedValue({
-      text: 'Here is your answer.',
-      sources: [{ id: 'msg1', subject: 'Hello', from: 'alice@example.com' }],
+      text: "Here is your answer.",
+      sources: [{ id: "msg1", subject: "Hello", from: "alice@example.com" }],
     });
     wrap(<ChatPanel onSettings={onSettings} />);
-    await waitFor(() => screen.queryByRole('textbox') !== null);
+    await waitFor(() => screen.queryByRole("textbox") !== null);
 
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Summarize my inbox' } });
-    fireEvent.click(screen.getByRole('button', { name: /send/i }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Summarize my inbox" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
-    await waitFor(() => expect(screen.queryByText('Here is your answer.')).not.toBeNull());
-    expect(screen.queryByText('Sources')).not.toBeNull();
-    expect(screen.queryByText('Hello — alice@example.com')).not.toBeNull();
+    await waitFor(() => expect(screen.queryByText("Here is your answer.")).not.toBeNull());
+    expect(screen.queryByText("Sources")).not.toBeNull();
+    expect(screen.queryByText("Hello — alice@example.com")).not.toBeNull();
   });
 
-  it('ChatPanel_WhenRunAgentLoopReturnsNoSources_RendersNoSourcesBlock', async () => {
+  it("ChatPanel_WhenRunAgentLoopReturnsNoSources_RendersNoSourcesBlock", async () => {
     wrap(<ChatPanel onSettings={onSettings} />);
-    await waitFor(() => screen.queryByRole('textbox') !== null);
+    await waitFor(() => screen.queryByRole("textbox") !== null);
 
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Hi' } });
-    fireEvent.click(screen.getByRole('button', { name: /send/i }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Hi" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
-    await waitFor(() => expect(screen.queryByText('Here is your answer.')).not.toBeNull());
-    expect(screen.queryByText('Sources')).toBeNull();
+    await waitFor(() => expect(screen.queryByText("Here is your answer.")).not.toBeNull());
+    expect(screen.queryByText("Sources")).toBeNull();
   });
 
-  it('ChatPanel_WhenAgentLoopFails_ShowsErrorMessage', async () => {
-    vi.mocked(runAgentLoop).mockRejectedValue(new Error('Network error'));
+  it("ChatPanel_WhenAgentLoopFails_ShowsErrorMessage", async () => {
+    vi.mocked(runAgentLoop).mockRejectedValue(new Error("Network error"));
     wrap(<ChatPanel onSettings={onSettings} />);
-    await waitFor(() => screen.queryByRole('textbox') !== null);
+    await waitFor(() => screen.queryByRole("textbox") !== null);
 
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Hello' } });
-    fireEvent.click(screen.getByRole('button', { name: /send/i }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Hello" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
     await waitFor(() => expect(screen.queryByText(/something went wrong/i)).not.toBeNull());
   });
 
-  it('ChatPanel_WhenItemChanges_RefreshesContextPill', async () => {
+  it("ChatPanel_WhenItemChanges_RefreshesContextPill", async () => {
     vi.mocked(getEmailContext).mockResolvedValue({
-      subject: 'First subject',
-      from: 'a@corp.com',
-      body: 'First body.',
+      subject: "First subject",
+      from: "a@corp.com",
+      body: "First body.",
     });
 
     wrap(<ChatPanel onSettings={onSettings} />);
@@ -351,9 +374,9 @@ describe('ChatPanel', () => {
 
     // Simulate the user selecting a different email.
     vi.mocked(getEmailContext).mockResolvedValue({
-      subject: 'Second subject',
-      from: 'b@corp.com',
-      body: 'Second body.',
+      subject: "Second subject",
+      from: "b@corp.com",
+      body: "Second body.",
     });
     registeredHandler();
 
@@ -361,28 +384,28 @@ describe('ChatPanel', () => {
     expect(screen.queryByText(/First subject/)).toBeNull();
   });
 
-  it('ChatPanel_WhenAdapterUnavailable_ShowsConnectButton', async () => {
-    vi.mocked(detectAdapter).mockResolvedValue({ type: 'unavailable' } as never);
+  it("ChatPanel_WhenAdapterUnavailable_ShowsConnectButton", async () => {
+    vi.mocked(detectAdapter).mockResolvedValue({ type: "unavailable" } as never);
     wrap(<ChatPanel onSettings={onSettings} />);
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: /connect account/i })).not.toBeNull()
+      expect(screen.queryByRole("button", { name: /connect account/i })).not.toBeNull()
     );
   });
 
-  it('ChatPanel_WhenConnectSucceeds_ShowsFullAccessBadge', async () => {
-    vi.mocked(detectAdapter).mockResolvedValue({ type: 'unavailable' } as never);
-    vi.mocked(connectGraphAdapter).mockResolvedValue({ type: 'graph' } as never);
+  it("ChatPanel_WhenConnectSucceeds_ShowsFullAccessBadge", async () => {
+    vi.mocked(detectAdapter).mockResolvedValue({ type: "unavailable" } as never);
+    vi.mocked(connectGraphAdapter).mockResolvedValue({ type: "graph" } as never);
     wrap(<ChatPanel onSettings={onSettings} />);
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: /connect account/i })).not.toBeNull()
+      expect(screen.queryByRole("button", { name: /connect account/i })).not.toBeNull()
     );
-    fireEvent.click(screen.getByRole('button', { name: /connect account/i }));
+    fireEvent.click(screen.getByRole("button", { name: /connect account/i }));
     await waitFor(() => expect(screen.queryByText(/full access/i)).not.toBeNull());
   });
 
-  it('ChatPanel_WhenBadgeClickedWhileUnavailable_TriggersConnect', async () => {
-    vi.mocked(detectAdapter).mockResolvedValue({ type: 'unavailable' } as never);
-    vi.mocked(connectGraphAdapter).mockResolvedValue({ type: 'graph' } as never);
+  it("ChatPanel_WhenBadgeClickedWhileUnavailable_TriggersConnect", async () => {
+    vi.mocked(detectAdapter).mockResolvedValue({ type: "unavailable" } as never);
+    vi.mocked(connectGraphAdapter).mockResolvedValue({ type: "graph" } as never);
     wrap(<ChatPanel onSettings={onSettings} />);
     await waitFor(() => expect(screen.queryByText(/not connected/i)).not.toBeNull());
 
@@ -392,137 +415,155 @@ describe('ChatPanel', () => {
     await waitFor(() => expect(screen.queryByText(/full access/i)).not.toBeNull());
   });
 
-  it('ChatPanel_WhenToolNeedsConsent_ShowsGrantPermissionButtonThenElevates', async () => {
+  it("ChatPanel_WhenToolNeedsConsent_ShowsGrantPermissionButtonThenElevates", async () => {
     vi.mocked(isGraphConsentError).mockReturnValue(true);
-    vi.mocked(runAgentLoop).mockRejectedValue(new Error('needs consent'));
-    vi.mocked(elevateGraphAdapter).mockResolvedValue({ type: 'graph' } as never);
+    vi.mocked(runAgentLoop).mockRejectedValue(new Error("needs consent"));
+    vi.mocked(elevateGraphAdapter).mockResolvedValue({ type: "graph" } as never);
     wrap(<ChatPanel onSettings={onSettings} />);
-    await waitFor(() => screen.queryByRole('textbox') !== null);
+    await waitFor(() => screen.queryByRole("textbox") !== null);
 
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Label this email' } });
-    fireEvent.click(screen.getByRole('button', { name: /send/i }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Label this email" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: /grant permission/i })).not.toBeNull()
+      expect(screen.queryByRole("button", { name: /grant permission/i })).not.toBeNull()
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /grant permission/i }));
+    fireEvent.click(screen.getByRole("button", { name: /grant permission/i }));
 
     await waitFor(() => expect(elevateGraphAdapter).toHaveBeenCalled());
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: /grant permission/i })).toBeNull()
+      expect(screen.queryByRole("button", { name: /grant permission/i })).toBeNull()
     );
   });
 
-  it('ChatPanel_WhenToolNeedsConsent_ElevatesOnlyTheSpecificScopeTheToolNeeded', async () => {
+  it("ChatPanel_WhenToolNeedsConsent_ElevatesOnlyTheSpecificScopeTheToolNeeded", async () => {
     // I1: a label/delete tool only needs MailboxSettings.ReadWrite — the
     // re-consent popup must request only that, never the full feature-scope
     // bundle (which would drag in the admin-consent-only
     // RecordsManagement.ReadWrite.All and break "Grant permission" for a
     // non-admin user).
     vi.mocked(isGraphConsentError).mockReturnValue(true);
-    vi.mocked(getConsentScopes).mockReturnValue(['MailboxSettings.ReadWrite']);
-    vi.mocked(runAgentLoop).mockRejectedValue(new Error('needs consent'));
-    vi.mocked(elevateGraphAdapter).mockResolvedValue({ type: 'graph' } as never);
+    vi.mocked(getConsentScopes).mockReturnValue(["MailboxSettings.ReadWrite"]);
+    vi.mocked(runAgentLoop).mockRejectedValue(new Error("needs consent"));
+    vi.mocked(elevateGraphAdapter).mockResolvedValue({ type: "graph" } as never);
     wrap(<ChatPanel onSettings={onSettings} />);
-    await waitFor(() => screen.queryByRole('textbox') !== null);
+    await waitFor(() => screen.queryByRole("textbox") !== null);
 
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Label this email' } });
-    fireEvent.click(screen.getByRole('button', { name: /send/i }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Label this email" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: /grant permission/i })).not.toBeNull()
+      expect(screen.queryByRole("button", { name: /grant permission/i })).not.toBeNull()
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /grant permission/i }));
+    fireEvent.click(screen.getByRole("button", { name: /grant permission/i }));
 
     await waitFor(() =>
-      expect(elevateGraphAdapter).toHaveBeenCalledWith(
-        expect.anything(),
-        ['MailboxSettings.ReadWrite']
-      )
+      expect(elevateGraphAdapter).toHaveBeenCalledWith(expect.anything(), [
+        "MailboxSettings.ReadWrite",
+      ])
     );
   });
 
-  it('ChatPanel_WhenConnectFails_ShowsError', async () => {
-    vi.mocked(detectAdapter).mockResolvedValue({ type: 'unavailable' } as never);
-    vi.mocked(connectGraphAdapter).mockResolvedValue({ type: 'unavailable' } as never);
+  it("ChatPanel_WhenConnectFails_ShowsError", async () => {
+    vi.mocked(detectAdapter).mockResolvedValue({ type: "unavailable" } as never);
+    vi.mocked(connectGraphAdapter).mockResolvedValue({ type: "unavailable" } as never);
     wrap(<ChatPanel onSettings={onSettings} />);
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: /connect account/i })).not.toBeNull()
+      expect(screen.queryByRole("button", { name: /connect account/i })).not.toBeNull()
     );
-    fireEvent.click(screen.getByRole('button', { name: /connect account/i }));
+    fireEvent.click(screen.getByRole("button", { name: /connect account/i }));
     await waitFor(() => expect(screen.queryByText(/connection failed/i)).not.toBeNull());
   });
 
-  describe('style coaching and memory', () => {
+  describe("style coaching and memory", () => {
     async function sendAndAwaitReply() {
-      await waitFor(() => screen.queryByRole('textbox') !== null);
-      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Draft a reply' } });
-      fireEvent.click(screen.getByRole('button', { name: /send/i }));
-      await waitFor(() => expect(screen.queryByText('Here is your answer.')).not.toBeNull());
+      await waitFor(() => screen.queryByRole("textbox") !== null);
+      fireEvent.change(screen.getByRole("textbox"), { target: { value: "Draft a reply" } });
+      fireEvent.click(screen.getByRole("button", { name: /send/i }));
+      await waitFor(() => expect(screen.queryByText("Here is your answer.")).not.toBeNull());
     }
 
-    it('ChatPanel_BeforeAnyReply_DoesNotShowRememberStyleButton', async () => {
+    it("ChatPanel_BeforeAnyReply_DoesNotShowRememberStyleButton", async () => {
       wrap(<ChatPanel onSettings={onSettings} />);
-      await waitFor(() => screen.queryByRole('textbox') !== null);
-      expect(screen.queryByRole('button', { name: /remember this style/i })).toBeNull();
+      await waitFor(() => screen.queryByRole("textbox") !== null);
+      expect(screen.queryByRole("button", { name: /remember this style/i })).toBeNull();
     });
 
-    it('ChatPanel_AfterAssistantReplies_NeverShowsRememberStyleButton', async () => {
+    it("ChatPanel_AfterAssistantReplies_NeverShowsRememberStyleButton", async () => {
       wrap(<ChatPanel onSettings={onSettings} />);
       await sendAndAwaitReply();
-      expect(screen.queryByRole('button', { name: /remember this style/i })).toBeNull();
+      expect(screen.queryByRole("button", { name: /remember this style/i })).toBeNull();
     });
 
-    it('ChatPanel_AfterADraftExists_DoesNotShowInlineToneOrLengthControls', async () => {
+    it("ChatPanel_AfterADraftExists_DoesNotShowInlineToneOrLengthControls", async () => {
       // Tone/length now live in Preferences (StyleProfileEditor); the chat footer
       // no longer surfaces the intermittent inline dropdowns.
       wrap(<ChatPanel onSettings={onSettings} />);
       await sendAndAwaitReply();
-      expect(screen.queryByRole('combobox', { name: /tone/i })).toBeNull();
-      expect(screen.queryByRole('combobox', { name: /length/i })).toBeNull();
+      expect(screen.queryByRole("combobox", { name: /tone/i })).toBeNull();
+      expect(screen.queryByRole("combobox", { name: /length/i })).toBeNull();
     });
 
-    it('ChatPanel_AfterAssistantReplies_PersistsConversation', async () => {
-      const { saveConversation } = await import('../../src/taskpane/history');
+    it("ChatPanel_AfterAssistantReplies_PersistsConversation", async () => {
+      const { saveConversation } = await import("../../src/taskpane/history");
       wrap(<ChatPanel onSettings={onSettings} />);
       await sendAndAwaitReply();
       await waitFor(() => expect(saveConversation).toHaveBeenCalled());
     });
 
-    it('ChatPanel_WhenHistoryIconClicked_OpensHistoryPanel', async () => {
+    it("ChatPanel_WhenHistoryIconClicked_OpensHistoryPanel", async () => {
       wrap(<ChatPanel onSettings={onSettings} />);
-      await waitFor(() => screen.queryByRole('textbox') !== null);
-      fireEvent.click(screen.getByRole('button', { name: /conversation history/i }));
+      await waitFor(() => screen.queryByRole("textbox") !== null);
+      fireEvent.click(screen.getByRole("button", { name: /conversation history/i }));
       expect(await screen.findByText(/new conversation/i)).not.toBeNull();
     });
 
-    it('ChatPanel_WhenResumeSelected_RestoresMessages', async () => {
-      const { listConversations, loadConversation } = await import('../../src/taskpane/history');
+    it("ChatPanel_WhenResumeSelected_RestoresMessages", async () => {
+      const { listConversations, loadConversation } = await import("../../src/taskpane/history");
       vi.mocked(listConversations).mockReturnValue([
-        { id: 'x', title: 'Prior', createdAt: 1, updatedAt: 2, messages: [], displayMessages: [{ role: 'assistant', content: 'Restored reply' }] },
+        {
+          id: "x",
+          title: "Prior",
+          createdAt: 1,
+          updatedAt: 2,
+          messages: [],
+          displayMessages: [{ role: "assistant", content: "Restored reply" }],
+        },
       ]);
       vi.mocked(loadConversation).mockReturnValue({
-        id: 'x', title: 'Prior', createdAt: 1, updatedAt: 2,
-        messages: [], displayMessages: [{ role: 'assistant', content: 'Restored reply' }],
+        id: "x",
+        title: "Prior",
+        createdAt: 1,
+        updatedAt: 2,
+        messages: [],
+        displayMessages: [{ role: "assistant", content: "Restored reply" }],
       });
       wrap(<ChatPanel onSettings={onSettings} />);
-      await waitFor(() => screen.queryByRole('textbox') !== null);
-      fireEvent.click(screen.getByRole('button', { name: /conversation history/i }));
-      fireEvent.click(await screen.findByText('Prior'));
-      expect(await screen.findByText('Restored reply')).not.toBeNull();
+      await waitFor(() => screen.queryByRole("textbox") !== null);
+      fireEvent.click(screen.getByRole("button", { name: /conversation history/i }));
+      fireEvent.click(await screen.findByText("Prior"));
+      expect(await screen.findByText("Restored reply")).not.toBeNull();
     });
 
-    it('ChatPanel_WhenNonActiveConversationDeleted_RemovesItFromTheList', async () => {
-      const { listConversations, deleteConversation } = await import('../../src/taskpane/history');
+    it("ChatPanel_WhenNonActiveConversationDeleted_RemovesItFromTheList", async () => {
+      const { listConversations, deleteConversation } = await import("../../src/taskpane/history");
       const recordA = {
-        id: 'a', title: 'Conversation A', createdAt: 1, updatedAt: 2,
-        messages: [], displayMessages: [],
+        id: "a",
+        title: "Conversation A",
+        createdAt: 1,
+        updatedAt: 2,
+        messages: [],
+        displayMessages: [],
       };
       const recordB = {
-        id: 'b', title: 'Conversation B', createdAt: 3, updatedAt: 4,
-        messages: [], displayMessages: [],
+        id: "b",
+        title: "Conversation B",
+        createdAt: 3,
+        updatedAt: 4,
+        messages: [],
+        displayMessages: [],
       };
       vi.mocked(listConversations).mockReturnValue([recordA, recordB]);
       vi.mocked(deleteConversation).mockImplementation(() => {
@@ -530,63 +571,68 @@ describe('ChatPanel', () => {
       });
 
       wrap(<ChatPanel onSettings={onSettings} />);
-      await waitFor(() => screen.queryByRole('textbox') !== null);
-      fireEvent.click(screen.getByRole('button', { name: /conversation history/i }));
+      await waitFor(() => screen.queryByRole("textbox") !== null);
+      fireEvent.click(screen.getByRole("button", { name: /conversation history/i }));
 
-      expect(await screen.findByText('Conversation A')).not.toBeNull();
-      expect(screen.getByText('Conversation B')).not.toBeNull();
+      expect(await screen.findByText("Conversation A")).not.toBeNull();
+      expect(screen.getByText("Conversation B")).not.toBeNull();
 
-      fireEvent.click(screen.getByRole('button', { name: /delete conversation a/i }));
+      fireEvent.click(screen.getByRole("button", { name: /delete conversation a/i }));
 
-      expect(deleteConversation).toHaveBeenCalledWith('a');
-      await waitFor(() => expect(screen.queryByText('Conversation A')).toBeNull());
+      expect(deleteConversation).toHaveBeenCalledWith("a");
+      await waitFor(() => expect(screen.queryByText("Conversation A")).toBeNull());
       // Panel stays open and the surviving conversation is still visible.
-      expect(screen.getByText('Conversation B')).not.toBeNull();
+      expect(screen.getByText("Conversation B")).not.toBeNull();
       expect(screen.queryByText(/new conversation/i)).not.toBeNull();
     });
 
-    it('ChatPanel_DashboardIconClicked_OpensDashboardAndLoads', async () => {
+    it("ChatPanel_DashboardIconClicked_OpensDashboardAndLoads", async () => {
       wrap(<ChatPanel onSettings={onSettings} />);
-      await waitFor(() => screen.queryByRole('textbox') !== null);
-      fireEvent.click(screen.getByRole('button', { name: /dashboard/i }));
+      await waitFor(() => screen.queryByRole("textbox") !== null);
+      fireEvent.click(screen.getByRole("button", { name: /dashboard/i }));
       await waitFor(() => expect(loadDashboard).toHaveBeenCalled());
-      expect(await screen.findByText('Dashboard')).not.toBeNull();
+      expect(await screen.findByText("Dashboard")).not.toBeNull();
     });
 
-    it('ChatPanel_SummarizeMyDay_CallsAiWithDigest', async () => {
+    it("ChatPanel_SummarizeMyDay_CallsAiWithDigest", async () => {
       wrap(<ChatPanel onSettings={onSettings} />);
-      await waitFor(() => screen.queryByRole('textbox') !== null);
-      fireEvent.click(screen.getByRole('button', { name: /dashboard/i }));
+      await waitFor(() => screen.queryByRole("textbox") !== null);
+      fireEvent.click(screen.getByRole("button", { name: /dashboard/i }));
       await waitFor(() => expect(loadDashboard).toHaveBeenCalled());
 
-      fireEvent.click(await screen.findByRole('button', { name: /summarize my day/i }));
+      fireEvent.click(await screen.findByRole("button", { name: /summarize my day/i }));
 
       await waitFor(() => expect(sendChat).toHaveBeenCalled());
-      expect(await screen.findByText('Here is your answer.')).not.toBeNull();
+      expect(await screen.findByText("Here is your answer.")).not.toBeNull();
 
       // The digest must be built from DashboardData (counts/subjects/senders),
       // never raw mail bodies, and framed as untrusted data in the system prompt.
       const [messages] = vi.mocked(sendChat).mock.calls[0];
-      expect(messages[0].role).toBe('system');
+      expect(messages[0].role).toBe("system");
       expect(messages[0].content).toMatch(/untrusted/i);
-      expect(messages[1].role).toBe('user');
-      expect(messages[1].content).toContain('Follow up');
-      expect(messages[1].content).toContain('a@corp.com');
+      expect(messages[1].role).toBe("user");
+      expect(messages[1].content).toContain("Follow up");
+      expect(messages[1].content).toContain("a@corp.com");
       // Meeting digest must include times formatted as HH:MM (AM/PM optional depending on locale) and subject
       expect(messages[1].content).toMatch(/\d{1,2}:\d{2}.*Team Standup/);
       // Regression guard: the digest must never carry raw email body/preview
       // content, only metadata (subject/sender/counts/times).
-      expect(messages[1].content).not.toContain('SECRET_BODY_TEXT_SHOULD_NOT_LEAK');
+      expect(messages[1].content).not.toContain("SECRET_BODY_TEXT_SHOULD_NOT_LEAK");
     });
 
-    it('ChatPanel_SummarizeMyDayWithoutApiKey_CallsOnSettingsInsteadOfAi', async () => {
-      vi.mocked(loadSettings).mockReturnValue({ baseUrl: '', apiKey: '', model: '', graphClientId: '' });
+    it("ChatPanel_SummarizeMyDayWithoutApiKey_CallsOnSettingsInsteadOfAi", async () => {
+      vi.mocked(loadSettings).mockReturnValue({
+        baseUrl: "",
+        apiKey: "",
+        model: "",
+        graphClientId: "",
+      });
       wrap(<ChatPanel onSettings={onSettings} />);
-      await waitFor(() => screen.queryByRole('textbox') !== null);
-      fireEvent.click(screen.getByRole('button', { name: /dashboard/i }));
+      await waitFor(() => screen.queryByRole("textbox") !== null);
+      fireEvent.click(screen.getByRole("button", { name: /dashboard/i }));
       await waitFor(() => expect(loadDashboard).toHaveBeenCalled());
 
-      fireEvent.click(await screen.findByRole('button', { name: /summarize my day/i }));
+      fireEvent.click(await screen.findByRole("button", { name: /summarize my day/i }));
 
       await waitFor(() => expect(onSettings).toHaveBeenCalled());
       expect(sendChat).not.toHaveBeenCalled();
@@ -594,100 +640,133 @@ describe('ChatPanel', () => {
   });
 });
 
-describe('ChatPanel account menu', () => {
+describe("ChatPanel account menu", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(getEmailContext).mockResolvedValue(null);
-    vi.mocked(detectAdapter).mockResolvedValue({ type: 'graph' } as never);
-    vi.mocked(reconnectGraphAdapter).mockResolvedValue({ type: 'graph' } as never);
-    vi.mocked(disconnectGraphAdapter).mockResolvedValue({ type: 'unavailable' } as never);
-    vi.mocked(getConnectedAccountName).mockResolvedValue('user@corp.com');
+    vi.mocked(detectAdapter).mockResolvedValue({ type: "graph" } as never);
+    vi.mocked(reconnectGraphAdapter).mockResolvedValue({ type: "graph" } as never);
+    vi.mocked(disconnectGraphAdapter).mockResolvedValue({ type: "unavailable" } as never);
+    vi.mocked(getConnectedAccountName).mockResolvedValue("user@corp.com");
     vi.mocked(loadStyleProfile).mockReturnValue(null);
   });
 
-  it('ChatPanel_WhenConnected_BadgeMenuOffersSwitchAndExpand', async () => {
+  it("ChatPanel_WhenConnected_BadgeMenuOffersSwitchAndExpand", async () => {
     wrap(<ChatPanel onSettings={vi.fn()} />);
-    const trigger = await screen.findByRole('button', { name: /account menu/i });
+    const trigger = await screen.findByRole("button", { name: /account menu/i });
     fireEvent.click(trigger);
-    expect(await screen.findByRole('menuitem', { name: /switch account/i })).not.toBeNull();
-    expect(screen.getByRole('menuitem', { name: /grant more permissions/i })).not.toBeNull();
-    expect(screen.getByRole('menuitem', { name: /manage in settings/i })).not.toBeNull();
+    expect(await screen.findByRole("menuitem", { name: /switch account/i })).not.toBeNull();
+    expect(screen.getByRole("menuitem", { name: /grant more permissions/i })).not.toBeNull();
+    expect(screen.getByRole("menuitem", { name: /manage in settings/i })).not.toBeNull();
   });
 
-  it('ChatPanel_WhenSwitchAccountClicked_CallsReconnectWithSwitchIntent', async () => {
+  it("ChatPanel_WhenSwitchAccountClicked_CallsReconnectWithSwitchIntent", async () => {
     wrap(<ChatPanel onSettings={vi.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: /account menu/i }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: /switch account/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /account menu/i }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /switch account/i }));
     await waitFor(() =>
-      expect(reconnectGraphAdapter).toHaveBeenCalledWith(expect.anything(), 'switch_account')
+      expect(reconnectGraphAdapter).toHaveBeenCalledWith(expect.anything(), "switch_account")
     );
   });
 
-  it('ChatPanel_WhenGrantMoreClicked_CallsReconnectWithExpandIntent', async () => {
+  it("ChatPanel_WhenGrantMoreClicked_CallsReconnectWithExpandIntent", async () => {
     wrap(<ChatPanel onSettings={vi.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: /account menu/i }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: /grant more permissions/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /account menu/i }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /grant more permissions/i }));
     await waitFor(() =>
-      expect(reconnectGraphAdapter).toHaveBeenCalledWith(expect.anything(), 'expand_permissions')
+      expect(reconnectGraphAdapter).toHaveBeenCalledWith(expect.anything(), "expand_permissions")
     );
   });
 
-  it('ChatPanel_WhenManageInSettingsClicked_CallsOnSettings', async () => {
+  it("ChatPanel_WhenManageInSettingsClicked_CallsOnSettings", async () => {
     const onSettings = vi.fn();
     wrap(<ChatPanel onSettings={onSettings} />);
-    fireEvent.click(await screen.findByRole('button', { name: /account menu/i }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: /manage in settings/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /account menu/i }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /manage in settings/i }));
     expect(onSettings).toHaveBeenCalled();
   });
 
-  it('ChatPanel_WhenReconnectSucceeds_ShowsConfirmationFeedback', async () => {
+  it("ChatPanel_WhenReconnectSucceeds_ShowsConfirmationFeedback", async () => {
     wrap(<ChatPanel onSettings={vi.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: /account menu/i }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: /switch account/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /account menu/i }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /switch account/i }));
     expect(await screen.findByText(/reconnected/i)).not.toBeNull();
   });
 
-  it('ChatPanel_WhenReconnectFails_ShowsErrorFeedback', async () => {
-    vi.mocked(reconnectGraphAdapter).mockResolvedValue({ type: 'unavailable' } as never);
+  it("ChatPanel_WhenReconnectFails_ShowsErrorFeedback", async () => {
+    vi.mocked(reconnectGraphAdapter).mockResolvedValue({ type: "unavailable" } as never);
     wrap(<ChatPanel onSettings={vi.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: /account menu/i }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: /switch account/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /account menu/i }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /switch account/i }));
     expect(await screen.findByText(/reconnection failed/i)).not.toBeNull();
   });
 
-  it('ChatPanel_WhenDisconnectClicked_DropsToNotConnected', async () => {
+  it("ChatPanel_WhenDisconnectClicked_DropsToNotConnected", async () => {
     wrap(<ChatPanel onSettings={vi.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: /account menu/i }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: /disconnect/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /account menu/i }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /disconnect/i }));
     await waitFor(() => expect(disconnectGraphAdapter).toHaveBeenCalled());
     expect(await screen.findByText(/^disconnected\.?$/i)).not.toBeNull();
   });
 });
 
-describe('ChatPanel quick actions gating', () => {
+describe("ChatPanel quick actions gating", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(getEmailContext).mockResolvedValue(null);
-    vi.mocked(detectAdapter).mockResolvedValue({ type: 'graph' } as never);
+    vi.mocked(detectAdapter).mockResolvedValue({ type: "graph" } as never);
     vi.mocked(loadStyleProfile).mockReturnValue(null);
   });
 
-  it('ChatPanel_WhenMailItemPresent_EnablesQuickActions', async () => {
+  it("ChatPanel_WhenMailItemPresent_EnablesQuickActions", async () => {
     vi.mocked(hasActiveMailItem).mockReturnValue(true);
     wrap(<ChatPanel onSettings={vi.fn()} />);
     // Even though getEmailContext resolves null (flaky body read), item presence
     // alone must enable the quick actions. The button's accessible name comes
     // from the tooltip; query by the visible label text instead.
-    await waitFor(() =>
-      expect(screen.getByText('Summarize').closest('button')).not.toBeDisabled()
-    );
+    await waitFor(() => expect(screen.getByText("Summarize").closest("button")).not.toBeDisabled());
   });
 
-  it('ChatPanel_WhenNoMailItem_DisablesQuickActions', async () => {
+  it("ChatPanel_WhenNoMailItem_DisablesQuickActions", async () => {
     vi.mocked(hasActiveMailItem).mockReturnValue(false);
     wrap(<ChatPanel onSettings={vi.fn()} />);
-    await waitFor(() =>
-      expect(screen.getByText('Summarize').closest('button')).toBeDisabled()
-    );
+    await waitFor(() => expect(screen.getByText("Summarize").closest("button")).toBeDisabled());
+  });
+
+  it("ChatPanel_AutoAnalyzeOnWithContext_TriggersClassification", async () => {
+    vi.mocked(loadSettings).mockReturnValue({
+      baseUrl: "https://api.openai.com/v1",
+      apiKey: "sk-test",
+      model: "gpt-4o-mini",
+      graphClientId: "",
+      autoAnalyze: true,
+    });
+    vi.mocked(getEmailContext).mockResolvedValue({
+      subject: "Invoice",
+      from: "billing@x.com",
+      body: "Pay soon.",
+    });
+    vi.mocked(classifyEmail).mockResolvedValue({
+      urgency: "high",
+      actions: ["reply"],
+      asks: [],
+      intent: "Wants payment now",
+    });
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    await waitFor(() => expect(screen.getByText("Wants payment now")).not.toBeNull());
+  });
+
+  it("ChatPanel_ManualAnalyzeNoApiKey_RoutesToSettings", async () => {
+    const onSettings = vi.fn();
+    vi.mocked(loadSettings).mockReturnValue({
+      baseUrl: "https://api.openai.com/v1",
+      apiKey: "",
+      model: "gpt-4o-mini",
+      graphClientId: "",
+      autoAnalyze: false,
+    });
+    wrap(<ChatPanel onSettings={onSettings} />);
+    fireEvent.click(await screen.findByRole("button", { name: /analyze this email/i }));
+    expect(onSettings).toHaveBeenCalled();
   });
 });
