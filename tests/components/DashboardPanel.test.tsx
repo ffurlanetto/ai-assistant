@@ -87,4 +87,9 @@ describe("DashboardPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: /close/i }));
     expect(p.onClose).toHaveBeenCalled();
   });
+
+  it("DashboardPanel_Loading_ShowsLoadingSpinner", () => {
+    wrap(<DashboardPanel {...props({ loading: true })} />);
+    expect(screen.getByText(/loading dashboard/i)).not.toBeNull();
+  });
 });
