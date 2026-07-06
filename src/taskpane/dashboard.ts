@@ -22,6 +22,14 @@ export const UNCATEGORIZED = "Uncategorized";
 
 const CALENDAR_REQUIRES_GRAPH_MESSAGE = "Calendar requires Graph (Exchange Online).";
 
+/** Formats an ISO timestamp as a locale HH:MM string; returns "" for an invalid/empty input. */
+export function formatTime(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime())
+    ? ""
+    : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
 function todayBounds(): { fromIso: string; toIso: string } {
   const now = new Date();
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());

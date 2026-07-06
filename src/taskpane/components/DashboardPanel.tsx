@@ -8,7 +8,7 @@ import {
   tokens,
 } from "@fluentui/react-components";
 import { Dismiss24Regular, Sparkle24Regular } from "@fluentui/react-icons";
-import type { DashboardData } from "../dashboard";
+import { formatTime, type DashboardData } from "../dashboard";
 
 interface DashboardPanelProps {
   data: DashboardData;
@@ -17,11 +17,6 @@ interface DashboardPanelProps {
   summaryState: "idle" | "loading" | "error";
   onSummarize: () => void;
   onClose: () => void;
-}
-
-function formatTime(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
 const sectionStyle: React.CSSProperties = {

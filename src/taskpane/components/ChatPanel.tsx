@@ -29,7 +29,7 @@ import { QuickActions } from "./QuickActions";
 import { RulesPanel } from "./RulesPanel";
 import { HistoryPanel } from "./HistoryPanel";
 import { DashboardPanel } from "./DashboardPanel";
-import { loadDashboard, type DashboardData } from "../dashboard";
+import { loadDashboard, formatTime, type DashboardData } from "../dashboard";
 import {
   listConversations,
   loadConversation,
@@ -66,11 +66,6 @@ import type { Message } from "../ai-client";
 import type { StyleProfile } from "../settings";
 import type { OrgPolicy } from "../policy";
 import type { DisplayMessage } from "../conversation-types";
-
-function formatTime(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-}
 
 interface ChatPanelProps {
   onSettings: () => void;

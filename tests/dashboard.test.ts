@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { loadDashboard, NEEDS_REPLY_CAP, CATEGORY_SCAN_CAP, UNCATEGORIZED } from "../src/taskpane/dashboard";
+import { loadDashboard, formatTime, NEEDS_REPLY_CAP, CATEGORY_SCAN_CAP, UNCATEGORIZED } from "../src/taskpane/dashboard";
 import type { MailboxAdapter, EmailSummary, CalendarEvent } from "../src/taskpane/mailbox-adapter";
 
 function email(id: string, categories: string[] = [], isRead = false): EmailSummary {
@@ -84,5 +84,20 @@ describe("loadDashboard", () => {
     });
     const data = await loadDashboard(adapter);
     expect(data.categories).toEqual([{ name: "X", count: CATEGORY_SCAN_CAP }]);
+  });
+});
+
+describe("formatTime", () => {
+  it("formatTime_ValidIsoString_ReturnsHourMinuteString", () => {
+    const result = formatTime("2026-07-06T09:30:00Z");
+    expect(result).toMatch(/\d{1,2}:\d{2}/);
+  });
+
+  it("formatTime_InvalidIsoString_ReturnsEmptyString", () => {
+    expect(formatTime("not-a-date")).toBe("");
+  });
+
+  it("formatTime_EmptyString_ReturnsEmptyString", () => {
+    expect(formatTime("")).toBe("");
   });
 });

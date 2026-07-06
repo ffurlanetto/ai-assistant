@@ -40,6 +40,10 @@ vi.mock('../../src/taskpane/history', () => ({
 }));
 
 vi.mock('../../src/taskpane/dashboard', () => ({
+  formatTime: (iso: string) => {
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  },
   loadDashboard: vi.fn().mockResolvedValue({
     unreadCount: 3,
     needsReply: [{ id: 'e1', subject: 'Follow up', from: 'a@corp.com', categories: [] }],
@@ -138,7 +142,19 @@ describe('ChatPanel', () => {
     vi.mocked(getConsentScopes).mockReturnValue([]);
     vi.mocked(loadDashboard).mockResolvedValue({
       unreadCount: 3,
-      needsReply: [{ id: 'e1', subject: 'Follow up', from: 'a@corp.com', categories: [] }],
+      needsReply: [
+        {
+          id: 'e1',
+          subject: 'Follow up',
+          from: 'a@corp.com',
+          receivedAt: '2026-07-06T08:00:00Z',
+          isRead: false,
+          // Distinctive body preview text — must never leak into the AI digest,
+          // which is metadata-only (see buildDaySummaryDigest security invariant).
+          preview: 'SECRET_BODY_TEXT_SHOULD_NOT_LEAK',
+          categories: [],
+        },
+      ],
       meetings: [{ id: 'm1', subject: 'Team Standup', start: '2026-07-06T09:30:00Z', end: '2026-07-06T10:00:00Z', organizer: 'alice@corp.com', location: 'Room A' }],
       categories: [],
       meetingsUnavailable: false,
@@ -558,6 +574,9 @@ describe('ChatPanel', () => {
       expect(messages[1].content).toContain('a@corp.com');
       // Meeting digest must include times formatted as HH:MM (AM/PM optional depending on locale) and subject
       expect(messages[1].content).toMatch(/\d{1,2}:\d{2}.*Team Standup/);
+      // Regression guard: the digest must never carry raw email body/preview
+      // content, only metadata (subject/sender/counts/times).
+      expect(messages[1].content).not.toContain('SECRET_BODY_TEXT_SHOULD_NOT_LEAK');
     });
 
     it('ChatPanel_SummarizeMyDayWithoutApiKey_CallsOnSettingsInsteadOfAi', async () => {
