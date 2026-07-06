@@ -45,6 +45,11 @@ describe('loadSettings', () => {
     expect(settings.graphClientId).toBe('');
   });
 
+  it('LoadSettings_NoStoredValue_DefaultsAutoAnalyzeFalse', () => {
+    vi.mocked(Office.context.roamingSettings.get).mockReturnValue(undefined);
+    expect(loadSettings().autoAnalyze).toBe(false);
+  });
+
   it('LoadSettings_WithStoredValues_ReturnsStoredValues', () => {
     vi.mocked(Office.context.roamingSettings.get).mockImplementation((key: string) => {
       const store: Record<string, string> = {
@@ -100,12 +105,17 @@ describe('resolveSettings', () => {
 
 describe('saveSettings', () => {
   it('SaveSettings_WithValidSettings_CallsSetForEachKeyAndSavesAsync', async () => {
-    await saveSettings({ baseUrl: 'https://api.openai.com/v1', apiKey: 'sk-test', model: 'gpt-4', graphClientId: 'client-123' });
+    await saveSettings({ baseUrl: 'https://api.openai.com/v1', apiKey: 'sk-test', model: 'gpt-4', graphClientId: 'client-123', autoAnalyze: false });
     expect(Office.context.roamingSettings.set).toHaveBeenCalledWith('baseUrl', 'https://api.openai.com/v1');
     expect(Office.context.roamingSettings.set).toHaveBeenCalledWith('apiKey', 'sk-test');
     expect(Office.context.roamingSettings.set).toHaveBeenCalledWith('model', 'gpt-4');
     expect(Office.context.roamingSettings.set).toHaveBeenCalledWith('graphClientId', 'client-123');
     expect(Office.context.roamingSettings.saveAsync).toHaveBeenCalled();
+  });
+
+  it('SaveSettings_PersistsAutoAnalyze', async () => {
+    await saveSettings({ baseUrl: 'https://a/v1', apiKey: 'k', model: 'm', graphClientId: '', autoAnalyze: true });
+    expect(Office.context.roamingSettings.set).toHaveBeenCalledWith('autoAnalyze', true);
   });
 
   it('SaveSettings_WhenSaveAsyncFails_ThrowsError', async () => {
@@ -115,7 +125,7 @@ describe('saveSettings', () => {
       }
     );
     await expect(
-      saveSettings({ baseUrl: 'https://api.openai.com/v1', apiKey: 'sk', model: 'gpt-4', graphClientId: '' })
+      saveSettings({ baseUrl: 'https://api.openai.com/v1', apiKey: 'sk', model: 'gpt-4', graphClientId: '', autoAnalyze: false })
     ).rejects.toThrow('Failed to save settings: Network error');
   });
 });

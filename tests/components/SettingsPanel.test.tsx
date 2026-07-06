@@ -7,7 +7,7 @@ vi.mock('../../src/taskpane/settings', async () => {
   const actual = await vi.importActual<typeof import('../../src/taskpane/settings')>('../../src/taskpane/settings');
   return {
     ...actual,
-    loadSettings: vi.fn(() => ({ baseUrl: 'https://api.openai.com/v1', apiKey: '', model: 'gpt-4o-mini', graphClientId: '' })),
+    loadSettings: vi.fn(() => ({ baseUrl: 'https://api.openai.com/v1', apiKey: '', model: 'gpt-4o-mini', graphClientId: '', autoAnalyze: false })),
     saveSettings: vi.fn().mockResolvedValue(undefined),
     loadStyleProfile: vi.fn(() => null),
     saveStyleProfile: vi.fn().mockResolvedValue(undefined),
@@ -51,7 +51,7 @@ describe('SettingsPanel', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(loadSettings).mockReturnValue({ baseUrl: 'https://api.openai.com/v1', apiKey: '', model: 'gpt-4o-mini', graphClientId: '' });
+    vi.mocked(loadSettings).mockReturnValue({ baseUrl: 'https://api.openai.com/v1', apiKey: '', model: 'gpt-4o-mini', graphClientId: '', autoAnalyze: false });
     vi.mocked(loadPolicy).mockResolvedValue({});
     vi.mocked(listModels).mockResolvedValue([]);
   });
@@ -70,6 +70,14 @@ describe('SettingsPanel', () => {
     expect(onSave).toHaveBeenCalled();
   });
 
+  it('SettingsPanel_ToggleAutoAnalyze_UpdatesAndSaves', async () => {
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('switch', { name: /auto-analyze emails/i }));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(saveSettings).toHaveBeenCalled());
+    expect(saveSettings).toHaveBeenCalledWith(expect.objectContaining({ autoAnalyze: true }));
+  });
+
   it('SettingsPanel_WhenSaveAsyncFails_ShowsErrorMessage', async () => {
     vi.mocked(saveSettings).mockRejectedValue(new Error('Network error'));
     render(<SettingsPanel onSave={onSave} onClose={onClose} />);
@@ -85,7 +93,7 @@ describe('SettingsPanel', () => {
   });
 
   it('SettingsPanel_WhenBaseUrlIsHttpRemote_ShowsHttpsErrorAndDoesNotSave', async () => {
-    vi.mocked(loadSettings).mockReturnValue({ baseUrl: 'http://api.openai.com/v1', apiKey: 'sk-test', model: 'gpt-4o-mini', graphClientId: '' });
+    vi.mocked(loadSettings).mockReturnValue({ baseUrl: 'http://api.openai.com/v1', apiKey: 'sk-test', model: 'gpt-4o-mini', graphClientId: '', autoAnalyze: false });
     render(<SettingsPanel onSave={onSave} onClose={onClose} />);
     fireEvent.click(screen.getByRole('button', { name: /save/i }));
     await waitFor(() => expect(screen.queryByText(/base url must use https/i)).not.toBeNull());
@@ -124,7 +132,7 @@ describe('SettingsPanel', () => {
   });
 
   it('SettingsPanel_WhenSaving_SavesImposedValueNotStaleUserValue', async () => {
-    vi.mocked(loadSettings).mockReturnValue({ baseUrl: 'https://user.example.com/v1', apiKey: '', model: 'gpt-4o-mini', graphClientId: '' });
+    vi.mocked(loadSettings).mockReturnValue({ baseUrl: 'https://user.example.com/v1', apiKey: '', model: 'gpt-4o-mini', graphClientId: '', autoAnalyze: false });
     vi.mocked(loadPolicy).mockResolvedValue({ baseUrl: 'https://org.example.com/v1', locked: ['baseUrl'] });
     render(<SettingsPanel onSave={onSave} onClose={onClose} />);
     await waitFor(() => expect(screen.getByDisplayValue('https://org.example.com/v1')).not.toBeNull());
@@ -226,7 +234,7 @@ describe('SettingsPanel mailbox access', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(loadSettings).mockReturnValue({ baseUrl: 'https://api.openai.com/v1', apiKey: '', model: 'gpt-4o-mini', graphClientId: '' });
+    vi.mocked(loadSettings).mockReturnValue({ baseUrl: 'https://api.openai.com/v1', apiKey: '', model: 'gpt-4o-mini', graphClientId: '', autoAnalyze: false });
     vi.mocked(loadPolicy).mockResolvedValue({});
     vi.mocked(listModels).mockResolvedValue([]);
     vi.mocked(loadStyleProfile).mockReturnValue(null);
@@ -302,7 +310,7 @@ describe('SettingsPanel writing style', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(loadSettings).mockReturnValue({ baseUrl: 'https://api.openai.com/v1', apiKey: '', model: 'gpt-4o-mini', graphClientId: '' });
+    vi.mocked(loadSettings).mockReturnValue({ baseUrl: 'https://api.openai.com/v1', apiKey: '', model: 'gpt-4o-mini', graphClientId: '', autoAnalyze: false });
     vi.mocked(loadPolicy).mockResolvedValue({});
     vi.mocked(listModels).mockResolvedValue([]);
     vi.mocked(saveSettings).mockResolvedValue(undefined);

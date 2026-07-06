@@ -10,6 +10,7 @@ import {
   SelectTabData,
   SelectTabEvent,
   Spinner,
+  Switch,
   Tab,
   TabList,
   Text,
@@ -287,6 +288,15 @@ export function SettingsPanel({ onSave, onClose }: SettingsPanelProps) {
               )}
             </Field>
           )}
+          <Field
+            label="Auto-analyze emails"
+            hint="Automatically classify each email when opened. Sends the email's content to the configured AI endpoint."
+          >
+            <Switch
+              checked={settings.autoAnalyze}
+              onChange={(_, d) => setSettings((s) => ({ ...s, autoAnalyze: d.checked }))}
+            />
+          </Field>
         </div>
       )}
       {tab === 'mailbox' && (

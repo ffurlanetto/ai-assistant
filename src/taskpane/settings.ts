@@ -11,6 +11,9 @@ export interface AddinSettings {
    * Not a secret — it's a public identifier — so storing it in roamingSettings is fine.
    */
   graphClientId: string;
+  /** When true, the current email is auto-classified on open (sends body to the
+   * AI endpoint). Off by default — egress is opt-in. */
+  autoAnalyze: boolean;
 }
 
 const DEFAULTS: AddinSettings = {
@@ -18,6 +21,7 @@ const DEFAULTS: AddinSettings = {
   apiKey: DEFAULT_API_KEY,
   model: DEFAULT_MODEL,
   graphClientId: "",
+  autoAnalyze: false,
 };
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
@@ -66,6 +70,7 @@ export function loadSettings(): AddinSettings {
     apiKey: (rs.get("apiKey") as string | undefined) ?? DEFAULTS.apiKey,
     model: (rs.get("model") as string | undefined) ?? DEFAULTS.model,
     graphClientId: (rs.get("graphClientId") as string | undefined) ?? DEFAULTS.graphClientId,
+    autoAnalyze: (rs.get("autoAnalyze") as boolean | undefined) ?? DEFAULTS.autoAnalyze,
   };
 }
 
@@ -152,6 +157,7 @@ export async function saveSettings(settings: AddinSettings): Promise<void> {
   rs.set("apiKey", settings.apiKey);
   rs.set("model", settings.model);
   rs.set("graphClientId", settings.graphClientId);
+  rs.set("autoAnalyze", settings.autoAnalyze);
   return new Promise((resolve, reject) => {
     rs.saveAsync((result: Office.AsyncResult<void>) => {
       if (result.status === Office.AsyncResultStatus.Succeeded) {
