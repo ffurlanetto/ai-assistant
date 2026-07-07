@@ -124,7 +124,10 @@ describe("scanForSensitiveContent", () => {
   });
 
   it("ScanForSensitiveContent_OpenAiStyleApiKey_Hits", () => {
-    const result = scanForSensitiveContent("key: sk-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
+    // Deliberately low-entropy (repeated char) fake value: long enough to match
+    // our own sk-<16+ chars> shape without tripping gitleaks' own high-entropy
+    // secret-scanner heuristic on this test fixture.
+    const result = scanForSensitiveContent("key: sk-aaaaaaaaaaaaaaaaaaaa");
     expect(result.hit).toBe(true);
     expect(result.ruleId).toBe("cloud-api-key");
   });
