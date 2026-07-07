@@ -1,0 +1,10 @@
+title = "ai-assistant gitleaks config"
+
+# Extend the default gitleaks ruleset; only add allowlist entries below.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Public Entra multi-tenant app (client) ID — not a secret. See ADR-001 and docs/deployment.md."
+regexes = ['''4d32d9e5-7cec-4606-abf0-6bf660e92fef''']
+paths = ['''src/taskpane/config\.ts''']
