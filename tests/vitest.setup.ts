@@ -27,6 +27,7 @@ vi.stubGlobal("Office", {
   AsyncResultStatus: { Succeeded: "succeeded", Failed: "failed" },
   MailboxEnums: {
     AttachmentContentFormat: { Base64: "base64", Url: "url", Eml: "eml", ICalendar: "iCalendar" },
+    RestVersion: { v1_0: "v1.0", v2_0: "v2.0", Beta: "beta" },
   },
   context: {
     requirements: {
@@ -56,6 +57,10 @@ vi.stubGlobal("Office", {
       displayNewMessageForm: vi.fn(),
       addHandlerAsync: vi.fn(),
       removeHandlerAsync: vi.fn(),
+      // Default: identity-ish passthrough so tests that don't care about the
+      // REST id still get a defined `EmailContext.id`. Tests exercising the
+      // conversion itself override this per-case.
+      convertToRestId: vi.fn((id: string) => `rest-${id}`),
     },
     roamingSettings: {
       get: vi.fn(),

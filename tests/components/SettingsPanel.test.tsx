@@ -78,6 +78,32 @@ describe('SettingsPanel', () => {
     expect(saveSettings).toHaveBeenCalledWith(expect.objectContaining({ autoAnalyze: true }));
   });
 
+  it('SettingsPanel_ToggleBlockAiOnClassifiedEmails_UpdatesAndSaves', async () => {
+    vi.mocked(loadSettings).mockReturnValue({
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: '',
+      model: 'gpt-4o-mini',
+      graphClientId: '',
+      autoAnalyze: false,
+      purviewFilterEnabled: true,
+    });
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('tab', { name: /avancé/i }));
+    fireEvent.click(screen.getByRole('switch', { name: /block ai on classified emails/i }));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(saveSettings).toHaveBeenCalled());
+    expect(saveSettings).toHaveBeenCalledWith(expect.objectContaining({ purviewFilterEnabled: false }));
+  });
+
+  it('SettingsPanel_PurviewFilterFieldLockedByPolicy_SwitchIsDisabled', async () => {
+    vi.mocked(loadPolicy).mockResolvedValue({ purviewFilterEnabled: true, locked: ['purviewFilterEnabled'] });
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('tab', { name: /avancé/i }));
+    await waitFor(() =>
+      expect(screen.getByRole('switch', { name: /block ai on classified emails/i })).toBeDisabled()
+    );
+  });
+
   it('SettingsPanel_WhenSaveAsyncFails_ShowsErrorMessage', async () => {
     vi.mocked(saveSettings).mockRejectedValue(new Error('Network error'));
     render(<SettingsPanel onSave={onSave} onClose={onClose} />);

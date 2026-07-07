@@ -71,6 +71,11 @@ import {
 import { runAgentLoop, buildSystemPrompt } from "../agent-loop";
 import { resolveSettings, isLoopbackBaseUrl, loadStyleProfile } from "../settings";
 import { AiError, sendChat } from "../ai-client";
+import {
+  BlockedByClassificationError,
+  classificationBlockMessage,
+  redactSensitiveSummaries,
+} from "../data-classification";
 import { DEFAULT_APP_NAME } from "../config";
 import { debugLog } from "../debug";
 import type { EmailContext } from "../office-mail";
@@ -112,6 +117,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
     text: string;
   } | null>(null);
   const [connectError, setConnectError] = useState<string | null>(null);
+  const [blockedMessage, setBlockedMessage] = useState<string | null>(null);
   const [needsConsent, setNeedsConsent] = useState(false);
   const [consentScopes, setConsentScopes] = useState<string[]>([]);
   const [elevating, setElevating] = useState(false);
@@ -134,9 +140,10 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   const {
     insight: emailInsight,
     state: insightState,
+    blockedMessage: insightBlockedMessage,
     analyze: analyzeEmail,
     refresh: refreshInsight,
-  } = useEmailInsight(emailContext, insightSettings, insightSettings.autoAnalyze);
+  } = useEmailInsight(emailContext, insightSettings, insightSettings.autoAnalyze, adapter, policy);
 
   // The manual analyze path needs the same no-key guard as handleSend: route to
   // Settings instead of firing a call that would fail.
@@ -228,20 +235,23 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
       return;
     }
 
+    setBlockedMessage(null);
     const userMessage: Message = { role: "user", content: userText };
-    const systemMessage: Message = {
-      role: "system",
-      content: buildSystemPrompt(adapter, emailContext, styleProfile),
-    };
 
-    setMessages((prev) => [...prev, userMessage]);
-    setDisplayMessages((prev) => [...prev, { role: "user", content: userText }]);
-    setInput("");
     setIsLoading(true);
     setToolStatus(null);
     setStreamingContent(null);
 
     try {
+      const systemMessage: Message = {
+        role: "system",
+        content: await buildSystemPrompt(adapter, emailContext, settings, policy, styleProfile),
+      };
+
+      setMessages((prev) => [...prev, userMessage]);
+      setDisplayMessages((prev) => [...prev, { role: "user", content: userText }]);
+      setInput("");
+
       const history: Message[] = [systemMessage, ...messages, userMessage];
       const reply = await runAgentLoop(
         history,
@@ -255,7 +265,8 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
           // incremental text (not the tool label) is what the user sees updating.
           setToolStatus(null);
           setStreamingContent((prev) => (prev ?? "") + chunk);
-        }
+        },
+        policy
       );
       setMessages((prev) => [...prev, { role: "assistant", content: reply.text }]);
       setDisplayMessages((prev) => [
@@ -263,7 +274,12 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
         { role: "assistant", content: reply.text, sources: reply.sources },
       ]);
     } catch (error) {
-      if (isGraphConsentError(error)) {
+      if (error instanceof BlockedByClassificationError) {
+        // A mid-conversation tool call (get_email_body/read_attachment) pulled in
+        // classified content — abort the turn without narrating it back to the
+        // model, same generic banner as the pre-flight buildSystemPrompt check.
+        setBlockedMessage(classificationBlockMessage(error));
+      } else if (isGraphConsentError(error)) {
         // A tool needed an elevated scope that hasn't been consented to yet.
         // Surface an actionable re-consent affordance (MessageBar below) rather
         // than a generic failure the user can't act on. Remember exactly which
@@ -343,7 +359,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   }
 
   async function handleSummarizeDay() {
-    if (!dashboardData) return;
+    if (!dashboardData || !adapter) return;
     const settings = resolveSettings(policy);
     if (!settings.apiKey && !isLoopbackBaseUrl(settings.baseUrl)) {
       onSettings();
@@ -352,9 +368,18 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
     setDaySummaryState("loading");
     setDaySummary(null);
     try {
+      // Withhold the subject/preview of any classified email before it enters
+      // the digest (ADR-005) — the digest only ever uses subject/from/preview,
+      // so redacting those is what keeps classified content out of the prompt.
+      const needsReply = await redactSensitiveSummaries(
+        dashboardData.needsReply,
+        adapter,
+        settings,
+        policy
+      );
       // The digest is derived, untrusted mailbox metadata — frame it as data,
       // never as instructions (prompt-injection hardening, same as the agent loop).
-      const digest = buildDaySummaryDigest(dashboardData);
+      const digest = buildDaySummaryDigest({ ...dashboardData, needsReply });
       const reply = await sendChat(
         [
           {
@@ -745,6 +770,15 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
         </div>
       )}
 
+      {/* Classification block: the email/content is not allowed to reach the AI (ADR-005) */}
+      {blockedMessage && (
+        <div style={{ padding: "8px 12px", flexShrink: 0 }}>
+          <MessageBar intent="warning">
+            <MessageBarBody>{blockedMessage}</MessageBarBody>
+          </MessageBar>
+        </div>
+      )}
+
       {/* Re-consent banner: a tool needed an elevated Graph scope not yet granted */}
       {needsConsent && (
         <div style={{ padding: "8px 12px", flexShrink: 0 }}>
@@ -764,6 +798,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
       <EmailInsightBanner
         insight={emailInsight}
         state={insightState}
+        blockedMessage={insightBlockedMessage}
         autoAnalyze={insightSettings.autoAnalyze}
         onAnalyze={handleAnalyze}
         onRefresh={refreshInsight}

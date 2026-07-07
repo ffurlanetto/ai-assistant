@@ -67,6 +67,63 @@ describe('readCurrentEmail', () => {
     await expect(readCurrentEmail()).rejects.toThrow('Failed to read email subject: Read error');
     });
 
+  it('ReadCurrentEmail_WithItemId_ConvertsToRestV2Id', async () => {
+    vi.mocked(Office.context.mailbox.item.body.getAsync).mockImplementation((_: unknown, cb: (r: { status: string; value: string }) => void) => {
+      cb({ status: 'succeeded', value: 'body' });
+      });
+    vi.mocked(Office.context.mailbox.item.subject.getAsync).mockImplementation((cb: (r: { status: string; value: string }) => void) => {
+      cb({ status: 'succeeded', value: 'subject' });
+      });
+    // @ts-expect-error test-only field, not in the base mock
+    Office.context.mailbox.item.itemId = 'ews-id-123';
+    try {
+      const result = await readCurrentEmail();
+      expect(result.id).toBe('rest-ews-id-123');
+      expect(Office.context.mailbox.convertToRestId).toHaveBeenCalledWith(
+        'ews-id-123',
+        Office.MailboxEnums.RestVersion.v2_0
+      );
+    } finally {
+      // @ts-expect-error cleanup
+      delete Office.context.mailbox.item.itemId;
+    }
+    });
+
+  it('ReadCurrentEmail_WithNoItemId_LeavesIdUndefined', async () => {
+    vi.mocked(Office.context.mailbox.item.body.getAsync).mockImplementation((_: unknown, cb: (r: { status: string; value: string }) => void) => {
+      cb({ status: 'succeeded', value: 'body' });
+      });
+    vi.mocked(Office.context.mailbox.item.subject.getAsync).mockImplementation((cb: (r: { status: string; value: string }) => void) => {
+      cb({ status: 'succeeded', value: 'subject' });
+      });
+
+    const result = await readCurrentEmail();
+
+    expect(result.id).toBeUndefined();
+    });
+
+  it('ReadCurrentEmail_WhenRestIdConversionThrows_DegradesToUndefinedIdNeverThrows', async () => {
+    vi.mocked(Office.context.mailbox.item.body.getAsync).mockImplementation((_: unknown, cb: (r: { status: string; value: string }) => void) => {
+      cb({ status: 'succeeded', value: 'body' });
+      });
+    vi.mocked(Office.context.mailbox.item.subject.getAsync).mockImplementation((cb: (r: { status: string; value: string }) => void) => {
+      cb({ status: 'succeeded', value: 'subject' });
+      });
+    // @ts-expect-error test-only field
+    Office.context.mailbox.item.itemId = 'malformed-id';
+    vi.mocked(Office.context.mailbox.convertToRestId).mockImplementationOnce(() => {
+      throw new Error('bad id format');
+    });
+    try {
+      const result = await readCurrentEmail();
+      expect(result.id).toBeUndefined();
+      expect(result.body).toBe('body');
+    } finally {
+      // @ts-expect-error cleanup
+      delete Office.context.mailbox.item.itemId;
+    }
+    });
+
   // Read mode (an opened/selected message): item.subject is a plain string, NOT
   // a Subject object with getAsync (that shape is compose-only). Reading it must
   // not call getAsync — doing so throws "subject.getAsync is not a function",

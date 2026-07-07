@@ -4,6 +4,11 @@ export interface EmailContext {
   subject: string;
   body: string;
   from: string;
+  /** Graph-compatible (REST v2.0) message id, used to look up the email's
+   * sensitivity label (see data-classification.ts). `undefined` when the
+   * item has no itemId yet, or REST-id conversion fails — treated as "no
+   * label readable" by the classification gate, never a thrown error. */
+  id?: string;
 }
 
 export interface AttachmentMeta {
@@ -71,7 +76,23 @@ export async function readCurrentEmail(): Promise<EmailContext> {
     (item.sender as { emailAddress?: string } | undefined)?.emailAddress ??
     "";
 
-  return { subject, body, from };
+  // itemId is the EWS-formatted id; convert to a REST v2.0 id, which Graph's
+  // v1.0 endpoints accept directly. Never let a conversion failure (e.g. an
+  // unsaved/malformed id) break reading the email itself.
+  let id: string | undefined;
+  try {
+    id = item.itemId
+      ? Office.context.mailbox.convertToRestId(item.itemId, Office.MailboxEnums.RestVersion.v2_0)
+      : undefined;
+  } catch (error) {
+    debugLog(
+      "office-mail:rest-id-conversion-failed",
+      error instanceof Error ? error.name : "unknown"
+    );
+    id = undefined;
+  }
+
+  return { subject, body, from, id };
 }
 
 export async function insertReplyBody(text: string): Promise<void> {

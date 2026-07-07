@@ -146,7 +146,7 @@ export function RulesPanel({ adapter, onClose, policy = {} }: RulesPanelProps) {
     try {
       const settings = resolveSettings(policy);
       const items = await adapter.listEmails("unread");
-      const result = await runTriage(items, rules, settings, adapter, { autoApply: false });
+      const result = await runTriage(items, rules, settings, adapter, { autoApply: false }, policy);
       setProposals(result.proposals);
       setTriageErrors(result.errors);
     } catch (error) {

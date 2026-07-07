@@ -348,6 +348,12 @@ describe("OfficeJsAdapter", () => {
   it("ApplyRetentionLabel_ThrowsGraphRequiredMessage", async () => {
     await expect(adapter.applyRetentionLabel("msg1", "ret1")).rejects.toThrow(/requires Graph/i);
   });
+
+  it("GetSensitivityLabel_ReturnsNullNeverThrows", async () => {
+    // Office.js/EWS has no sensitivity-label API at all (ADR-005) — always
+    // "unavailable" to the classification gate, never a thrown error.
+    await expect(adapter.getSensitivityLabel("msg1")).resolves.toBeNull();
+  });
 });
 
 describe("detectAdapter", () => {
@@ -1180,6 +1186,77 @@ describe("GraphAdapter", () => {
     );
     expect(global.fetch).not.toHaveBeenCalled();
   });
+
+  it("GetSensitivityLabel_ParsesMsipLabelsHeader", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        internetMessageHeaders: [
+          { name: "X-Something-Else", value: "irrelevant" },
+          {
+            name: "msip_labels",
+            value:
+              "MSIP_Label_f42aa342-8706-4288-bd11-ebb85995028c_Enabled=true;" +
+              "MSIP_Label_f42aa342-8706-4288-bd11-ebb85995028c_Name=Confidential;" +
+              "MSIP_Label_f42aa342-8706-4288-bd11-ebb85995028c_ContentBits=0",
+          },
+        ],
+      }),
+    });
+
+    const label = await adapter.getSensitivityLabel("msg1");
+
+    expect(label).toBe("Confidential");
+    const url = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
+    expect(url).toContain("/me/messages/msg1");
+    expect(url).toContain("internetMessageHeaders");
+  });
+
+  it("GetSensitivityLabel_NoMsipHeader_ReturnsNull", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ internetMessageHeaders: [{ name: "Subject", value: "Hi" }] }),
+    });
+    await expect(adapter.getSensitivityLabel("msg1")).resolves.toBeNull();
+  });
+
+  it("GetSensitivityLabel_NoHeadersAtAll_ReturnsNull", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+    await expect(adapter.getSensitivityLabel("msg1")).resolves.toBeNull();
+  });
+
+  it("GetSensitivityLabel_UnparsableHeaderValue_ReturnsNull", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        internetMessageHeaders: [{ name: "msip_labels", value: "garbage-no-name-field" }],
+      }),
+    });
+    await expect(adapter.getSensitivityLabel("msg1")).resolves.toBeNull();
+  });
+
+  it("GetSensitivityLabel_OnFetchFailure_DegradesToNullNeverThrows", async () => {
+    global.fetch = vi.fn().mockRejectedValue(new Error("network down"));
+    await expect(adapter.getSensitivityLabel("msg1")).resolves.toBeNull();
+  });
+
+  it("GetSensitivityLabel_OnNonOkResponse_DegradesToNullNeverThrows", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 403, statusText: "Forbidden" });
+    await expect(adapter.getSensitivityLabel("msg1")).resolves.toBeNull();
+  });
+
+  it("GetSensitivityLabel_UsesBaselineTokenNoElevation", async () => {
+    // Reading internetMessageHeaders stays within Mail.Read (baseline) — no
+    // elevated consent prompt, unlike labels/retention labels.
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+    await adapter.getSensitivityLabel("msg1");
+    expect(ensureGraphToken).not.toHaveBeenCalled();
+    const [, init] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0] as [
+      string,
+      { headers: Record<string, string> },
+    ];
+    expect(init.headers.Authorization).toBe(TOKEN);
+  });
 });
 
 describe("UnavailableMailboxAdapter", () => {
@@ -1205,6 +1282,13 @@ describe("UnavailableMailboxAdapter", () => {
     await expect(adapter.listCalendarEvents("2026-07-01", "2026-07-08")).rejects.toThrow(
       /connect/i
     );
+  });
+
+  it("GetSensitivityLabel_WhenAccountNotConnected_ReturnsNullNeverThrows", async () => {
+    vi.mocked(isNaaSupported).mockReturnValue(true);
+    vi.mocked(getGraphTokenSilent).mockResolvedValue(null);
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: "client-123" });
+    await expect(adapter.getSensitivityLabel("msg1")).resolves.toBeNull();
   });
 
   it("ListFolders_WhenAccountNotConnected_ThrowsConnectMessage", async () => {

@@ -15,6 +15,8 @@ import type { InsightState } from "../use-email-insight";
 interface EmailInsightBannerProps {
   insight: EmailInsight | null;
   state: InsightState;
+  /** Generic, non-leaking message when `state === "blocked"` (ADR-005). */
+  blockedMessage?: string | null;
   autoAnalyze: boolean;
   onAnalyze: () => void;
   onRefresh: () => void;
@@ -47,6 +49,7 @@ const containerStyle: React.CSSProperties = {
 export function EmailInsightBanner({
   insight,
   state,
+  blockedMessage,
   autoAnalyze,
   onAnalyze,
   onRefresh,
@@ -56,6 +59,16 @@ export function EmailInsightBanner({
     return (
       <div style={containerStyle}>
         <Spinner size="tiny" label="Analyzing…" />
+      </div>
+    );
+  }
+
+  if (state === "blocked") {
+    return (
+      <div style={containerStyle}>
+        <MessageBar intent="warning">
+          <MessageBarBody>{blockedMessage ?? "This email cannot be analyzed by the AI assistant."}</MessageBarBody>
+        </MessageBar>
       </div>
     );
   }

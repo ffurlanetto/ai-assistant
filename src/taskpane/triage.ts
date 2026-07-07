@@ -9,6 +9,8 @@ import { stripCodeFence } from "./json-extract";
 import type { AddinSettings } from "./settings";
 import type { Rule } from "./triage-rules";
 import type { MailboxAdapter, EmailSummary } from "./mailbox-adapter";
+import type { OrgPolicy } from "./policy";
+import { assertSafeToSendToAI } from "./data-classification";
 import { debugLog } from "./debug";
 
 /** The rule (if any) that matched, and the action to apply — derived from the
@@ -59,16 +61,25 @@ Preview: ${email.preview}`;
  * no rule matches (including when the model names a rule ID that doesn't
  * exist in `rules` — treated as no match rather than trusted blindly).
  * Throws a clear error when the model's response isn't parseable JSON with
- * the expected shape, so callers can surface (not silently ignore) it.
+ * the expected shape, so callers can surface (not silently ignore) it. Also
+ * throws `BlockedByClassificationError` (data-classification.ts, ADR-005)
+ * before building the prompt when the email's sensitivity classification
+ * disallows AI processing — `runTriage` already records per-email failures
+ * into its `errors` list, so this surfaces the same way as any other
+ * per-email classification failure.
  */
 export async function classifyEmail(
   email: EmailSummary,
   rules: Rule[],
-  settings: AddinSettings
+  settings: AddinSettings,
+  adapter: Pick<MailboxAdapter, "getSensitivityLabel">,
+  policy: OrgPolicy = {}
 ): Promise<ClassificationResult | null> {
   if (rules.length === 0) {
     return null;
   }
+
+  await assertSafeToSendToAI(email.id, email.subject, email.preview, adapter, settings, policy);
 
   const prompt = buildClassificationPrompt(email, rules);
   const response = await sendChat([{ role: "system", content: prompt }], [], settings);
@@ -189,14 +200,15 @@ export async function runTriage(
   rules: Rule[],
   settings: AddinSettings,
   adapter: MailboxAdapter,
-  options: RunTriageOptions
+  options: RunTriageOptions,
+  policy: OrgPolicy = {}
 ): Promise<TriageRunResult> {
   const proposals: TriageProposal[] = [];
   const errors: TriageError[] = [];
 
   for (const item of items) {
     try {
-      const classification = await classifyEmail(item, rules, settings);
+      const classification = await classifyEmail(item, rules, settings, adapter, policy);
       if (!classification) {
         continue;
       }

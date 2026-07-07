@@ -348,6 +348,18 @@ export function SettingsPanel({ onSave, onClose }: SettingsPanelProps) {
               onChange={(_, d) => setSettings((s) => ({ ...s, graphClientId: d.value }))}
             />
           </Field>
+          {!isHidden('purviewFilterEnabled') && (
+            <Field
+              label="Block AI on classified emails"
+              hint="Checks each email's Microsoft Purview sensitivity label (and, when no label can be read, its content) before sending anything to the AI endpoint. Off restores the previous, unfiltered behavior."
+            >
+              <Switch
+                checked={settings.purviewFilterEnabled}
+                disabled={isLocked('purviewFilterEnabled')}
+                onChange={(_, d) => setSettings((s) => ({ ...s, purviewFilterEnabled: d.checked }))}
+              />
+            </Field>
+          )}
         </div>
       )}
 

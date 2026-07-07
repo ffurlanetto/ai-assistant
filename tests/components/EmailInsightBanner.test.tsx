@@ -95,4 +95,19 @@ describe("EmailInsightBanner", () => {
     wrap(<EmailInsightBanner {...props({ onCreateTask: vi.fn() })} />);
     expect(screen.queryByRole("button", { name: /create task/i })).toBeNull();
   });
+
+  it("EmailInsightBanner_Blocked_ShowsGenericMessageBar", () => {
+    wrap(
+      <EmailInsightBanner
+        {...props({ state: "blocked", blockedMessage: "This email is classified and cannot be processed by the AI assistant." })}
+      />
+    );
+    expect(screen.getByText(/classified and cannot be processed/i)).not.toBeNull();
+  });
+
+  it("EmailInsightBanner_Blocked_HasNoRetryOrAnalyzeAffordance", () => {
+    // Retrying won't change the classification — no misleading button.
+    wrap(<EmailInsightBanner {...props({ state: "blocked", blockedMessage: "Blocked." })} />);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
 });

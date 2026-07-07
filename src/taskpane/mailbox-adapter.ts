@@ -115,6 +115,15 @@ export interface MailboxAdapter {
   // callers must degrade gracefully. See GraphAdapter for the API details.
   listRetentionLabels(): Promise<RetentionLabel[]>;
   applyRetentionLabel(messageId: string, label: string): Promise<void>;
+  /**
+   * Reads the Microsoft Purview sensitivity label (MIP/AIP) display name applied
+   * to a message, used by the AI-egress classification gate (ADR-005). Returns
+   * `null` whenever the label can't be determined — no label applied, the
+   * adapter has no way to read it (EWS/Office.js), or the read fails — never
+   * throws, since a read failure here must degrade to "unknown" classification
+   * rather than break the caller.
+   */
+  getSensitivityLabel(messageId: string): Promise<string | null>;
 }
 
 // Read-only calendar grounding requires Graph (Exchange Online). EWS on-premises
@@ -484,6 +493,12 @@ export class OfficeJsAdapter implements MailboxAdapter {
 
   async applyRetentionLabel(): Promise<void> {
     throw new Error(RETENTION_REQUIRES_GRAPH_MESSAGE);
+  }
+
+  // Office.js/EWS exposes no sensitivity-label API at all (ADR-005) — always
+  // "unknown" to the classification gate, never a thrown error.
+  async getSensitivityLabel(): Promise<string | null> {
+    return null;
   }
 }
 
@@ -922,6 +937,40 @@ export class GraphAdapter implements MailboxAdapter {
       throw retentionUnavailable(error);
     }
   }
+
+  // ── Microsoft Purview sensitivity labels (MIP/AIP) ────────────────────────
+  //
+  // Graph has no first-class "sensitivityLabel" property on `message` (that
+  // exists only for driveItem/SharePoint). When a sensitivity label is applied
+  // in Outlook, the MIP add-in stamps the transport header `msip_labels` with
+  // `MSIP_Label_<GUID>_Name=<display name>` (plus Enabled/SetDate/Method/etc.
+  // siblings) — reading it via `internetMessageHeaders` stays within the
+  // baseline `Mail.Read` scope, no elevated consent needed. The exact header
+  // format can vary slightly by tenant MIP configuration; treat any
+  // parse/read failure as "no label" (`null`), never a thrown error — the
+  // classification gate (data-classification.ts) treats that as "unknown"
+  // and falls back to the content heuristic (ADR-005).
+
+  private parseMsipLabelName(
+    headers: Array<{ name: string; value: string }> | undefined
+  ): string | null {
+    const header = headers?.find((h) => h.name.toLowerCase() === "msip_labels");
+    if (!header) return null;
+    const match = /MSIP_Label_[0-9a-fA-F-]+_Name=([^;]+)/.exec(header.value);
+    return match ? match[1].trim() : null;
+  }
+
+  async getSensitivityLabel(messageId: string): Promise<string | null> {
+    try {
+      const url = `${GRAPH_BASE}/me/messages/${encodeURIComponent(messageId)}?$select=internetMessageHeaders`;
+      const msg = await this.graphGet<{
+        internetMessageHeaders?: Array<{ name: string; value: string }>;
+      }>(url);
+      return this.parseMsipLabelName(msg.internetMessageHeaders);
+    } catch {
+      return null;
+    }
+  }
 }
 
 /**
@@ -1043,6 +1092,10 @@ export class UnavailableMailboxAdapter implements MailboxAdapter {
 
   async applyRetentionLabel(): Promise<void> {
     throw new Error(CONNECT_ACCOUNT_MESSAGE);
+  }
+
+  async getSensitivityLabel(): Promise<string | null> {
+    return null;
   }
 }
 
