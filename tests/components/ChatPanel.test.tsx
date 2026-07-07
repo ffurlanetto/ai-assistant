@@ -448,56 +448,70 @@ describe("ChatPanel", () => {
     await waitFor(() => expect(screen.queryByText(/full access/i)).not.toBeNull());
   });
 
-  it("ChatPanel_WhenToolNeedsConsent_ShowsGrantPermissionButtonThenElevates", async () => {
-    vi.mocked(isGraphConsentError).mockReturnValue(true);
-    vi.mocked(runAgentLoop).mockRejectedValue(new Error("needs consent"));
-    vi.mocked(elevateGraphAdapter).mockResolvedValue({ type: "graph" } as never);
-    wrap(<ChatPanel onSettings={onSettings} />);
-    await waitFor(() => screen.queryByRole("textbox") !== null);
+  it(
+    "ChatPanel_WhenToolNeedsConsent_ShowsGrantPermissionButtonThenElevates",
+    async () => {
+      vi.mocked(isGraphConsentError).mockReturnValue(true);
+      vi.mocked(runAgentLoop).mockRejectedValue(new Error("needs consent"));
+      vi.mocked(elevateGraphAdapter).mockResolvedValue({ type: "graph" } as never);
+      wrap(<ChatPanel onSettings={onSettings} />);
+      await waitFor(() => screen.queryByRole("textbox") !== null);
 
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Label this email" } });
-    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+      fireEvent.change(screen.getByRole("textbox"), { target: { value: "Label this email" } });
+      fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
-    await waitFor(() =>
-      expect(screen.queryByRole("button", { name: /grant permission/i })).not.toBeNull()
-    );
+      await waitFor(() =>
+        expect(screen.queryByRole("button", { name: /grant permission/i })).not.toBeNull()
+      );
 
-    fireEvent.click(screen.getByRole("button", { name: /grant permission/i }));
+      fireEvent.click(screen.getByRole("button", { name: /grant permission/i }));
 
-    await waitFor(() => expect(elevateGraphAdapter).toHaveBeenCalled());
-    await waitFor(() =>
-      expect(screen.queryByRole("button", { name: /grant permission/i })).toBeNull()
-    );
-  });
+      await waitFor(() => expect(elevateGraphAdapter).toHaveBeenCalled());
+      await waitFor(() =>
+        expect(screen.queryByRole("button", { name: /grant permission/i })).toBeNull()
+      );
+    },
+    // This test's full render + two waitFor cycles sits right at the default
+    // 5000ms vitest timeout under CI load (observed 5503ms/5692ms on a
+    // shared runner vs. ~1.6s locally) — give it headroom rather than chase
+    // a flake that doesn't reproduce locally.
+    15000
+  );
 
-  it("ChatPanel_WhenToolNeedsConsent_ElevatesOnlyTheSpecificScopeTheToolNeeded", async () => {
-    // I1: a label/delete tool only needs MailboxSettings.ReadWrite — the
-    // re-consent popup must request only that, never the full feature-scope
-    // bundle (which would drag in the admin-consent-only
-    // RecordsManagement.ReadWrite.All and break "Grant permission" for a
-    // non-admin user).
-    vi.mocked(isGraphConsentError).mockReturnValue(true);
-    vi.mocked(getConsentScopes).mockReturnValue(["MailboxSettings.ReadWrite"]);
-    vi.mocked(runAgentLoop).mockRejectedValue(new Error("needs consent"));
-    vi.mocked(elevateGraphAdapter).mockResolvedValue({ type: "graph" } as never);
-    wrap(<ChatPanel onSettings={onSettings} />);
-    await waitFor(() => screen.queryByRole("textbox") !== null);
+  it(
+    "ChatPanel_WhenToolNeedsConsent_ElevatesOnlyTheSpecificScopeTheToolNeeded",
+    async () => {
+      // I1: a label/delete tool only needs MailboxSettings.ReadWrite — the
+      // re-consent popup must request only that, never the full feature-scope
+      // bundle (which would drag in the admin-consent-only
+      // RecordsManagement.ReadWrite.All and break "Grant permission" for a
+      // non-admin user).
+      vi.mocked(isGraphConsentError).mockReturnValue(true);
+      vi.mocked(getConsentScopes).mockReturnValue(["MailboxSettings.ReadWrite"]);
+      vi.mocked(runAgentLoop).mockRejectedValue(new Error("needs consent"));
+      vi.mocked(elevateGraphAdapter).mockResolvedValue({ type: "graph" } as never);
+      wrap(<ChatPanel onSettings={onSettings} />);
+      await waitFor(() => screen.queryByRole("textbox") !== null);
 
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Label this email" } });
-    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+      fireEvent.change(screen.getByRole("textbox"), { target: { value: "Label this email" } });
+      fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
-    await waitFor(() =>
-      expect(screen.queryByRole("button", { name: /grant permission/i })).not.toBeNull()
-    );
+      await waitFor(() =>
+        expect(screen.queryByRole("button", { name: /grant permission/i })).not.toBeNull()
+      );
 
-    fireEvent.click(screen.getByRole("button", { name: /grant permission/i }));
+      fireEvent.click(screen.getByRole("button", { name: /grant permission/i }));
 
-    await waitFor(() =>
-      expect(elevateGraphAdapter).toHaveBeenCalledWith(expect.anything(), [
-        "MailboxSettings.ReadWrite",
-      ])
-    );
-  });
+      await waitFor(() =>
+        expect(elevateGraphAdapter).toHaveBeenCalledWith(expect.anything(), [
+          "MailboxSettings.ReadWrite",
+        ])
+      );
+    },
+    // Same CI-load headroom as the sibling test above (observed 4660-4975ms,
+    // right at the default 5000ms edge).
+    15000
+  );
 
   it("ChatPanel_WhenConnectFails_ShowsError", async () => {
     vi.mocked(detectAdapter).mockResolvedValue({ type: "unavailable" } as never);
