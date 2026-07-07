@@ -36,6 +36,12 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          # gitleaks-action diffs the push/PR's before..after commit range,
+          # which needs that history locally — the default shallow clone
+          # (depth 1) only has the tip commit and makes that diff fail with
+          # "unknown revision or path not in the working tree".
+          fetch-depth: 0
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
