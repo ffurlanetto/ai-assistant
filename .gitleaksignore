@@ -1,0 +1,13 @@
+# Known false positives — validated as fake test fixtures, not real secrets.
+# Format: <commit>:<file>:<rule-id>:<line> (from gitleaks' own "Fingerprint:" output).
+#
+# Introduced in commit c58e309: a deliberately secret-shaped fake API key used
+# to unit-test the AI-egress content heuristic in data-classification.ts
+# (see ScanForSensitiveContent_OpenAiStyleApiKey_Hits in
+# tests/data-classification.test.ts) — high entropy enough to trip gitleaks'
+# own generic-api-key rule, even though it was never a real credential. The
+# fixture was since changed to a zero-entropy value, but the original commit
+# remains in history, so gitleaks (which scans the full commit range on every
+# PR) keeps re-flagging it — hence this ignore entry rather than rewriting
+# published history.
+c58e3090ffdf47ef9246fb2992792596798224a4:tests/data-classification.test.ts:generic-api-key:127
