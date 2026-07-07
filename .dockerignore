@@ -1,0 +1,17 @@
+node_modules
+dist
+.git
+.github
+docs
+tests
+coverage
+*.md
+.claude
+.dockerignore
+Dockerfile
+docker
+.env
+.env.*
+*.log
+.vscode
+.idea
