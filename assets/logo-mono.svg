@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="AI email assistant logo, monochrome outline">
+  <!-- Monochrome silhouette for the manifest "outline" icon: transparent
+       background, white strokes/fills only, so it reads correctly against
+       Outlook's ribbon accent color. Same envelope + AI sparkle motif as the
+       full-color assets/logo.svg, without the green tile background. -->
+  <g fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linejoin="round" stroke-linecap="round">
+    <rect x="24" y="48" width="80" height="48" rx="8"/>
+    <path d="M28 53 L64 76 L100 53"/>
+  </g>
+  <path d="M92 16 C93.8 26 97 29.2 108 31 C97 32.8 93.8 36 92 46 C90.2 36 87 32.8 76 31 C87 29.2 90.2 26 92 16 Z" fill="#FFFFFF"/>
+  <path d="M110 42 C110.8 47 112.2 48.2 117 49 C112.2 49.8 110.8 51 110 56 C109.2 51 107.8 49.8 103 49 C107.8 48.2 109.2 47 110 42 Z" fill="#FFFFFF" opacity="0.85"/>
+</svg>

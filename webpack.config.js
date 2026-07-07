@@ -83,12 +83,24 @@ module.exports = async (env, options) => {
               }
             },
           },
+          {
+            // Org policy template — never a real config.json (would impose the
+            // example values on every deployment). Admins copy/edit this into
+            // config.json on their hosting to enable the org policy (gap-5).
+            from: "public/config.json.example",
+            to: "config.json.example",
+          },
         ],
       }),
       new HtmlWebpackPlugin({
         filename: "commands.html",
         template: "./src/commands/commands.html",
         chunks: ["polyfill", "commands"],
+      }),
+      new HtmlWebpackPlugin({
+        filename: "triage-confirm-dialog.html",
+        template: "./src/taskpane/triage-confirm-dialog.html",
+        inject: false,
       }),
       new webpack.ProvidePlugin({
         Promise: ["es6-promise", "Promise"],
@@ -101,7 +113,10 @@ module.exports = async (env, options) => {
       },
       server: {
         type: "https",
-        options: env.WEBPACK_BUILD || options.https !== undefined ? options.https : await getHttpsOptions(),
+        options:
+          env.WEBPACK_BUILD || options.https !== undefined
+            ? options.https
+            : await getHttpsOptions(),
       },
       port: process.env.npm_package_config_dev_server_port || 3000,
     },

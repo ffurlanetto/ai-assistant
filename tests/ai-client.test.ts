@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { sendChat, AiError } from '../src/taskpane/ai-client';
+import { sendChat, sendChatStream, listModels, AiError } from '../src/taskpane/ai-client';
 
 const SETTINGS = {
   baseUrl: 'https://api.openai.com/v1',
@@ -7,6 +7,27 @@ const SETTINGS = {
   model: 'gpt-4o-mini',
 };
 const MESSAGES = [{ role: 'user' as const, content: 'hello' }];
+
+/** Builds a mock `Response`-like object whose `body` streams the given SSE lines. */
+function mockSseResponse(lines: string[]): { ok: boolean; body: ReadableStream<Uint8Array> | { getReader: () => any } } {
+  const encoder = new TextEncoder();
+  let index = 0;
+  return {
+    ok: true,
+    body: {
+      getReader: () => ({
+        async read() {
+          if (index >= lines.length) {
+            return { done: true, value: undefined };
+          }
+          const chunk = encoder.encode(lines[index] + '\n');
+          index += 1;
+          return { done: false, value: chunk };
+        },
+      }),
+    },
+  };
+}
 
 describe('sendChat', () => {
   beforeEach(() => vi.clearAllMocks());
@@ -36,6 +57,36 @@ describe('sendChat', () => {
     expect(result.tool_calls).toEqual([toolCall]);
   });
 
+  it('SendChat_WithMalformedToolCallsShape_ReturnsNullInsteadOfPassingThroughInvalidPayload', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      // Malformed provider payload: not an array of well-formed tool-call
+      // objects. This must be filtered out rather than cast through `any`
+      // and handed to the agent loop, which trusts tool_calls to drive
+      // tool execution.
+      json: async () => ({ choices: [{ message: { content: null, tool_calls: 'not-an-array' } }] }),
+    });
+    const result = await sendChat(MESSAGES as any, [], SETTINGS);
+    expect(result.tool_calls).toBeNull();
+  });
+
+  it('SendChat_WithPartiallyMalformedToolCallEntries_DropsInvalidEntriesOnly', async () => {
+    const validCall = {
+      id: 'call_1',
+      type: 'function' as const,
+      function: { name: 'list_emails', arguments: '{}' },
+    };
+    const invalidCall = { id: 'call_2', type: 'function', function: { name: 'x' } }; // missing arguments
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        choices: [{ message: { content: null, tool_calls: [validCall, invalidCall] } }],
+      }),
+    });
+    const result = await sendChat(MESSAGES as any, [], SETTINGS);
+    expect(result.tool_calls).toEqual([validCall]);
+  });
+
   it('SendChat_WithTools_IncludesToolsAndToolChoiceInRequest', async () => {
     const tools: Array<{type:string;function:{name:string;description:string;parameters:{type:string;properties:Record<string,{type:string}>}}}> = [{
       type: 'function',
@@ -56,10 +107,19 @@ describe('sendChat', () => {
     expect(body.tool_choice).toBeUndefined();
   });
 
-  it('SendChat_WithEmptyApiKey_ThrowsWithoutFetching', async () => {
+  it('SendChat_WithEmptyApiKeyAndRemoteHost_ThrowsWithoutFetching', async () => {
     global.fetch = vi.fn();
     await expect(sendChat(MESSAGES as any, [], { ...SETTINGS, apiKey: '' })).rejects.toThrow('API key is not configured');
     expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('SendChat_WithEmptyApiKeyAndLoopbackHost_FetchesWithoutAuthHeader', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ choices: [{ message: { content: 'ok' } }] }) });
+    await sendChat(MESSAGES as any, [], { baseUrl: 'http://localhost:11434/v1', apiKey: '', model: 'llama3' });
+    expect(global.fetch).toHaveBeenCalledWith('http://localhost:11434/v1/chat/completions', expect.anything());
+    const headers = (global.fetch as any).mock.calls[0][1].headers;
+    expect(headers.Authorization).toBeUndefined();
+    expect(headers['Content-Type']).toBe('application/json');
   });
 
   it('SendChat_WhenProviderReturns401_ThrowsAiError', async () => {
@@ -78,5 +138,121 @@ describe('sendChat', () => {
   it('SendChat_WhenNetworkFails_ThrowsNetworkError', async () => {
     global.fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
     await expect(sendChat(MESSAGES as any, [], SETTINGS)).rejects.toThrow('Failed to fetch');
+  });
+});
+
+describe('sendChatStream', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('SendChatStream_WithContentDeltas_InvokesOnDeltaAndReturnsConcatenatedContent', async () => {
+    global.fetch = vi.fn().mockResolvedValue(
+      mockSseResponse([
+        'data: {"choices":[{"delta":{"content":"Hel"}}]}',
+        'data: {"choices":[{"delta":{"content":"lo!"}}]}',
+        'data: [DONE]',
+      ])
+    );
+
+    const chunks: string[] = [];
+    const result = await sendChatStream(MESSAGES as any, [], SETTINGS, chunk => chunks.push(chunk));
+
+    expect(chunks).toEqual(['Hel', 'lo!']);
+    expect(result.content).toBe('Hello!');
+    expect(result.tool_calls).toBeNull();
+  });
+
+  it('SendChatStream_WithToolCallDeltas_DoesNotStreamAndReturnsAccumulatedToolCalls', async () => {
+    global.fetch = vi.fn().mockResolvedValue(
+      mockSseResponse([
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"list_","arguments":""}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"emails","arguments":"{\\"filter\\""}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":":\\"today\\"}"}}]}}]}',
+        'data: [DONE]',
+      ])
+    );
+
+    const onDelta = vi.fn();
+    const result = await sendChatStream(MESSAGES as any, [], SETTINGS, onDelta);
+
+    expect(onDelta).not.toHaveBeenCalled();
+    expect(result.content).toBeNull();
+    expect(result.tool_calls).toEqual([
+      { id: 'call_1', type: 'function', function: { name: 'list_emails', arguments: '{"filter":"today"}' } },
+    ]);
+  });
+
+  it('SendChatStream_WithEmptyApiKeyAndRemoteHost_ThrowsWithoutFetching', async () => {
+    global.fetch = vi.fn();
+    await expect(
+      sendChatStream(MESSAGES as any, [], { ...SETTINGS, apiKey: '' }, vi.fn())
+    ).rejects.toThrow('API key is not configured');
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('SendChatStream_WhenProviderReturns401_ThrowsAiError', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 401, statusText: 'Unauthorized' });
+    await expect(sendChatStream(MESSAGES as any, [], SETTINGS, vi.fn())).rejects.toThrow(
+      'AI provider error: Unauthorized'
+    );
+  });
+
+  it('SendChatStream_SendsStreamTrueInRequestBody', async () => {
+    global.fetch = vi.fn().mockResolvedValue(mockSseResponse(['data: [DONE]']));
+    await sendChatStream(MESSAGES as any, [], SETTINGS, vi.fn());
+    const body = JSON.parse((global.fetch as any).mock.calls[0][1].body);
+    expect(body.stream).toBe(true);
+  });
+});
+
+describe('listModels', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('ListModels_WithModelsResponse_ReturnsSortedIds', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: [{ id: 'llama3' }, { id: 'gpt-oss-120b' }] }),
+    });
+    const result = await listModels(SETTINGS);
+    expect(result).toEqual(['gpt-oss-120b', 'llama3']);
+  });
+
+  it('ListModels_SendsAuthorizationHeaderWhenApiKeyPresent', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: [] }) });
+    await listModels(SETTINGS);
+    expect(global.fetch).toHaveBeenCalledWith('https://api.openai.com/v1/models', expect.anything());
+    const headers = (global.fetch as any).mock.calls[0][1].headers;
+    expect(headers.Authorization).toBe('Bearer sk-test');
+  });
+
+  it('ListModels_WithLoopbackAndNoApiKey_FetchesWithoutAuthHeader', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: [] }) });
+    await listModels({ baseUrl: 'http://localhost:11434/v1', apiKey: '', model: 'llama3' });
+    const headers = (global.fetch as any).mock.calls[0][1].headers;
+    expect(headers.Authorization).toBeUndefined();
+  });
+
+  it('ListModels_WhenResponseHasNoDataField_ReturnsEmptyArray', async () => {
+    // Some gateways return 200 with a non-standard schema (no `data`). This must
+    // yield [] (not crash) — the UI then surfaces the "no models" hint (Bug 5).
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ object: 'list' }) });
+    await expect(listModels(SETTINGS)).resolves.toEqual([]);
+  });
+
+  it('ListModels_WhenIdsAreNonString_FiltersThemOut', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: [{ id: 'gpt-4o' }, { id: null }, { name: 'no-id' }] }),
+    });
+    await expect(listModels(SETTINGS)).resolves.toEqual(['gpt-4o']);
+  });
+
+  it('ListModels_WhenResponseNotOk_ThrowsAiError', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 404, statusText: 'Not Found' });
+    await expect(listModels(SETTINGS)).rejects.toThrow(AiError);
+  });
+
+  it('ListModels_WhenNetworkFails_ThrowsError', async () => {
+    global.fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+    await expect(listModels(SETTINGS)).rejects.toThrow('Failed to fetch');
   });
 });

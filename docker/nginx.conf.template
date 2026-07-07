@@ -1,0 +1,59 @@
+# Static file server for the built add-in (dist/). No app server, no
+# secrets, no server-side dependency — the container only serves the
+# webpack output over HTTP; TLS termination happens at the platform edge
+# (Scaleway Serverless Containers / any HTTPS-terminating load balancer).
+#
+# ${PORT} is substituted at container startup by the nginx image's built-in
+# envsubst entrypoint (docker-entrypoint.d/20-envsubst-on-templates.sh) —
+# only variables that exist in the container environment are substituted,
+# so nginx's own $uri/$host variables below are left untouched.
+server {
+    # IPv4 only: some container runtimes (including Scaleway Serverless
+    # Containers) forward traffic over IPv4 internally, and binding an
+    # unsupported [::] socket would crash the container at startup.
+    listen ${PORT} default_server;
+    server_name _;
+
+    root /usr/share/nginx/html;
+    index taskpane.html;
+
+    server_tokens off;
+
+    gzip on;
+    gzip_types text/plain text/css application/javascript application/json image/svg+xml;
+
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+
+    # Office Add-ins are loaded inside an Outlook-hosted iframe by design, so
+    # framing must stay allowed — restrict it to Microsoft's Outlook-on-the-web
+    # origins via frame-ancestors instead of blocking framing outright
+    # (X-Frame-Options is intentionally omitted; it can't express an
+    # allowlist the way frame-ancestors can). Add tenant-specific Outlook
+    # domains here if your organization uses a sovereign cloud endpoint.
+    #
+    # connect-src allows any HTTPS origin because the AI endpoint
+    # (Settings > Base URL) is user-configurable to any OpenAI-compatible API
+    # (OpenAI, Azure OpenAI, self-hosted Ollama, etc.) — CLAUDE.md B7.
+    #
+    # style-src allows 'unsafe-inline' because Fluent UI v9 (Griffel) injects
+    # styles at runtime via <style> tags; there is no practical nonce/hash
+    # for CSS-in-JS in a static build. script-src has no such exception.
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://appsforoffice.microsoft.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https:; frame-ancestors https://outlook.office.com https://outlook.office365.com https://outlook.live.com; base-uri 'none'; form-action 'none'" always;
+
+    # No dependencies to probe for a static file server — both checks are
+    # equivalent "the process is up and serving" signals (A8).
+    location = /health/live {
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    location = /health/ready {
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+}

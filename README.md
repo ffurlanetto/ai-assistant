@@ -1,181 +1,179 @@
-# Claude Code Template
+# ai-assistant
 
-A production-ready project template for AI-assisted development with Claude Code. Enforces structured workflows, security guardrails, and engineering standards across any tech stack — from day one.
+[![Quality Gate](https://github.com/ffurlanetto/ai-assistant/actions/workflows/quality-gate.yml/badge.svg)](https://github.com/ffurlanetto/ai-assistant/actions/workflows/quality-gate.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
----
-
-## What this is
-
-A drop-in `.claude/` configuration that turns Claude Code into a disciplined engineering partner:
-
-- **Plan-first workflow** — Claude generates a structured plan and waits for your approval before writing a single line of code
-- **Built-in security hooks** — hardcoded secret detection on every file write and before every commit
-- **Stack-specific presets** — opinionated conventions for 21 tech stacks, ready to paste
-- **asdf integration** — `.tool-versions` generated automatically per stack; one `asdf install` to get the right runtime
-- **`/bootstrap` command** — Claude generates a minimal working app (health check + hello world + tests) from the preset context
-- **Slash commands** — `/plan`, `/review`, `/security-audit`, `/debug`, `/adr` wired up and ready
-- **ADR + spec templates** — architectural decisions and functional specs as first-class artifacts
+AI-powered Outlook add-in (task pane) for email summarization, reply drafting, folder sorting,
+category labelling, triage rules, follow-up tasks, and a mailbox dashboard — driven by any
+OpenAI-compatible API.
 
 ---
 
-## Quick start
+## Features
+
+- **Contextual chat on the current email** — the chat panel tracks `ItemChanged` and keeps the
+  conversation grounded in whichever message is open in the reading pane / compose surface.
+- **Mailbox access via Microsoft Graph (NAA)** — when a Graph client ID is configured, the add-in
+  authenticates with Nested App Authentication for full mailbox access (search, read across
+  folders). Falls back to **EWS** (limited, on-premises Exchange) when Graph/NAA is unavailable —
+  see [ADR-001](docs/adr/ADR-001-naa-graph-replaces-ews-callback-tokens.md).
+- **AI tools** — summarize the current email, draft a reply, suggest a target folder, and suggest
+  categories, all backed by an agent loop that can call mailbox tools.
+- **Email insights** — on-demand or auto (opt-in) urgency/intent classification, rendered as a
+  banner with suggested actions and asks.
+- **Triage rules** — user-defined rules that classify and act on incoming mail (categorize, move,
+  flag) with a confirm-before-apply flow.
+- **Follow-up tasks** — turn an email into a tracked, locally-persisted task with an optional due
+  date, from the insight banner or the Tasks panel.
+- **Mailbox dashboard** — unread count, needs-reply queue, today's meetings, category breakdown,
+  plus an on-demand AI "summarize my day" digest.
+- **Conversation history** — resume a previous chat grounded in the same email.
+- **Bring your own model** — any OpenAI-compatible `/chat/completions` endpoint (OpenAI, Azure
+  OpenAI, local Ollama, etc.), configured per user via the Settings panel; organizations can
+  enforce/lock defaults via a same-origin `config.json` (see
+  [`docs/deployment.md`](docs/deployment.md)).
+
+---
+
+## Prerequisites
+
+- Node.js `22.11.0` (pinned in `.tool-versions`; `asdf install` if you use asdf)
+- Outlook: on the web, for Windows (Microsoft 365), or for Mac
+- HTTPS dev certificates (installed via `office-addin-dev-certs`)
+
+---
+
+## Installation & development
 
 ```bash
-# One-liner — no prior checkout needed
-git clone --depth 1 <template-repo-url> /tmp/vibe-template \
-  && /tmp/vibe-template/init.sh <project-name> <stack> \
-  && rm -rf /tmp/vibe-template
-
-# Examples
-git clone --depth 1 <template-repo-url> /tmp/vibe-template && /tmp/vibe-template/init.sh payment-api python-fastapi && rm -rf /tmp/vibe-template
-git clone --depth 1 <template-repo-url> /tmp/vibe-template && /tmp/vibe-template/init.sh my-frontend frontend-react && rm -rf /tmp/vibe-template
+npm install
+npx office-addin-dev-certs install   # once per machine — required by Office
+npm run start                        # sideload in desktop Outlook
 ```
 
-Then complete sections B1–B8 in `CLAUDE.md` and open a Claude session:
+To sideload in Outlook on the web instead, follow the `office-addin-debugging` prompts from
+`npm run start` or sideload `manifest.json` manually via the Outlook add-in settings.
+
+---
+
+## Commands
 
 ```bash
-cd <project-name>
-asdf install        # install pinned runtime (requires asdf)
-claude
-# → /bootstrap      # generate starter code
-# → /plan Create a GET /health endpoint
+npm run test               # Vitest unit tests
+npm run test:coverage      # Coverage report
+npm run lint                # ESLint (office-addin-lint)
+npx tsc --noEmit             # TypeScript type check
+npm run build                # Production bundle to dist/
+npm run validate             # Validate manifest.json
+npm run stop                 # Unregister the add-in after testing
 ```
 
 ---
 
-## Supported stacks
+## Running in Docker
 
-| Stack | Technology |
-|-------|-----------|
-| `java-spring` | Java 21 / Spring Boot 3 / Maven |
-| `java-spring-gradle` | Java 21 / Spring Boot 3 / Gradle |
-| `java-quarkus` | Java 21 / Quarkus 3 / Gradle |
-| `dotnet-aspnet` | .NET 8 / ASP.NET Core |
-| `python-fastapi` | Python 3.12 / FastAPI |
-| `go` | Go 1.23 / chi |
-| `nestjs` | Node.js 22 / NestJS |
-| `rust` | Rust / axum |
-| `rails` | Ruby 3.3 / Rails 7 |
-| `react-native` | React Native (Expo / EAS Build) |
-| `flutter` | Flutter / Dart |
-| `frontend-vue` | Vue 3 + Pinia + Vite |
-| `frontend-react` | React 18+ + TanStack Query + Vite / Next.js |
-| `frontend-angular` | Angular 17+ (standalone components + signals) |
-| `monorepo-nx` | Nx (enterprise monorepo) |
-| `monorepo-turborepo` | Turborepo (frontend / npm workspace monorepo) |
-| `sre` | SRE / Infrastructure as Code (Terraform, Kubernetes) |
-| `k8s-operator` | Kubernetes Operator (Go / Kubebuilder) |
+The add-in is a static bundle; `Dockerfile` builds it and serves it via
+nginx (no backend, no server-side secrets):
 
-> Combined presets `frontend` and `monorepo` are still available for reference but the specific variants above are recommended.
+```bash
+docker build -t ai-assistant .
+docker run --rm -p 8080:8080 ai-assistant
+# http://localhost:8080/taskpane.html
+```
+
+See [`docs/deployment-scaleway.md`](docs/deployment-scaleway.md) for the
+Docker → Scaleway Container Registry → Scaleway Serverless Containers
+pipeline (`.github/workflows/docker-publish.yml` /
+`deploy-scaleway.yml`), or [`docs/deployment.md`](docs/deployment.md) for
+any generic HTTPS static host.
 
 ---
 
-## How it works
+## Architecture
 
 ```
-CLAUDE.md
-├── Part A — Common kernel (DO NOT MODIFY)
-│   ├── A1  Plan-first rule
-│   ├── A2  Implementation plan format
-│   ├── A3  Universal development standards
-│   ├── A4  Testing rules
-│   ├── A5  Security checklist
-│   ├── A6  Documentation standards
-│   ├── A7  Available slash commands
-│   ├── A8  Observability
-│   ├── A9  AI-assisted development best practices
-│   └── A10 Performance
-└── Part B — Project configuration (FILL IN PER PROJECT)
-    ├── B1  Project identity
-    ├── B2  Tech stack
-    ├── B3  Language/framework standards (paste preset here)
-    ├── B4  Development commands
-    ├── B5  Project architecture
-    ├── B6  Project-specific constraints
-    ├── B7  External integrations
-    └── B8  Team context & workflow
+src/
+├── taskpane/
+│   ├── taskpane.html            Task pane HTML shell
+│   ├── index.tsx                 Entry point — Office.onReady gate
+│   ├── App.tsx                   Root component — FluentProvider + layout
+│   ├── office-mail.ts             Office.js mailbox calls (boundary module)
+│   ├── office-auth.ts             NAA/Graph auth (boundary module)
+│   ├── mailbox-adapter.ts         Graph/EWS mailbox adapter selection
+│   ├── ai-client.ts               OpenAI-compatible fetch wrapper (boundary module)
+│   ├── agent-loop.ts              Agent loop — AI + mailbox tool calling
+│   ├── triage.ts / triage-rules.ts  Rule-based triage classification + storage
+│   ├── insights.ts                 Email urgency/intent classifier (untrusted-output coercion)
+│   ├── use-email-insight.ts        Hook: session cache + opt-in auto-run for insights
+│   ├── dashboard.ts                 Mailbox metrics aggregation (unread, needs-reply, meetings, categories)
+│   ├── tasks.ts                     Follow-up task store (localStorage boundary)
+│   ├── history.ts                   Conversation history store (localStorage boundary)
+│   ├── policy.ts                    Same-origin config.json org-policy loader
+│   ├── settings.ts                  roamingSettings read/write + AddinSettings type
+│   ├── config.ts                    Build-time constants (e.g. GRAPH_CLIENT_ID)
+│   ├── json-extract.ts              Shared stripCodeFence for AI JSON responses
+│   ├── theme.ts / debug.ts          Fluent theme + debug logging helper
+│   └── components/
+│       ├── ChatPanel.tsx            Chat UI, quick actions, panel-swap orchestration
+│       ├── ChatMessage.tsx / Citations.tsx   Message rendering + citation chips
+│       ├── EmailInsightBanner.tsx   Urgency/intent banner + create-task entry
+│       ├── DashboardPanel.tsx       Mailbox dashboard panel
+│       ├── TasksPanel.tsx           Follow-up tasks list + add-from-email
+│       ├── HistoryPanel.tsx         Conversation history panel
+│       ├── RulesPanel.tsx / StyleProfileEditor.tsx   Triage rules + writing-style profile
+│       ├── QuickActions.tsx         Summarize / draft / sort / categorize actions
+│       └── SettingsPanel.tsx        Base URL / API key / model / Graph client ID form
+└── commands/
+    └── commands.ts                 Ribbon function commands (no task pane)
 ```
 
-Part A is the shared kernel — never modified per project. Part B is filled in once per project and kept up to date as the source of truth for every Claude session.
+Office.js calls are isolated in `office-mail.ts`, `office-auth.ts`, and `mailbox-adapter.ts` —
+components never import `office-js` directly, so the mailbox layer can be mocked at the boundary
+in tests.
 
 ---
 
-## What's included
+## Configuration
 
-```
-template/
-├── README.md                          ← you are here
-├── CLAUDE.md                          # Main configuration
-├── SETUP.md                           # Detailed usage guide
-├── INSTALL-DEV.md                     # Installation guide for developers
-├── INSTALL-AGENT.md                   # Installation guide for LLM agents
-├── init.sh                            # Automated bootstrap script
-├── VERSION                            # Template version
-├── .claude/
-│   ├── settings.json                  # Permissions + security hooks
-│   ├── commands/                      # Slash commands
-│   │   ├── plan.md                    # /plan
-│   │   ├── adr.md                     # /adr
-│   │   ├── review.md                  # /review
-│   │   ├── security-audit.md          # /security-audit
-│   │   └── debug.md                   # /debug
-│   └── presets/                       # Stack-specific conventions
-│       └── [21 preset files]
-├── .github/
-│   └── workflows/
-│       └── quality-gate.yml           # CI pipeline template
-└── docs/
-    ├── adr/
-    │   └── README.md                  # ADR index
-    └── specs/
-        └── SPEC-TEMPLATE.md           # Functional specification template
-```
+Settings are stored per-user in `Office.context.roamingSettings`:
+
+- **Base URL** — OpenAI-compatible API endpoint (default `https://api.openai.com/v1`)
+- **API key** — sent only to the configured endpoint, never logged
+- **Model** — model name for `/chat/completions`
+- **Graph client ID** — Entra (Azure AD) application ID for NAA/Graph mailbox access; a build-time
+  default lives in `src/taskpane/config.ts` (`GRAPH_CLIENT_ID`) and can be overridden per user.
+  Leave empty to fall back to EWS with limited mailbox access.
+- **Auto-analyze** — opt-in, off by default; automatically classifies the open email into an
+  insight banner instead of requiring a manual "Analyze" click.
 
 ---
 
-## Daily workflow
+## Deployment
 
-```
-./init.sh my-project python-fastapi
-      ↓
-asdf install              # install pinned runtime
-      ↓
-claude → /bootstrap       # generate starter code (health + hello world + tests)
-      ↓
-claude → /plan [feature]  # plan before every new feature
-      ↓
-Reply "ok" / "proceed"
-      ↓
-Step-by-step implementation
-      ↓
-/review → 🟢 PASS / 🟡 ATTENTION / 🔴 BLOCKING
-      ↓
-Commit only if PASS
-```
+See [`docs/deployment.md`](docs/deployment.md) for the full release process (production build,
+HTTPS hosting, manifest/Entra redirect URIs, distribution channels, rollback), and
+[`docs/deployment-scaleway.md`](docs/deployment-scaleway.md) for the containerized Scaleway path.
 
 ---
 
-## Security hooks (active by default)
+## Security
 
-| Hook | Trigger | Action |
-|------|---------|--------|
-| PostToolUse | After any file write | Scans for hardcoded secrets — warning |
-| PreToolUse | Before `git commit` | Scans staged files — **blocks commit** if secret found |
-
-Requires Python 3 (available on any modern development environment).
+No secrets are ever hardcoded — the AI API key is user-supplied at runtime and sent only to the
+configured endpoint (never logged). The only fixed identifier in source is the public Entra
+multi-tenant client ID (see [ADR-001](docs/adr/ADR-001-naa-graph-replaces-ews-callback-tokens.md)).
+See [`SECURITY.md`](SECURITY.md) to report a vulnerability.
 
 ---
 
-## Installation
+## Contributing
 
-- **Developers** → see [`INSTALL-DEV.md`](INSTALL-DEV.md)
-- **LLM agents / automation** → see [`INSTALL-AGENT.md`](INSTALL-AGENT.md)
-- **Detailed usage** → see [`SETUP.md`](SETUP.md)
+See [`CONTRIBUTING.md`](CONTRIBUTING.md) for dev setup, coding standards, and the PR process, and
+[`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) for community expectations.
 
----
+## Development conventions
 
-## Template version
+Project standards, plan-first workflow, and slash commands are defined in [`CLAUDE.md`](CLAUDE.md).
 
-Current version: `2.1.0`
+## License
 
-Each bootstrapped project stores its template version in `.claude/.template-version` for traceability.
+[MIT](LICENSE)

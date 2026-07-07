@@ -1,5 +1,35 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { loadSettings, saveSettings } from '../src/taskpane/settings';
+import {
+  isValidBaseUrl,
+  loadSettings,
+  saveSettings,
+  resolveSettings,
+  loadStyleProfile,
+  saveStyleProfile,
+  type StyleProfile,
+} from '../src/taskpane/settings';
+
+describe('isValidBaseUrl', () => {
+  it('IsValidBaseUrl_WithHttpsRemote_ReturnsTrue', () => {
+    expect(isValidBaseUrl('https://api.openai.com/v1')).toBe(true);
+  });
+
+  it('IsValidBaseUrl_WithHttpLocalhost_ReturnsTrue', () => {
+    expect(isValidBaseUrl('http://localhost:11434/v1')).toBe(true);
+  });
+
+  it('IsValidBaseUrl_WithHttpLoopbackIp_ReturnsTrue', () => {
+    expect(isValidBaseUrl('http://127.0.0.1:11434/v1')).toBe(true);
+  });
+
+  it('IsValidBaseUrl_WithHttpRemote_ReturnsFalse', () => {
+    expect(isValidBaseUrl('http://api.openai.com/v1')).toBe(false);
+  });
+
+  it('IsValidBaseUrl_WithMalformedUrl_ReturnsFalse', () => {
+    expect(isValidBaseUrl('not a url')).toBe(false);
+  });
+});
 
 describe('loadSettings', () => {
   beforeEach(() => {
@@ -9,9 +39,15 @@ describe('loadSettings', () => {
   it('LoadSettings_WithNoStoredValues_ReturnsDefaults', () => {
     vi.mocked(Office.context.roamingSettings.get).mockReturnValue(undefined);
     const settings = loadSettings();
-    expect(settings.baseUrl).toBe('https://api.openai.com/v1');
+    expect(settings.baseUrl).toBe('http://localhost:11434/v1');
     expect(settings.apiKey).toBe('');
-    expect(settings.model).toBe('gpt-4o-mini');
+    expect(settings.model).toBe('gpt-oss:120b-cloud');
+    expect(settings.graphClientId).toBe('');
+  });
+
+  it('LoadSettings_NoStoredValue_DefaultsAutoAnalyzeFalse', () => {
+    vi.mocked(Office.context.roamingSettings.get).mockReturnValue(undefined);
+    expect(loadSettings().autoAnalyze).toBe(false);
   });
 
   it('LoadSettings_WithStoredValues_ReturnsStoredValues', () => {
@@ -30,13 +66,56 @@ describe('loadSettings', () => {
   });
 });
 
+describe('resolveSettings', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('ResolveSettings_WithImposedField_IgnoresUserOverride', () => {
+    vi.mocked(Office.context.roamingSettings.get).mockImplementation((key: string) => {
+      const store: Record<string, string> = { baseUrl: 'https://user.example.com/v1' };
+      return store[key];
+    });
+    const settings = resolveSettings({ baseUrl: 'https://org.example.com/v1' });
+    expect(settings.baseUrl).toBe('https://org.example.com/v1');
+  });
+
+  it('ResolveSettings_WithFieldNotImposed_KeepsUserOverride', () => {
+    vi.mocked(Office.context.roamingSettings.get).mockImplementation((key: string) => {
+      const store: Record<string, string> = { model: 'user-model' };
+      return store[key];
+    });
+    const settings = resolveSettings({ baseUrl: 'https://org.example.com/v1' });
+    expect(settings.model).toBe('user-model');
+  });
+
+  it('ResolveSettings_WithNoStoredValueAndNoPolicy_ReturnsBuildTimeDefault', () => {
+    vi.mocked(Office.context.roamingSettings.get).mockReturnValue(undefined);
+    const settings = resolveSettings({});
+    expect(settings.baseUrl).toBe('http://localhost:11434/v1');
+    expect(settings.model).toBe('gpt-oss:120b-cloud');
+  });
+
+  it('ResolveSettings_WithNoPolicyArgument_DefaultsToEmptyPolicy', () => {
+    vi.mocked(Office.context.roamingSettings.get).mockReturnValue(undefined);
+    const settings = resolveSettings();
+    expect(settings.baseUrl).toBe('http://localhost:11434/v1');
+  });
+});
+
 describe('saveSettings', () => {
   it('SaveSettings_WithValidSettings_CallsSetForEachKeyAndSavesAsync', async () => {
-    await saveSettings({ baseUrl: 'https://api.openai.com/v1', apiKey: 'sk-test', model: 'gpt-4' });
+    await saveSettings({ baseUrl: 'https://api.openai.com/v1', apiKey: 'sk-test', model: 'gpt-4', graphClientId: 'client-123', autoAnalyze: false });
     expect(Office.context.roamingSettings.set).toHaveBeenCalledWith('baseUrl', 'https://api.openai.com/v1');
     expect(Office.context.roamingSettings.set).toHaveBeenCalledWith('apiKey', 'sk-test');
     expect(Office.context.roamingSettings.set).toHaveBeenCalledWith('model', 'gpt-4');
+    expect(Office.context.roamingSettings.set).toHaveBeenCalledWith('graphClientId', 'client-123');
     expect(Office.context.roamingSettings.saveAsync).toHaveBeenCalled();
+  });
+
+  it('SaveSettings_PersistsAutoAnalyze', async () => {
+    await saveSettings({ baseUrl: 'https://a/v1', apiKey: 'k', model: 'm', graphClientId: '', autoAnalyze: true });
+    expect(Office.context.roamingSettings.set).toHaveBeenCalledWith('autoAnalyze', true);
   });
 
   it('SaveSettings_WhenSaveAsyncFails_ThrowsError', async () => {
@@ -46,7 +125,104 @@ describe('saveSettings', () => {
       }
     );
     await expect(
-      saveSettings({ baseUrl: 'https://api.openai.com/v1', apiKey: 'sk', model: 'gpt-4' })
+      saveSettings({ baseUrl: 'https://api.openai.com/v1', apiKey: 'sk', model: 'gpt-4', graphClientId: '', autoAnalyze: false })
     ).rejects.toThrow('Failed to save settings: Network error');
+  });
+});
+
+describe('loadStyleProfile', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('LoadStyleProfile_WithNoStoredValue_ReturnsNull', () => {
+    vi.mocked(Office.context.roamingSettings.get).mockReturnValue(undefined);
+    expect(loadStyleProfile()).toBeNull();
+  });
+
+  it('LoadStyleProfile_WithStoredJson_ReturnsParsedProfile', () => {
+    const profile: StyleProfile = {
+      tone: 'formal',
+      length: 'short',
+      greeting: 'Dear',
+      signature: 'Best regards, Alex',
+      dosAndDonts: ['Avoid slang'],
+      language: 'en',
+    };
+    vi.mocked(Office.context.roamingSettings.get).mockImplementation((key: string) =>
+      key === 'styleProfile' ? JSON.stringify(profile) : undefined
+    );
+    expect(loadStyleProfile()).toEqual(profile);
+  });
+
+  it('LoadStyleProfile_WithCorruptJson_ReturnsNull', () => {
+    vi.mocked(Office.context.roamingSettings.get).mockImplementation((key: string) =>
+      key === 'styleProfile' ? '{not valid json' : undefined
+    );
+    expect(loadStyleProfile()).toBeNull();
+  });
+});
+
+describe('saveStyleProfile', () => {
+  const profile: StyleProfile = {
+    tone: 'friendly',
+    length: 'medium',
+    greeting: 'Hi',
+    signature: 'Thanks, Alex',
+    dosAndDonts: ['Keep it concise'],
+    language: 'en',
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(Office.context.roamingSettings.saveAsync).mockImplementation(
+      (cb?: (result: { status: string }) => void) => {
+        cb?.({ status: 'succeeded' });
+      }
+    );
+  });
+
+  it('SaveStyleProfile_WithValidProfile_StoresJsonAndSaves', async () => {
+    await saveStyleProfile(profile);
+    expect(Office.context.roamingSettings.set).toHaveBeenCalledWith('styleProfile', JSON.stringify(profile));
+    expect(Office.context.roamingSettings.saveAsync).toHaveBeenCalled();
+  });
+
+  it('SaveStyleProfile_WhenSaveAsyncFails_ThrowsError', async () => {
+    vi.mocked(Office.context.roamingSettings.saveAsync).mockImplementation(
+      (cb?: (result: { status: string; error?: { message: string } }) => void) => {
+        cb?.({ status: 'failed', error: { message: 'Network error' } });
+      }
+    );
+    await expect(saveStyleProfile(profile)).rejects.toThrow('Failed to save style profile: Network error');
+  });
+
+  it('SaveStyleProfile_WithOversizedProfile_ThrowsWithoutSaving', async () => {
+    const oversized: StyleProfile = {
+      ...profile,
+      dosAndDonts: Array.from({ length: 500 }, (_, i) => `Do not repeat rule number ${i} ever again`),
+    };
+    await expect(saveStyleProfile(oversized)).rejects.toThrow(/exceeds/i);
+    expect(Office.context.roamingSettings.set).not.toHaveBeenCalledWith('styleProfile', expect.anything());
+  });
+
+  it('SaveStyleProfile_WithMultiByteContentOverByteLimitButUnderCodeUnitLimit_Throws', async () => {
+    // Each '🎉' is 1 UTF-16 code unit... no — it's a surrogate pair (2 code
+    // units) encoding to 4 UTF-8 bytes. Use a BMP CJK character instead: 1
+    // UTF-16 code unit (counted by `.length`) but 3 UTF-8 bytes. A profile
+    // sized so `.length` reports comfortably under MAX_STYLE_PROFILE_BYTES,
+    // while the real UTF-8 byte count exceeds it, must still be rejected —
+    // proving the guard measures bytes, not UTF-16 code units.
+    const multiByte: StyleProfile = {
+      ...profile,
+      signature: '漢'.repeat(900), // .length === 900, UTF-8 bytes === 2700
+    };
+    const codeUnitLength = JSON.stringify(multiByte).length;
+    const byteLength = new TextEncoder().encode(JSON.stringify(multiByte)).length;
+    expect(codeUnitLength).toBeLessThan(2048);
+    expect(byteLength).toBeGreaterThan(2048);
+
+    await expect(saveStyleProfile(multiByte)).rejects.toThrow(/exceeds/i);
+    expect(Office.context.roamingSettings.set).not.toHaveBeenCalledWith('styleProfile', expect.anything());
   });
 });

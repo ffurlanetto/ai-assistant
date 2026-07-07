@@ -1,0 +1,251 @@
+# Release & deployment — ai-assistant
+
+Production deployment guide for the `ai-assistant` Outlook add-in.
+
+> Authentication context: the add-in accesses the mailbox via **Microsoft Graph** with **Nested App Authentication (NAA)**. The legacy EWS/callback-token path is deprecated (see [ADR-001](adr/ADR-001-naa-graph-replaces-ews-callback-tokens.md)). The Entra application ID is hardcoded in `src/taskpane/config.ts` (`GRAPH_CLIENT_ID`) — it is a **public** identifier, not a secret.
+
+---
+
+## Overview
+
+An Office add-in = **static files (HTML/JS/CSS) served over HTTPS** + **a manifest** that points to these files and is distributed to users. Deploying therefore consists of:
+
+1. Producing the production bundle (`npm run build` → `dist/`).
+2. Hosting `dist/` behind an **HTTPS** domain.
+3. Repointing the manifest **and** the Entra app to this production domain.
+4. Distributing the manifest to users.
+5. Validating.
+
+```
+Code → dist/ (build) → HTTPS hosting → Manifest (prod URLs) → Distribution → Users
+                                    ↑
+                          Entra app (prod redirect URIs)
+```
+
+---
+
+## Prerequisites
+
+- A production **HTTPS domain** (e.g. `https://ai-assistant.contoso.com`).
+- Access to the **Entra app** `4d32d9e5-7cec-4606-abf0-6bf660e92fef` (portal [entra.microsoft.com](https://entra.microsoft.com)).
+- Depending on the distribution channel:
+  - **Internal**: admin rights on the **Microsoft 365 admin center**.
+  - **Public**: a **Partner Center** account (Microsoft Marketplace / AppSource).
+
+---
+
+## Renaming the add-in
+
+The name "AI Assistant" lives in two distinct places (see plan
+`docs/superpowers/plans/2026-07-02-app-name-and-logo.md`):
+
+| Scope | Configurable at runtime? | Mechanism |
+|---|---|---|
+| Name in the task pane UI (header, tab title) | ✅ yes | `config.json` (`appName`), read at boot — see the [Organization configuration](#organization-configuration-configjson) section |
+| Name at the Outlook level (ribbon, button, add-in card) | ❌ no | Static `manifest.json` → rename script, **before build** |
+
+For a permanent rename (white-labeling, fork), run before `npm run build`:
+
+```bash
+bash scripts/rename-addin.sh "Acme Mail AI"
+```
+
+The script rewrites in `manifest.json`: `name.short`, `name.full`,
+`description.full`, the ribbon group labels, the button labels and tooltips —
+and updates `DEFAULT_APP_NAME` in `src/taskpane/config.ts`
+(and `config.json` if it already exists at the root). Idempotent: rerunning with the
+same name changes nothing; rerunning with a different name cleanly rewrites the
+previous name. Then validate with `npx office-addin-manifest validate manifest.json`.
+
+---
+
+## Step 1 — Production build
+
+```bash
+npm run build
+```
+
+Generates the minified bundle in `dist/`. It is **the content of `dist/`** that gets deployed, never the source code.
+
+---
+
+## Step 2 — HTTPS hosting
+
+Deploy `dist/` on any **HTTPS** static hosting:
+
+- Azure Static Web Apps
+- Cloudflare Pages
+- Netlify
+- AWS S3 + CloudFront
+- …
+
+Constraints:
+
+- **HTTPS is mandatory** — Office refuses to load an add-in over HTTP.
+- **`office.js` must stay served from the Microsoft CDN** (`https://appsforoffice.microsoft.com/lib/1/hosted/office.js`) — never bundle it (CLAUDE.md B6).
+- Define a **CSP** header server-side (avoid `unsafe-inline` if possible, see B3).
+
+---
+
+## Step 3 — Repoint the manifest and Entra app to production
+
+### 3a. `manifest.json`
+
+Replace **all** occurrences of `https://localhost:3000/...` with the production domain:
+
+- Source URLs (`sourceLocation`, commands page, task pane).
+- Icon URLs.
+- `validDomains` — keep the auth domains already present:
+
+```json
+"validDomains": ["your-domain.com", "graph.microsoft.com", "login.microsoftonline.com"]
+```
+
+### 3b. Entra app — production redirect URIs
+
+Entra portal → the app `4d32d9e5-…` → **Authentication** → **Single-page application**, add (in addition to the localhost URIs):
+
+```
+brk-multihub://your-domain.com          ← origin only, no path, brk-multihub:// scheme
+https://your-domain.com/taskpane.html
+```
+
+- Keep the **multi-tenant** account type.
+- `GRAPH_CLIENT_ID` (in the code) **does not change** — it's the same app.
+- Required delegated permissions: **`Mail.Read`**, **`User.Read`**.
+
+---
+
+## Step 4 — Distribution
+
+| Channel | When to use | How |
+|---|---|---|
+| **M365 admin center → Integrated apps** (Centralized Deployment) | Your organization / internal use | The admin uploads `manifest.json` and assigns it to users/groups |
+| **Microsoft Marketplace (AppSource)** via Partner Center | Public / other organizations | Submission for validation: privacy URL, support URL, screenshots required |
+| **Sideload** | Testing only | Manual manifest upload |
+
+### Consent (multi-tenant)
+
+Since the app is multi-tenant with the **delegated** permission `Mail.Read`, each user consents **once** on first use. The token only grants access to the signed-in user's **own** mailbox.
+
+Exception: if a tenant has **disabled user consent**, an **admin** of that tenant must grant consent once. You can provide them an admin-consent URL:
+
+```
+https://login.microsoftonline.com/organizations/v2.0/adminconsent?client_id=4d32d9e5-7cec-4606-abf0-6bf660e92fef&scope=offline_access openid profile Mail.Read User.Read&redirect_uri=https://your-domain.com/taskpane.html
+```
+
+> The `redirect_uri` page must be listed among the app's SPA redirect URIs, alongside the `brk-multihub` one.
+
+---
+
+## Step 5 — Final validation
+
+```bash
+npx office-addin-manifest validate manifest.json   # must pass
+```
+
+Test on the target surfaces (CLAUDE.md B6):
+
+- Outlook on the web (Edge/Chrome)
+- Outlook (new) / Microsoft 365 on Windows
+- Outlook on Mac
+
+Check the access badge in the panel:
+
+- **Full access** → NAA/Graph operational.
+- **Not connected** → the client ID resolves but the token fails (consent/redirect).
+- **Limited access** → no client ID (EWS fallback).
+
+---
+
+## Organization configuration (`config.json`)
+
+A company can **enforce** the AI provider settings (base URL, API key, model) and
+**lock/hide** the corresponding fields in Settings, without rebuilding the bundle.
+
+### How it works
+
+The manifest doesn't offer a standard channel to inject runtime configuration into the task pane's
+JS. The chosen mechanism is an **organization config hosted on the same origin** as
+the add-in: at startup, the task pane attempts `fetch("/config.json")` (see `src/taskpane/policy.ts`).
+Missing file, network error, or invalid JSON → silent fallback to `{}` (no policy), then
+to the build-time defaults (`src/taskpane/config.ts`) — never a crash.
+
+### Deploying a policy
+
+1. Copy `public/config.json.example` (included in `dist/` by the build) to `config.json`.
+2. Edit the fields to enforce:
+
+```json
+{
+  "baseUrl": "https://api.your-org.com/v1",
+  "model": "gpt-4o-mini",
+  "locked": ["baseUrl", "model"],
+  "hidden": ["apiKey"]
+}
+```
+
+3. Deploy this `config.json` **at the root** of the hosting, next to `taskpane.html`.
+
+### `locked` / `hidden` effects
+
+| Field | `locked` | `hidden` |
+|---|---|---|
+| Behavior | Field shown read-only in Settings; enforced value is kept on save | Field not shown at all (implies `locked`) |
+| Resolution | enforced policy > user override (`roamingSettings`) > `config.ts` default | same |
+
+A banner "Some settings are managed by your organization" is shown in Settings as soon as at
+least one field is enforced, locked, or hidden.
+
+### Security warning
+
+A token/API key enforced via `config.json` remains **visible client-side** (network requests, DevTools) —
+it's a deployment convenience, not a protected secret. For a real secret, proxy the
+AI calls through an enterprise backend (out of scope for this feature).
+
+---
+
+## Versioning & rollback
+
+- Increment `version` in `manifest.json` at **every** release.
+- Deploying new code = republishing `dist/` on the hosting (the manifest URLs don't change between two code versions on the same domain → no need to redistribute the manifest unless URLs, permissions, or version change).
+- **Rollback**: redeploy the previous version's `dist/` on the hosting. If the manifest changed (permissions/URLs), redistribute the old manifest.
+
+---
+
+## Troubleshooting
+
+| Symptom | Likely cause | Action |
+|---|---|---|
+| **Not connected** badge, "The operation attempt is invalid" | `brk-multihub://<domain>` redirect missing, or host without NAA support | Add the SPA redirect; check `Office.context.requirements.isSetSupported("NestedAppAuth","1.1")` |
+| Consent popup then failure | Tenant without user consent | Provide the admin-consent URL (step 4) |
+| **Limited access** badge | `GRAPH_CLIENT_ID` empty in the build | Set `src/taskpane/config.ts` then rebuild |
+| Blank task pane | HTTPS certificate / CSP / wrong manifest URL | Check the HTTPS hosting and the manifest URLs |
+| Manifest validation fails | Invalid `builtInGroupId` property | Fix the ribbon group in `manifest.json` |
+
+For fine-grained auth-side diagnostics: enable logs in the task pane console —
+
+```js
+localStorage.aiAssistantDebug = "1"
+```
+
+then reload and read the `[ai-assistant:adapter]` / `[ai-assistant:auth:*]` lines.
+
+---
+
+## Docker / Scaleway deployment
+
+For the containerized path (Docker image built from the repo's `Dockerfile`,
+pushed to Scaleway Container Registry, and deployed to Scaleway Serverless
+Containers via GitHub Actions), see
+[`docs/deployment-scaleway.md`](deployment-scaleway.md). It's an alternative
+to the generic static-hosting steps above, not a replacement for Steps 3–5
+(manifest/Entra repointing and validation still apply).
+
+## References
+
+- [ADR-001 — NAA + Graph replaces EWS/callback tokens](adr/ADR-001-naa-graph-replaces-ews-callback-tokens.md)
+- [Enable SSO with nested app authentication](https://learn.microsoft.com/office/dev/add-ins/develop/enable-nested-app-authentication-in-your-add-in)
+- [Publish an add-in that requires admin consent](https://learn.microsoft.com/office/dev/add-ins/publish/publish-nested-app-auth-add-in)
+- [Deploy add-ins in the Microsoft 365 admin center](https://learn.microsoft.com/microsoft-365/admin/manage/manage-deployment-of-add-ins)
+- Project commands: CLAUDE.md §B4 · Deployment workflow: §B8

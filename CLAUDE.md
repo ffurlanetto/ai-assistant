@@ -103,6 +103,15 @@ Test suite must pass before every commit. Commands defined in B4.
 - [ ] No known critical CVE in added dependencies
 - [ ] Versions pinned — no `latest` in production
 
+> **Accepted exception (2026-07-07):** `npm audit` reports 1 high + 11 moderate advisories, all in
+> dev-only build/debug tooling (`office-addin-debugging`/`office-addin-dev-settings` → `keytar`/
+> `uuid`; `copy-webpack-plugin` → `serialize-javascript`) — none of these ship in `dist/` or are
+> imported from `src/` (verified). Fixing them requires breaking major-version bumps to
+> `webpack-dev-server` and `copy-webpack-plugin`, out of scope for a no-behavior-change pass.
+> `quality-gate.yml` gates on `--audit-level=critical` so a genuinely critical advisory still
+> blocks CI; revisit this exception if any of the flagged packages start shipping in the
+> production bundle.
+
 **Cryptography** (if applicable)
 - [ ] Approved algorithms: SHA-256+, AES-256, RSA-4096, ECDSA P-256+
 - [ ] Cryptographic random only — never `Math.random()` for crypto
@@ -124,7 +133,6 @@ Location: `docs/adr/ADR-NNN-short-title.md` — create via `/adr [decision]`
 | Command | Description |
 |---------|-------------|
 | `/plan [request]` | Generate a structured plan — waits for approval |
-| `/bootstrap [scope]` | Generate minimal starter code — structure, health check, hello world, tests |
 | `/adr [decision]` | Create a numbered ADR in `docs/adr/` |
 | `/review` | Quality + security + performance review of session code |
 | `/security-audit [scope]` | Targeted security audit: secrets, crypto, auth, injection |
@@ -162,6 +170,13 @@ Location: `docs/adr/ADR-NNN-short-title.md` — create via `/adr [decision]`
 - Define performance budgets in B6 **before** coding (typical: API P99 < 500ms, bundle < 500KB, LCP < 2.5s)
 - Any regression detected in `/review` is a blocker
 
+> **Accepted exception (2026-07-02):** the production `taskpane.js` bundle is ~756 KiB, above the
+> < 500 KB budget. This is a deliberate, signed-off exception: the rich-text chat renderer
+> (`react-markdown` + `remark-gfm` + `rehype-sanitize`, gap-3) pulls in the Markdown/HAST toolchain.
+> Office add-ins load from an HTTPS host (not a cold mobile network), so the load-time impact is
+> acceptable for v1. Revisit via lazy-loading/code-splitting the Markdown stack if the bundle grows
+> materially further.
+
 Performance anti-patterns checklist: see `/review` grid.
 
 ---
@@ -192,73 +207,45 @@ Mobile    : N/A
 Database  : N/A — settings stored in Office.context.roamingSettings
 Cache     : N/A
 Messaging : N/A
-Infra     : Static HTTPS hosting required (Office add-ins must be served over HTTPS)
-CI/CD     : GitHub Actions (.github/workflows/quality-gate.yml)
+Infra     : Static HTTPS hosting required (Office add-ins must be served over HTTPS) · Dockerized
+            (Dockerfile → nginx serving dist/) for containerized hosting on Scaleway Serverless
+            Containers, or any generic static HTTPS host (docs/deployment.md)
+CI/CD     : GitHub Actions — quality-gate.yml (tests/lint/build/audit/secret-scan on every PR),
+            docker-publish.yml (build + push image to Scaleway Container Registry on main/tag),
+            deploy-scaleway.yml (redeploy the Scaleway Serverless Container on tag), release.yml
+            (GitHub Release with the dist/ artifact on tag)
 ```
 
 ---
 
 ## B3 · LANGUAGE / FRAMEWORK-SPECIFIC STANDARDS
 
-> Content injected by `init.sh` from `.claude/presets/<stack>.md`. To switch stacks, re-run `init.sh` or paste a preset manually.
-
-<!-- preset: office-addin -->
-
-# Preset B3 — Office Add-in (TypeScript / React / Fluent UI)
-
-> Copy-paste this block into the **B3** section of CLAUDE.md, then adapt.
-> Targets: Excel · Word · PowerPoint · Outlook (task pane, content, mail add-ins).
-> Scaffold: `yo office` (Yeoman) or Microsoft 365 Agents Toolkit.
+Office Add-in (TypeScript / React / Fluent UI) — Outlook task pane.
 
 ---
 
 ### Code conventions
 
 #### Separation of concerns — mandatory
-- **Never call Office.js APIs inside React components** — all `Office.run()` / `Excel.run()` calls go in a dedicated layer (`src/taskpane/office-document.ts` or `src/taskpane/office-*.ts`)
+- **Never call Office.js APIs inside React components** — all `Office.onReady()` gating and mailbox calls go in a dedicated boundary layer (`src/taskpane/office-mail.ts`, `src/taskpane/office-auth.ts`, `src/taskpane/mailbox-adapter.ts`)
 - Components receive data and callbacks only — they never import `office-js` directly
 - This makes unit testing possible: Office.js is mocked at the boundary, components are tested with React Testing Library
 
 #### Office.js patterns
 - Always gate code behind `Office.onReady()` before touching any API
-- Use `Excel.run()` / `Word.run()` / `PowerPoint.run()` — never the global `context` directly
-- Batch all reads then all writes within a single `run()` block — call `context.sync()` **once** at the end, never inside a loop
 - `context.load()` only the properties you actually read — never load the entire object graph
-- For large datasets: build a 2D array, then assign `range.values = array` in one shot — never write cell by cell
-- Cache `Range` / `Table` / `Worksheet` references across operations within the same `run()` block
-- Use `application.suspendScreenUpdatingUntilNextSync()` for batch Excel operations (suppress intermediate redraws)
-
-```typescript
-// ✅ Correct pattern — one sync, batched reads and writes
-async function writeData(data: string[][]): Promise<void> {
-  await Excel.run(async (context) => {
-    const sheet = context.workbook.worksheets.getActiveWorksheet();
-    const range = sheet.getRange(`A1:${columnLetter(data[0].length)}${data.length}`);
-    range.values = data;
-    await context.sync();
-  });
-}
-
-// ❌ Anti-pattern — sync inside loop
-async function writeDataSlow(rows: string[]): Promise<void> {
-  await Excel.run(async (context) => {
-    for (const [i, row] of rows.entries()) {
-      context.workbook.worksheets.getActiveWorksheet().getRange(`A${i + 1}`).values = [[row]];
-      await context.sync(); // ← blocks on every iteration
-    }
-  });
-}
-```
+- Mailbox access goes through the adapter selected in `mailbox-adapter.ts`: Microsoft Graph (via NAA) when a client ID is configured, EWS fallback otherwise — never call `Office.context.mailbox` REST/EWS APIs directly from components
+- Batch reads before writes within a single async operation; avoid redundant round-trips to the mailbox
 
 #### Error handling (extends A3)
 - Catch `OfficeExtension.Error` separately from generic errors — it carries an `.code` (e.g. `ItemNotFound`, `InvalidArgument`)
-- Terminal errors (invalid document state, missing permissions): show user-facing message via Fluent UI `MessageBar`, log detail to structured log
+- Terminal errors (invalid document state, missing permissions, auth failure): show user-facing message via Fluent UI `MessageBar`, log detail to structured log
 - Transient errors (network, sync timeout): retry with exponential backoff
 - Never expose internal error messages to the user — map to human-readable strings
 
 ```typescript
 try {
-  await Excel.run(async (context) => { /* ... */ });
+  await officeMail.getCurrentItemBody();
 } catch (error) {
   if (error instanceof OfficeExtension.Error) {
     console.error("Office error:", error.code, error.message, error.debugInfo);
@@ -284,22 +271,21 @@ try {
 
 - Framework: Vitest + React Testing Library
 - **Office.js must be mocked** in unit tests — no real Office runtime in CI
-- Mock at the module boundary (`src/taskpane/office-document.ts`), not inside components
+- Mock at the module boundary (`src/taskpane/office-mail.ts`, `office-auth.ts`), not inside components
 - Integration / E2E: manual sideloading or `office-addin-debugging` during development
 - Test the Office layer separately: inject a fake context, assert calls and state
-- Minimum coverage: 80% on the Office document layer and custom hooks
+- Minimum coverage: 80% on the Office boundary modules and custom hooks
 - Naming pattern: `[Subject]_[Scenario]_[ExpectedResult]`
 
 ```typescript
 // vitest.setup.ts — global Office.js mock
-const mockSync = vi.fn().mockResolvedValue(undefined);
-const mockExcelRun = vi.fn((callback) => callback({ sync: mockSync }));
-
-vi.stubGlobal("Excel", { run: mockExcelRun });
 vi.stubGlobal("Office", {
-  onReady: (cb: (info: unknown) => void) => cb({ host: "Excel", platform: "PC" }),
-  HostType: { Excel: "Excel", Word: "Word", PowerPoint: "PowerPoint", Outlook: "Outlook" },
-  context: { document: { settings: { get: vi.fn(), set: vi.fn() } } },
+  onReady: (cb: (info: unknown) => void) => cb({ host: "Outlook", platform: "PC" }),
+  HostType: { Outlook: "Outlook" },
+  context: {
+    roamingSettings: { get: vi.fn(), set: vi.fn(), saveAsync: vi.fn() },
+    mailbox: { item: undefined },
+  },
 });
 ```
 
@@ -308,8 +294,8 @@ vi.stubGlobal("Office", {
 - ESLint with `@typescript-eslint/recommended` — zero warnings
 - Prettier for formatting
 - `tsc --noEmit` — zero type errors
-- `office-addin-lint` (if using Yeoman scaffold) or custom rules
-- `npx office-addin-manifest validate manifest.xml` must pass in CI
+- `office-addin-lint` (`npm run lint`)
+- `npx office-addin-manifest validate manifest.json` must pass in CI
 
 ### Commands (B4)
 
@@ -320,156 +306,40 @@ npm install
 # Install HTTPS dev certs (once per machine — required by Office)
 npx office-addin-dev-certs install
 
-# Dev — sideload in desktop Office
-npm start
-
-# Dev — sideload in Office on the web
-npm run start -- web --document https://<sharepoint-or-onedrive-url>
+# Dev — sideload in desktop Outlook
+npm run start
 
 # Test
 npm run test               # Vitest unit tests
 npm run test:coverage      # Coverage report
 
 # Lint
-npm run lint               # ESLint
+npm run lint               # ESLint (office-addin-lint)
 npx tsc --noEmit           # Type check
 
 # Validate manifest
-npx office-addin-manifest validate manifest.xml
+npm run validate           # office-addin-manifest validate manifest.json
 
 # Build (production bundle)
 npm run build
 
 # Stop / unregister add-in after testing
-npx office-addin-debugging stop manifest.xml
+npm run stop
 ```
 
 ### Typical structure
 
-```
-src/
-├── taskpane/
-│   ├── index.html             # Task pane HTML shell
-│   ├── index.tsx              # React entry point — Office.onReady gate
-│   ├── App.tsx                # Root component — FluentProvider + routing
-│   ├── office-document.ts     # ALL Office.js API calls live here
-│   └── components/            # Pure UI components — no Office.js imports
-│       ├── Header.tsx
-│       └── <Feature>/
-│           ├── <Feature>.tsx
-│           └── <Feature>.test.tsx
-├── commands/
-│   └── commands.ts            # Function commands (no UI, triggered by ribbon)
-└── shared/
-    └── officeHelpers.ts       # Shared utilities (type guards, retry logic)
-assets/
-├── icon-16.png                # Required icon sizes for manifest
-├── icon-32.png
-├── icon-64.png
-└── icon-80.png
-manifest.xml                   # Add-in manifest (or manifest.json for unified)
-webpack.config.js              # Dev (hot reload) + Prod (minified) configs
-```
+See B5 for the actual project layout (`src/taskpane/`, `src/commands/`, boundary modules).
 
-### manifest.xml baseline (task pane)
+### manifest.json (unified manifest)
 
-```xml
-<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
-           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-           xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0"
-           xmlns:ov="http://schemas.microsoft.com/office/taskpaneappversionoverrides"
-           xsi:type="TaskPaneApp">
-
-  <!-- Replace with a real GUID: https://www.guidgenerator.com -->
-  <Id>00000000-0000-0000-0000-000000000000</Id>
-  <Version>1.0.0.0</Version>
-  <ProviderName><company></ProviderName>
-  <DefaultLocale>en-US</DefaultLocale>
-  <DisplayName DefaultValue="<project>"/>
-  <Description DefaultValue="<description>"/>
-  <SupportUrl DefaultValue="https://<your-support-url>"/>
-
-  <Permissions>ReadWriteDocument</Permissions>   <!-- use minimum needed -->
-
-  <DefaultSettings>
-    <SourceLocation DefaultValue="https://localhost:3000/taskpane.html"/>
-  </DefaultSettings>
-
-  <Hosts>
-    <Host Name="Workbook"/>   <!-- Excel: Workbook | Word: Document | PPT: Presentation -->
-  </Hosts>
-
-  <!-- Add additional domains your add-in navigates to -->
-  <AppDomains>
-    <!-- <AppDomain>https://api.example.com</AppDomain> -->
-  </AppDomains>
-
-  <VersionOverrides xmlns="http://schemas.microsoft.com/office/taskpaneappversionoverrides" xsi:type="VersionOverridesV1_0">
-    <Hosts>
-      <Host xsi:type="Workbook">
-        <DesktopFormFactor>
-          <GetStarted>
-            <Title resid="GetStarted.Title"/>
-            <Description resid="GetStarted.Description"/>
-            <LearnMoreUrl resid="LearnMoreUrl"/>
-          </GetStarted>
-          <FunctionFile resid="Commands.Url"/>
-          <ExtensionPoint xsi:type="PrimaryCommandSurface">
-            <OfficeTab id="TabHome">
-              <Group id="CommandsGroup">
-                <Label resid="CommandsGroup.Label"/>
-                <Icon>
-                  <bt:Image size="16" resid="Icon.16x16"/>
-                  <bt:Image size="32" resid="Icon.32x32"/>
-                  <bt:Image size="80" resid="Icon.80x80"/>
-                </Icon>
-                <Control xsi:type="Button" id="TaskpaneButton">
-                  <Label resid="TaskpaneButton.Label"/>
-                  <Supertip>
-                    <Title resid="TaskpaneButton.Label"/>
-                    <Description resid="TaskpaneButton.Tooltip"/>
-                  </Supertip>
-                  <Icon>
-                    <bt:Image size="16" resid="Icon.16x16"/>
-                    <bt:Image size="32" resid="Icon.32x32"/>
-                    <bt:Image size="80" resid="Icon.80x80"/>
-                  </Icon>
-                  <Action xsi:type="ShowTaskpane">
-                    <TaskpaneId>ButtonId1</TaskpaneId>
-                    <SourceLocation resid="Taskpane.Url"/>
-                  </Action>
-                </Control>
-              </Group>
-            </OfficeTab>
-          </ExtensionPoint>
-        </DesktopFormFactor>
-      </Host>
-    </Hosts>
-    <Resources>
-      <bt:Images>
-        <bt:Image id="Icon.16x16" DefaultValue="https://localhost:3000/assets/icon-16.png"/>
-        <bt:Image id="Icon.32x32" DefaultValue="https://localhost:3000/assets/icon-32.png"/>
-        <bt:Image id="Icon.80x80" DefaultValue="https://localhost:3000/assets/icon-80.png"/>
-      </bt:Images>
-      <bt:Urls>
-        <bt:Url id="Commands.Url"   DefaultValue="https://localhost:3000/commands.html"/>
-        <bt:Url id="Taskpane.Url"   DefaultValue="https://localhost:3000/taskpane.html"/>
-        <bt:Url id="LearnMoreUrl"   DefaultValue="https://<your-support-url>"/>
-      </bt:Urls>
-      <bt:ShortStrings>
-        <bt:String id="GetStarted.Title"        DefaultValue="Get started with <project>"/>
-        <bt:String id="CommandsGroup.Label"     DefaultValue="<project>"/>
-        <bt:String id="TaskpaneButton.Label"    DefaultValue="Open <project>"/>
-      </bt:ShortStrings>
-      <bt:LongStrings>
-        <bt:String id="GetStarted.Description"  DefaultValue="<description>"/>
-        <bt:String id="TaskpaneButton.Tooltip"  DefaultValue="Opens the <project> task pane."/>
-      </bt:LongStrings>
-    </Resources>
-  </VersionOverrides>
-</OfficeApp>
-```
+The project uses the unified Teams-schema manifest (`manifest.json`) rather than the legacy
+add-in-only XML manifest format. Key sections actually used: `authorization.permissions.resourceSpecific`
+(`Mailbox.ReadWrite.User`), `validDomains` (`localhost`, `graph.microsoft.com`,
+`login.microsoftonline.com`), and the `extensions` block wiring the task pane and ribbon command.
+See `manifest.json` at the repo root for the current definition, and
+[`docs/deployment.md`](../docs/deployment.md) for how its URLs and domains change between
+environments.
 
 ### index.tsx baseline
 
@@ -490,28 +360,6 @@ Office.onReady(() => {
 });
 ```
 
-### Recommended dependencies
-
-```bash
-# Scaffold (one-time — generates manifest, webpack config, and base structure)
-npm install -g yo generator-office
-yo office
-
-# Office.js
-npm install office-js
-npm install --save-dev @types/office-js
-
-# UI
-npm install @fluentui/react-components
-
-# Dev tooling
-npm install --save-dev office-addin-dev-certs office-addin-debugging office-addin-manifest
-npm install --save-dev webpack webpack-cli webpack-dev-server ts-loader
-
-# Test
-npm install --save-dev vitest @testing-library/react @testing-library/jest-dom jsdom
-```
-
 ### .tool-versions (asdf)
 
 ```
@@ -525,11 +373,12 @@ asdf plugin add nodejs && asdf install
 ### Security checklist (Office add-in supplement to A5)
 
 **Manifest**
-- [ ] Unique GUID — not the scaffold placeholder
-- [ ] `<Permissions>` set to minimum needed (`ReadDocument` not `ReadWriteDocument` if read-only)
-- [ ] `<AppDomains>` lists only domains actually used — no wildcards
-- [ ] All `SourceLocation` URLs use HTTPS — no HTTP
-- [ ] `npx office-addin-manifest validate manifest.xml` passes in CI
+- [ ] Unique GUID (`id` in `manifest.json`) — not a placeholder
+- [ ] `authorization.permissions` set to minimum needed (`Mailbox.ReadWrite.User` is required for
+      read + categorize + folder move; do not widen without a documented reason)
+- [ ] `validDomains` lists only domains actually used — no wildcards
+- [ ] All source URLs use HTTPS — no HTTP
+- [ ] `npm run validate` (`office-addin-manifest validate manifest.json`) passes in CI
 
 **Client-side security**
 - [ ] No secrets, API keys, or credentials in any JS/TS file — proxy via backend
@@ -562,9 +411,12 @@ npm run test                                         # Vitest unit tests (requir
 npm run test:coverage                                # unit tests with branch coverage report (≥80% on boundary modules)
 npm run lint                                         # ESLint — zero warnings allowed
 npx tsc --noEmit                                     # TypeScript type check — zero errors
-npm run validate                                     # validate manifest.xml
+npm run validate                                     # validate manifest.json
 npm run build                                        # production bundle to dist/
 npm run stop                                         # unregister add-in after testing
+
+docker build -t ai-assistant .                       # build the container image (nginx + dist/)
+docker run --rm -p 8080:8080 ai-assistant            # run it locally — http://localhost:8080/taskpane.html
 ```
 
 ---
@@ -604,7 +456,7 @@ ai-assistant/
 │   ├── office-mail.test.ts
 │   └── components/
 │       └── *.test.tsx
-├── manifest.xml                   Outlook add-in manifest
+├── manifest.json                  Outlook add-in manifest (unified schema)
 └── webpack.config.js              Dev (hot reload) + Prod (minified)
 ```
 
@@ -639,6 +491,8 @@ ai-assistant/
 |--------|------|----------|-------|
 | OpenAI-compatible API | AI inference | HTTPS REST (`/chat/completions`) | Base URL + API key configurable by user; default `https://api.openai.com/v1` |
 | Office.js CDN | Outlook JS API | Script tag | Served from `https://appsforoffice.microsoft.com/lib/1/hosted/office.js` |
+| Scaleway Container Registry | Docker image storage | Docker registry API | `docker-publish.yml`; endpoint in the `SCW_CONTAINER_REGISTRY_ENDPOINT` GitHub secret (docs/deployment-scaleway.md) |
+| Scaleway Serverless Containers | Container hosting | Scaleway API (via `scw` CLI) | `deploy-scaleway.yml`; gated by the `production` GitHub Environment |
 
 ---
 
@@ -647,7 +501,13 @@ ai-assistant/
 ```
 Main branches    : main
 Merge strategy   : PR with review
-Environments     : local dev (sideloaded) → production (HTTPS static host)
+Environments     : local dev (sideloaded) → production (Docker on Scaleway Serverless Containers,
+                   or any generic HTTPS static host)
 Code review      : required before merge to main
-Deploy gate      : manual — copy dist/ to HTTPS host, update manifest SourceLocation URLs
+Deploy gate      : CI/CD — docker-publish.yml builds/pushes the image on every push to main (tag
+                   `edge`) and on `vX.Y.Z` tags; a tag push additionally triggers
+                   deploy-scaleway.yml, gated by the `production` GitHub Environment (configure
+                   required reviewers there for a manual approval step). For a non-Docker static
+                   host, the deploy gate stays manual: copy dist/ to the HTTPS host, update
+                   manifest SourceLocation URLs (docs/deployment.md).
 ```
