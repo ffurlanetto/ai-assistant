@@ -103,6 +103,15 @@ Test suite must pass before every commit. Commands defined in B4.
 - [ ] No known critical CVE in added dependencies
 - [ ] Versions pinned — no `latest` in production
 
+> **Accepted exception (2026-07-07):** `npm audit` reports 1 high + 11 moderate advisories, all in
+> dev-only build/debug tooling (`office-addin-debugging`/`office-addin-dev-settings` → `keytar`/
+> `uuid`; `copy-webpack-plugin` → `serialize-javascript`) — none of these ship in `dist/` or are
+> imported from `src/` (verified). Fixing them requires breaking major-version bumps to
+> `webpack-dev-server` and `copy-webpack-plugin`, out of scope for a no-behavior-change pass.
+> `quality-gate.yml` gates on `--audit-level=critical` so a genuinely critical advisory still
+> blocks CI; revisit this exception if any of the flagged packages start shipping in the
+> production bundle.
+
 **Cryptography** (if applicable)
 - [ ] Approved algorithms: SHA-256+, AES-256, RSA-4096, ECDSA P-256+
 - [ ] Cryptographic random only — never `Math.random()` for crypto
@@ -198,8 +207,13 @@ Mobile    : N/A
 Database  : N/A — settings stored in Office.context.roamingSettings
 Cache     : N/A
 Messaging : N/A
-Infra     : Static HTTPS hosting required (Office add-ins must be served over HTTPS)
-CI/CD     : GitHub Actions (.github/workflows/quality-gate.yml)
+Infra     : Static HTTPS hosting required (Office add-ins must be served over HTTPS) · Dockerized
+            (Dockerfile → nginx serving dist/) for containerized hosting on Scaleway Serverless
+            Containers, or any generic static HTTPS host (docs/deployment.md)
+CI/CD     : GitHub Actions — quality-gate.yml (tests/lint/build/audit/secret-scan on every PR),
+            docker-publish.yml (build + push image to Scaleway Container Registry on main/tag),
+            deploy-scaleway.yml (redeploy the Scaleway Serverless Container on tag), release.yml
+            (GitHub Release with the dist/ artifact on tag)
 ```
 
 ---
@@ -400,6 +414,9 @@ npx tsc --noEmit                                     # TypeScript type check —
 npm run validate                                     # validate manifest.json
 npm run build                                        # production bundle to dist/
 npm run stop                                         # unregister add-in after testing
+
+docker build -t ai-assistant .                       # build the container image (nginx + dist/)
+docker run --rm -p 8080:8080 ai-assistant            # run it locally — http://localhost:8080/taskpane.html
 ```
 
 ---
@@ -474,6 +491,8 @@ ai-assistant/
 |--------|------|----------|-------|
 | OpenAI-compatible API | AI inference | HTTPS REST (`/chat/completions`) | Base URL + API key configurable by user; default `https://api.openai.com/v1` |
 | Office.js CDN | Outlook JS API | Script tag | Served from `https://appsforoffice.microsoft.com/lib/1/hosted/office.js` |
+| Scaleway Container Registry | Docker image storage | Docker registry API | `docker-publish.yml`; endpoint in the `SCW_CONTAINER_REGISTRY_ENDPOINT` GitHub secret (docs/deployment-scaleway.md) |
+| Scaleway Serverless Containers | Container hosting | Scaleway API (via `scw` CLI) | `deploy-scaleway.yml`; gated by the `production` GitHub Environment |
 
 ---
 
@@ -482,7 +501,13 @@ ai-assistant/
 ```
 Main branches    : main
 Merge strategy   : PR with review
-Environments     : local dev (sideloaded) → production (HTTPS static host)
+Environments     : local dev (sideloaded) → production (Docker on Scaleway Serverless Containers,
+                   or any generic HTTPS static host)
 Code review      : required before merge to main
-Deploy gate      : manual — copy dist/ to HTTPS host, update manifest SourceLocation URLs
+Deploy gate      : CI/CD — docker-publish.yml builds/pushes the image on every push to main (tag
+                   `edge`) and on `vX.Y.Z` tags; a tag push additionally triggers
+                   deploy-scaleway.yml, gated by the `production` GitHub Environment (configure
+                   required reviewers there for a manual approval step). For a non-Docker static
+                   host, the deploy gate stays manual: copy dist/ to the HTTPS host, update
+                   manifest SourceLocation URLs (docs/deployment.md).
 ```
