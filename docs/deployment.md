@@ -233,6 +233,15 @@ then reload and read the `[ai-assistant:adapter]` / `[ai-assistant:auth:*]` line
 
 ---
 
+## Docker / Scaleway deployment
+
+For the containerized path (Docker image built from the repo's `Dockerfile`,
+pushed to Scaleway Container Registry, and deployed to Scaleway Serverless
+Containers via GitHub Actions), see
+[`docs/deployment-scaleway.md`](deployment-scaleway.md). It's an alternative
+to the generic static-hosting steps above, not a replacement for Steps 3–5
+(manifest/Entra repointing and validation still apply).
+
 ## References
 
 - [ADR-001 — NAA + Graph replaces EWS/callback tokens](adr/ADR-001-naa-graph-replaces-ews-callback-tokens.md)

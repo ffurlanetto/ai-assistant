@@ -1,0 +1,49 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Package & publish GitHub Release
+    runs-on: ubuntu-latest
+
+    # Only this job needs write access, and only to create the release.
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm run test
+
+      - name: Build
+        run: npm run build
+
+      - name: Package dist/
+        run: tar -czf "ai-assistant-dist-${GITHUB_REF_NAME}.tar.gz" -C dist .
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ai-assistant-dist-*.tar.gz
+          generate_release_notes: true
+          body: |
+            Static bundle (`dist/`) for this tag. Docker image published to
+            Scaleway Container Registry as `ai-assistant:${{ github.ref_name }}`
+            by the Docker Publish workflow. See docs/deployment.md and
+            docs/deployment-scaleway.md for hosting instructions.

@@ -1,0 +1,53 @@
+name: Deploy to Scaleway
+
+on:
+  # Called by docker-publish.yml right after a tagged image is pushed.
+  workflow_call:
+    inputs:
+      image_tag:
+        required: true
+        type: string
+  # Manual re-deploy of an already-published tag (e.g. to retry a failed
+  # rollout) without rebuilding the image.
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: 'Image tag already present in the registry (e.g. v1.2.3)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Update Scaleway Serverless Container
+    runs-on: ubuntu-latest
+    # Configure this environment in Settings > Environments with required
+    # reviewers if you want a manual approval gate before production rollout.
+    environment: production
+
+    steps:
+      - name: Install Scaleway CLI
+        uses: scaleway/action-scw@v0
+        with:
+          version: v2.34.0
+          save-config: true
+        env:
+          SCW_ACCESS_KEY: ${{ secrets.SCW_ACCESS_KEY }}
+          SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
+          SCW_DEFAULT_PROJECT_ID: ${{ secrets.SCW_DEFAULT_PROJECT_ID }}
+          SCW_DEFAULT_REGION: ${{ secrets.SCW_DEFAULT_REGION }}
+
+      - name: Point the container at the new image and redeploy
+        env:
+          SCW_CONTAINER_ID: ${{ secrets.SCW_CONTAINER_ID }}
+          IMAGE: ${{ secrets.SCW_CONTAINER_REGISTRY_ENDPOINT }}/ai-assistant:${{ inputs.image_tag }}
+        # NOTE: verify these two `scw container container` subcommands
+        # (update / deploy) against `scw container container --help` for the
+        # CLI version pinned above before the first real run — Scaleway's
+        # CLI surface for Serverless Containers has changed across
+        # versions and this was authored without live access to it.
+        run: |
+          scw container container update "$SCW_CONTAINER_ID" registry-image="$IMAGE"
+          scw container container deploy "$SCW_CONTAINER_ID"
