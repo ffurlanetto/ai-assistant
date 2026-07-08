@@ -1,16 +1,23 @@
 import React from "react";
 import { Tooltip, makeStyles, shorthands, tokens } from "@fluentui/react-components";
-import {
-  TextBulletListSquare24Regular,
-  MailEdit24Regular,
-  Folder24Regular,
-  Tag24Regular,
-} from "@fluentui/react-icons";
+import { TextBulletListSquare24Regular, MailEdit24Regular } from "@fluentui/react-icons";
+import { FolderSuggestButton } from "./FolderSuggestButton";
+import { TagSuggestButton } from "./TagSuggestButton";
+import type { FolderSuggestion, TagSuggestion } from "../suggestions";
+import type { MailFolder, MasterCategory } from "../mailbox-adapter";
+
 interface QuickActionsProps {
   /** Whether an email is currently open — drives enablement and the tooltip. */
   hasEmail: boolean;
   onAction: (prompt: string) => void;
   disabled: boolean;
+  /** Folder move / tag apply need Graph (same requirement as every other
+   * folder/label write in this app) — disables those two buttons when false. */
+  graphConnected: boolean;
+  onSuggestFolder: () => Promise<{ suggestions: FolderSuggestion[]; existing: MailFolder[] }>;
+  onMoveToFolder: (folderName: string) => void;
+  onSuggestTags: () => Promise<{ suggestions: TagSuggestion[]; existing: MasterCategory[] }>;
+  onApplyTags: (tagNames: string[]) => Promise<void>;
 }
 
 const ACTIONS = [
@@ -23,16 +30,6 @@ const ACTIONS = [
     label: "Draft Reply",
     prompt: "Please draft a professional reply to this email.",
     Icon: MailEdit24Regular,
-  },
-  {
-    label: "Suggest Folder",
-    prompt: "Based on this email, which folder should it be filed in and why?",
-    Icon: Folder24Regular,
-  },
-  {
-    label: "Suggest Tags",
-    prompt: "What categories or tags would be appropriate for this email?",
-    Icon: Tag24Regular,
   },
 ] as const;
 
@@ -79,9 +76,24 @@ const useStyles = makeStyles({
   },
 });
 
-export function QuickActions({ hasEmail, onAction, disabled }: QuickActionsProps) {
+export function QuickActions({
+  hasEmail,
+  onAction,
+  disabled,
+  graphConnected,
+  onSuggestFolder,
+  onMoveToFolder,
+  onSuggestTags,
+  onApplyTags,
+}: QuickActionsProps) {
   const styles = useStyles();
   const isDisabled = disabled || !hasEmail;
+  const suggestDisabled = isDisabled || !graphConnected;
+  const suggestDisabledReason = !hasEmail
+    ? "Open an email first"
+    : !graphConnected
+      ? "Connect your account first"
+      : undefined;
 
   return (
     <div className={styles.grid}>
@@ -102,6 +114,24 @@ export function QuickActions({ hasEmail, onAction, disabled }: QuickActionsProps
           </button>
         </Tooltip>
       ))}
+      <FolderSuggestButton
+        disabled={suggestDisabled}
+        disabledReason={suggestDisabledReason}
+        className={styles.card}
+        iconClassName={styles.icon}
+        labelClassName={styles.label}
+        onSuggest={onSuggestFolder}
+        onSelect={onMoveToFolder}
+      />
+      <TagSuggestButton
+        disabled={suggestDisabled}
+        disabledReason={suggestDisabledReason}
+        className={styles.card}
+        iconClassName={styles.icon}
+        labelClassName={styles.label}
+        onSuggest={onSuggestTags}
+        onApply={onApplyTags}
+      />
     </div>
   );
 }

@@ -19,6 +19,7 @@ export default defineConfig({
         'src/taskpane/insights.ts',
         'src/taskpane/tasks.ts',
         'src/taskpane/data-classification.ts',
+        'src/taskpane/suggestions.ts',
       ],
       thresholds: { branches: 80 },
     },

@@ -78,8 +78,21 @@ import {
 } from "../data-classification";
 import { DEFAULT_APP_NAME } from "../config";
 import { debugLog } from "../debug";
+import {
+  suggestFolders,
+  suggestTags,
+  ensureFolderId,
+  ensureTagsExist,
+  type FolderSuggestion,
+  type TagSuggestion,
+} from "../suggestions";
 import type { EmailContext } from "../office-mail";
-import type { MailboxAdapter, ReconnectIntent } from "../mailbox-adapter";
+import type {
+  MailboxAdapter,
+  ReconnectIntent,
+  MailFolder,
+  MasterCategory,
+} from "../mailbox-adapter";
 import type { Message } from "../ai-client";
 import type { StyleProfile } from "../settings";
 import type { OrgPolicy } from "../policy";
@@ -118,6 +131,10 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   } | null>(null);
   const [connectError, setConnectError] = useState<string | null>(null);
   const [blockedMessage, setBlockedMessage] = useState<string | null>(null);
+  const [quickActionFeedback, setQuickActionFeedback] = useState<{
+    intent: "success" | "error";
+    text: string;
+  } | null>(null);
   const [needsConsent, setNeedsConsent] = useState(false);
   const [consentScopes, setConsentScopes] = useState<string[]>([]);
   const [elevating, setElevating] = useState(false);
@@ -154,6 +171,112 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
     }
     analyzeEmail();
   };
+
+  // Folder/tag move+apply are Graph-only, same as every other write in this
+  // app that touches folders or the master category list (move_email,
+  // apply_label, create_folder, create_label all already require Graph).
+  const graphConnected = adapter?.type === "graph";
+
+  async function handleSuggestFolder(): Promise<{
+    suggestions: FolderSuggestion[];
+    existing: MailFolder[];
+  }> {
+    if (!adapter || !emailContext) {
+      return { suggestions: [], existing: [] };
+    }
+    const settings = resolveSettings(policy);
+    const existing = await adapter.listFolders();
+    try {
+      const suggestions = await suggestFolders(
+        emailContext,
+        existing.map((f) => f.displayName),
+        settings,
+        adapter,
+        policy
+      );
+      return { suggestions, existing };
+    } catch (error) {
+      setQuickActionFeedback({
+        intent: "error",
+        text:
+          error instanceof BlockedByClassificationError
+            ? classificationBlockMessage(error)
+            : "Couldn't get folder suggestions.",
+      });
+      return { suggestions: [], existing };
+    }
+  }
+
+  async function handleMoveToFolder(folderName: string): Promise<void> {
+    if (!adapter || !emailContext?.id) {
+      setQuickActionFeedback({
+        intent: "error",
+        text: "Couldn't move the email. Please try again.",
+      });
+      return;
+    }
+    setQuickActionFeedback(null);
+    try {
+      const existing = await adapter.listFolders();
+      const folderId = await ensureFolderId(adapter, folderName, existing);
+      await adapter.moveEmail(emailContext.id, folderId);
+      setQuickActionFeedback({ intent: "success", text: `Moved to "${folderName}".` });
+    } catch {
+      setQuickActionFeedback({
+        intent: "error",
+        text: "Couldn't move the email. Please try again.",
+      });
+    }
+  }
+
+  async function handleSuggestTags(): Promise<{
+    suggestions: TagSuggestion[];
+    existing: MasterCategory[];
+  }> {
+    if (!adapter || !emailContext) {
+      return { suggestions: [], existing: [] };
+    }
+    const settings = resolveSettings(policy);
+    const existing = await adapter.listLabels();
+    try {
+      const suggestions = await suggestTags(
+        emailContext,
+        existing.map((t) => t.displayName),
+        settings,
+        adapter,
+        policy
+      );
+      return { suggestions, existing };
+    } catch (error) {
+      setQuickActionFeedback({
+        intent: "error",
+        text:
+          error instanceof BlockedByClassificationError
+            ? classificationBlockMessage(error)
+            : "Couldn't get tag suggestions.",
+      });
+      return { suggestions: [], existing };
+    }
+  }
+
+  async function handleApplyTags(tagNames: string[]): Promise<void> {
+    if (!adapter || !emailContext?.id || tagNames.length === 0) {
+      setQuickActionFeedback({ intent: "error", text: "Couldn't apply tags. Please try again." });
+      return;
+    }
+    setQuickActionFeedback(null);
+    try {
+      const existing = await adapter.listLabels();
+      await ensureTagsExist(adapter, tagNames, existing);
+      await adapter.applyLabel(emailContext.id, tagNames);
+      setQuickActionFeedback({
+        intent: "success",
+        text: `Applied ${tagNames.length} tag${tagNames.length === 1 ? "" : "s"}.`,
+      });
+    } catch {
+      setQuickActionFeedback({ intent: "error", text: "Couldn't apply tags. Please try again." });
+    }
+  }
 
   const [showTasks, setShowTasks] = useState(false);
   const [tasks, setTasks] = useState<FollowUpTask[]>([]);
@@ -779,6 +902,17 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
         </div>
       )}
 
+      {/* Quick-action feedback: folder move / tag apply from QuickActions, kept
+          out of the chat transcript per design (a lightweight toast, not a
+          conversation turn) */}
+      {quickActionFeedback && (
+        <div style={{ padding: "8px 12px", flexShrink: 0 }}>
+          <MessageBar intent={quickActionFeedback.intent}>
+            <MessageBarBody>{quickActionFeedback.text}</MessageBarBody>
+          </MessageBar>
+        </div>
+      )}
+
       {/* Re-consent banner: a tool needed an elevated Graph scope not yet granted */}
       {needsConsent && (
         <div style={{ padding: "8px 12px", flexShrink: 0 }}>
@@ -847,6 +981,11 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
           hasEmail={hasItem}
           onAction={(prompt) => void handleSend(prompt)}
           disabled={isLoading || !adapter}
+          graphConnected={graphConnected}
+          onSuggestFolder={handleSuggestFolder}
+          onMoveToFolder={(folderName) => void handleMoveToFolder(folderName)}
+          onSuggestTags={handleSuggestTags}
+          onApplyTags={handleApplyTags}
         />
         <div style={{ display: "flex", gap: 8 }}>
           <textarea

@@ -67,6 +67,20 @@ vi.mock("../../src/taskpane/ai-client", async () => {
 
 vi.mock("../../src/taskpane/insights", () => ({ classifyEmail: vi.fn() }));
 
+// Keep the real ensureFolderId/ensureTagsExist (pure orchestration, worth
+// exercising end-to-end) but stub the two AI-calling functions.
+vi.mock("../../src/taskpane/suggestions", async () => {
+  const actual =
+    await vi.importActual<typeof import("../../src/taskpane/suggestions")>(
+      "../../src/taskpane/suggestions"
+    );
+  return {
+    ...actual,
+    suggestFolders: vi.fn(),
+    suggestTags: vi.fn(),
+  };
+});
+
 vi.mock("../../src/taskpane/settings", () => {
   const loadSettings = vi.fn().mockReturnValue({
     baseUrl: "https://api.openai.com/v1",
@@ -126,6 +140,8 @@ import {
 import { loadDashboard } from "../../src/taskpane/dashboard";
 import { sendChat } from "../../src/taskpane/ai-client";
 import { classifyEmail } from "../../src/taskpane/insights";
+import { suggestFolders, suggestTags } from "../../src/taskpane/suggestions";
+import { BlockedByClassificationError } from "../../src/taskpane/data-classification";
 
 function wrap(ui: React.ReactElement) {
   return render(<FluentProvider theme={bnpLightTheme}>{ui}</FluentProvider>);
@@ -815,5 +831,116 @@ describe("ChatPanel quick actions gating", () => {
     wrap(<ChatPanel onSettings={onSettings} />);
     fireEvent.click(await screen.findByRole("button", { name: /analyze this email/i }));
     expect(onSettings).toHaveBeenCalled();
+  });
+});
+
+describe("ChatPanel folder/tag suggestions", () => {
+  const FOLDERS = [
+    { id: "f1", displayName: "Finance" },
+    { id: "f2", displayName: "Personal" },
+  ];
+  const TAGS = [{ id: "c1", displayName: "Urgent", color: "preset0" }];
+
+  function makeAdapter(overrides: Record<string, unknown> = {}) {
+    return {
+      type: "graph",
+      listFolders: vi.fn().mockResolvedValue(FOLDERS),
+      createFolder: vi.fn().mockResolvedValue({ id: "f3", displayName: "Archive" }),
+      moveEmail: vi.fn().mockResolvedValue(undefined),
+      listLabels: vi.fn().mockResolvedValue(TAGS),
+      createLabel: vi.fn().mockResolvedValue({ id: "c2", displayName: "New Tag", color: "preset1" }),
+      applyLabel: vi.fn().mockResolvedValue(undefined),
+      getSensitivityLabel: vi.fn().mockResolvedValue(null),
+      ...overrides,
+    };
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(hasActiveMailItem).mockReturnValue(true);
+    vi.mocked(getEmailContext).mockResolvedValue({
+      subject: "Invoice",
+      from: "billing@x.com",
+      body: "Pay soon.",
+      id: "msg1",
+    });
+    vi.mocked(loadSettings).mockReturnValue({
+      baseUrl: "https://api.openai.com/v1",
+      apiKey: "sk-test",
+      model: "gpt-4o-mini",
+      graphClientId: "",
+      autoAnalyze: false,
+      purviewFilterEnabled: false,
+    });
+    vi.mocked(loadStyleProfile).mockReturnValue(null);
+  });
+
+  it("ChatPanel_SuggestFolderExistingName_MovesWithoutCreating", async () => {
+    const adapter = makeAdapter();
+    vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+    vi.mocked(suggestFolders).mockResolvedValue([{ name: "Finance", reason: "invoice" }]);
+
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: /suggest folder/i }));
+    fireEvent.click(await screen.findByText("Finance"));
+
+    await waitFor(() => expect(adapter.moveEmail).toHaveBeenCalledWith("msg1", "f1"));
+    expect(adapter.createFolder).not.toHaveBeenCalled();
+    expect(await screen.findByText(/moved to "finance"/i)).not.toBeNull();
+  });
+
+  it("ChatPanel_SuggestFolderNewName_CreatesThenMoves", async () => {
+    const adapter = makeAdapter();
+    vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+    vi.mocked(suggestFolders).mockResolvedValue([{ name: "Archive", reason: "old" }]);
+
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: /suggest folder/i }));
+    fireEvent.click(await screen.findByText("Archive"));
+
+    await waitFor(() => expect(adapter.createFolder).toHaveBeenCalledWith("Archive"));
+    expect(adapter.moveEmail).toHaveBeenCalledWith("msg1", "f3");
+  });
+
+  it("ChatPanel_SuggestTagsMixedSelection_CreatesMissingThenAppliesAll", async () => {
+    const adapter = makeAdapter();
+    vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+    vi.mocked(suggestTags).mockResolvedValue([{ name: "New Tag", reason: "new" }]);
+
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: /suggest tags/i }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: /new tag/i }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /urgent/i }));
+    fireEvent.click(screen.getByRole("button", { name: /apply \(2\)/i }));
+
+    await waitFor(() => expect(adapter.createLabel).toHaveBeenCalledWith("New Tag"));
+    expect(adapter.createLabel).not.toHaveBeenCalledWith("Urgent");
+    expect(adapter.applyLabel).toHaveBeenCalledWith(
+      "msg1",
+      expect.arrayContaining(["New Tag", "Urgent"])
+    );
+    expect(await screen.findByText(/applied 2 tags/i)).not.toBeNull();
+  });
+
+  it("ChatPanel_SuggestFolderBlockedByClassification_ShowsGenericMessage", async () => {
+    const adapter = makeAdapter();
+    vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+    vi.mocked(suggestFolders).mockRejectedValue(
+      new BlockedByClassificationError("label", "Secret")
+    );
+
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: /suggest folder/i }));
+
+    expect(await screen.findByText(/classified/i)).not.toBeNull();
+  });
+
+  it("ChatPanel_WhenNotGraphConnected_SuggestFolderButtonDisabled", async () => {
+    vi.mocked(detectAdapter).mockResolvedValue({ type: "officejs" } as never);
+
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /suggest folder/i })).toBeDisabled()
+    );
   });
 });
