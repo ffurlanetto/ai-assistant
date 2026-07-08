@@ -138,7 +138,7 @@ import {
   getConsentScopes,
 } from "../../src/taskpane/mailbox-adapter";
 import { loadDashboard } from "../../src/taskpane/dashboard";
-import { sendChat } from "../../src/taskpane/ai-client";
+import { AiError, sendChat } from "../../src/taskpane/ai-client";
 import { classifyEmail } from "../../src/taskpane/insights";
 import { suggestFolders, suggestTags } from "../../src/taskpane/suggestions";
 import { BlockedByClassificationError } from "../../src/taskpane/data-classification";
@@ -992,6 +992,86 @@ describe("ChatPanel folder/tag suggestions", () => {
 
       expect(await screen.findByText(/couldn't get folder suggestions/i)).not.toBeNull();
       expect(screen.queryByText(/thinking/i)).toBeNull();
+    });
+  });
+
+  // Regression: the generic toast used to discard the real error, making it
+  // impossible to tell a Graph API failure apart from an AI parsing failure
+  // without devtools access. The toast must now include the original
+  // error.message so the failure is self-diagnosing.
+  describe("quick action toasts surface the real error detail", () => {
+    it("ChatPanel_SuggestTagsGraphApiErrorRejects_ToastIncludesStatusDetail", async () => {
+      const adapter = makeAdapter({
+        listLabels: vi.fn().mockRejectedValue(new Error("Graph API error: Forbidden")),
+      });
+      vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+      vi.mocked(isGraphConsentError).mockReturnValue(false);
+
+      wrap(<ChatPanel onSettings={vi.fn()} />);
+      fireEvent.click(await screen.findByRole("button", { name: /suggest tags/i }));
+
+      expect(
+        await screen.findByText(/couldn't get tag suggestions: graph api error: forbidden/i)
+      ).not.toBeNull();
+    });
+
+    it("ChatPanel_SuggestTagsJsonParseFailureRejects_ToastIncludesDetail", async () => {
+      const adapter = makeAdapter();
+      vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+      vi.mocked(suggestTags).mockRejectedValue(new Error("Could not suggest a tag."));
+
+      wrap(<ChatPanel onSettings={vi.fn()} />);
+      fireEvent.click(await screen.findByRole("button", { name: /suggest tags/i }));
+
+      expect(
+        await screen.findByText(/couldn't get tag suggestions: could not suggest a tag\./i)
+      ).not.toBeNull();
+    });
+
+    it("ChatPanel_SuggestFolderAiErrorRejects_ToastIncludesDetail", async () => {
+      const adapter = makeAdapter();
+      vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+      vi.mocked(suggestFolders).mockRejectedValue(new AiError("Invalid API key", 401));
+
+      wrap(<ChatPanel onSettings={vi.fn()} />);
+      fireEvent.click(await screen.findByRole("button", { name: /suggest folder/i }));
+
+      expect(
+        await screen.findByText(/couldn't get folder suggestions: invalid api key/i)
+      ).not.toBeNull();
+    });
+
+    it("ChatPanel_MoveToFolderRejects_ToastIncludesDetail", async () => {
+      const adapter = makeAdapter({
+        moveEmail: vi.fn().mockRejectedValue(new Error("Graph API error: Not Found")),
+      });
+      vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+      vi.mocked(suggestFolders).mockResolvedValue([{ name: "Finance", reason: "invoice" }]);
+
+      wrap(<ChatPanel onSettings={vi.fn()} />);
+      fireEvent.click(await screen.findByRole("button", { name: /suggest folder/i }));
+      fireEvent.click(await screen.findByText("Finance"));
+
+      expect(
+        await screen.findByText(/couldn't move the email: graph api error: not found/i)
+      ).not.toBeNull();
+    });
+
+    it("ChatPanel_ApplyTagsRejects_ToastIncludesDetail", async () => {
+      const adapter = makeAdapter({
+        applyLabel: vi.fn().mockRejectedValue(new Error("Graph API error: Bad Request")),
+      });
+      vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+      vi.mocked(suggestTags).mockResolvedValue([{ name: "Urgent", reason: "billing" }]);
+
+      wrap(<ChatPanel onSettings={vi.fn()} />);
+      fireEvent.click(await screen.findByRole("button", { name: /suggest tags/i }));
+      fireEvent.click(await screen.findByRole("checkbox", { name: /urgent/i }));
+      fireEvent.click(screen.getByRole("button", { name: /apply \(1\)/i }));
+
+      expect(
+        await screen.findByText(/couldn't apply tags: graph api error: bad request/i)
+      ).not.toBeNull();
     });
   });
 });

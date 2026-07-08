@@ -205,13 +205,14 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
       if (isGraphConsentError(error)) {
         setNeedsConsent(true);
         setConsentScopes(getConsentScopes(error));
+      } else if (error instanceof BlockedByClassificationError) {
+        setQuickActionFeedback({ intent: "error", text: classificationBlockMessage(error) });
       } else {
+        debugLog("quick-action:suggest-folder-failed", { error: String(error) });
+        const detail = error instanceof Error ? error.message : undefined;
         setQuickActionFeedback({
           intent: "error",
-          text:
-            error instanceof BlockedByClassificationError
-              ? classificationBlockMessage(error)
-              : "Couldn't get folder suggestions.",
+          text: detail ? `Couldn't get folder suggestions: ${detail}` : "Couldn't get folder suggestions.",
         });
       }
       return { suggestions: [], existing: [] };
@@ -232,10 +233,12 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
       const folderId = await ensureFolderId(adapter, folderName, existing);
       await adapter.moveEmail(emailContext.id, folderId);
       setQuickActionFeedback({ intent: "success", text: `Moved to "${folderName}".` });
-    } catch {
+    } catch (error) {
+      debugLog("quick-action:move-to-folder-failed", { error: String(error) });
+      const detail = error instanceof Error ? error.message : undefined;
       setQuickActionFeedback({
         intent: "error",
-        text: "Couldn't move the email. Please try again.",
+        text: detail ? `Couldn't move the email: ${detail}` : "Couldn't move the email. Please try again.",
       });
     }
   }
@@ -268,13 +271,14 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
       if (isGraphConsentError(error)) {
         setNeedsConsent(true);
         setConsentScopes(getConsentScopes(error));
+      } else if (error instanceof BlockedByClassificationError) {
+        setQuickActionFeedback({ intent: "error", text: classificationBlockMessage(error) });
       } else {
+        debugLog("quick-action:suggest-tags-failed", { error: String(error) });
+        const detail = error instanceof Error ? error.message : undefined;
         setQuickActionFeedback({
           intent: "error",
-          text:
-            error instanceof BlockedByClassificationError
-              ? classificationBlockMessage(error)
-              : "Couldn't get tag suggestions.",
+          text: detail ? `Couldn't get tag suggestions: ${detail}` : "Couldn't get tag suggestions.",
         });
       }
       return { suggestions: [], existing: [] };
@@ -295,8 +299,13 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
         intent: "success",
         text: `Applied ${tagNames.length} tag${tagNames.length === 1 ? "" : "s"}.`,
       });
-    } catch {
-      setQuickActionFeedback({ intent: "error", text: "Couldn't apply tags. Please try again." });
+    } catch (error) {
+      debugLog("quick-action:apply-tags-failed", { error: String(error) });
+      const detail = error instanceof Error ? error.message : undefined;
+      setQuickActionFeedback({
+        intent: "error",
+        text: detail ? `Couldn't apply tags: ${detail}` : "Couldn't apply tags. Please try again.",
+      });
     }
   }
 
