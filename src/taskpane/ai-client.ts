@@ -86,6 +86,10 @@ export class AiError extends Error {
     errorCode?: string
   ) {
     super(message);
+    // Restores the prototype chain lost when TS downlevels classes extending
+    // built-in Error to `target: "es5"` (production ts-loader build) —
+    // without this, `instanceof AiError` silently returns false in dist/.
+    Object.setPrototypeOf(this, AiError.prototype);
     this.name = "AiError";
     this.errorCode = errorCode;
   }

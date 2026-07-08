@@ -81,6 +81,12 @@ export class GraphConsentRequiredError extends Error {
   readonly scopes: string[];
   constructor(message: string, scopes: string[], options?: { cause?: unknown }) {
     super(message);
+    // Restores the prototype chain lost when TS downlevels classes extending
+    // built-in Error to the tsconfig `target: "es5"` used by the production
+    // (ts-loader) build — without this, `instanceof GraphConsentRequiredError`
+    // silently returns false in dist/, even though it passes under Vitest
+    // (which doesn't downlevel to ES5). See TS handbook "Extending built-ins".
+    Object.setPrototypeOf(this, GraphConsentRequiredError.prototype);
     this.name = "GraphConsentRequiredError";
     this.scopes = scopes;
     this.cause = options?.cause;

@@ -47,6 +47,11 @@ export class BlockedByClassificationError extends Error {
         ? "This email's sensitivity label does not allow AI processing."
         : "This email's content matched a sensitive-data pattern and cannot be sent to the AI assistant."
     );
+    // Restores the prototype chain lost when TS downlevels classes extending
+    // built-in Error to `target: "es5"` (production ts-loader build) —
+    // without this, `instanceof BlockedByClassificationError` silently
+    // returns false in dist/.
+    Object.setPrototypeOf(this, BlockedByClassificationError.prototype);
     this.name = "BlockedByClassificationError";
   }
 }
