@@ -10,6 +10,7 @@ vi.mock("../../src/taskpane/office-mail", () => ({
   hasActiveMailItem: vi.fn(() => false),
   isComposeMode: vi.fn(() => false),
   insertReplyBody: vi.fn().mockResolvedValue(undefined),
+  getComposeBodyHtml: vi.fn().mockResolvedValue(""),
   addItemChangedHandler: vi.fn(),
   removeItemChangedHandler: vi.fn(),
 }));
@@ -126,6 +127,7 @@ import {
   hasActiveMailItem,
   isComposeMode,
   insertReplyBody,
+  getComposeBodyHtml,
   addItemChangedHandler,
   removeItemChangedHandler,
 } from "../../src/taskpane/office-mail";
@@ -920,6 +922,7 @@ describe("ChatPanel insert into draft (compose mode)", () => {
       autoAnalyze: true,
     });
     vi.mocked(insertReplyBody).mockResolvedValue(undefined);
+    vi.mocked(getComposeBodyHtml).mockResolvedValue("");
   });
 
   async function sendMessageAndGetInsertButton() {
@@ -940,8 +943,23 @@ describe("ChatPanel insert into draft (compose mode)", () => {
     fireEvent.click(insertButton);
 
     // No confirmation dialog: clicking the button IS the user's confirmation.
-    await waitFor(() => expect(insertReplyBody).toHaveBeenCalledWith("Here is your answer."));
+    // No signature was captured (getComposeBodyHtml resolves "" in this
+    // test), so the second argument is the default empty tail.
+    await waitFor(() => expect(insertReplyBody).toHaveBeenCalledWith("Here is your answer.", ""));
     expect(await screen.findByText("Draft updated.")).not.toBeNull();
+  });
+
+  it("ChatPanel_InsertIntoEmail_WithCapturedSignature_AppendsItAsTheSecondArgument", async () => {
+    vi.mocked(getComposeBodyHtml).mockResolvedValue('<div id="Signature">Best, Alex</div>');
+    const insertButton = await sendMessageAndGetInsertButton();
+    fireEvent.click(insertButton);
+
+    await waitFor(() =>
+      expect(insertReplyBody).toHaveBeenCalledWith(
+        "Here is your answer.",
+        '<div id="Signature">Best, Alex</div>'
+      )
+    );
   });
 
   it("ChatPanel_InsertIntoEmail_WithFencedCodeBlockReply_InsertsOnlyBlockContent", async () => {
@@ -959,7 +977,10 @@ describe("ChatPanel insert into draft (compose mode)", () => {
     fireEvent.click(await screen.findByRole("button", { name: /insert into email/i }));
 
     await waitFor(() =>
-      expect(insertReplyBody).toHaveBeenCalledWith("Hi Sam,\n\nThanks for the update.\n\nBest,\nAlex")
+      expect(insertReplyBody).toHaveBeenCalledWith(
+        "Hi Sam,\n\nThanks for the update.\n\nBest,\nAlex",
+        ""
+      )
     );
   });
 

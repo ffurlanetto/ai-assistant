@@ -614,20 +614,22 @@ ${dosAndDonts}
  * revised-draft output can be inserted into the compose body as-is (see the
  * "Insert into email" action in ChatPanel/ChatMessage): the model is told to
  * isolate the insertable email text in a single fenced code block and to
- * preserve the draft's existing sign-off, since the client has no reliable
- * way to tell signature from body text on its own.
+ * leave the signature out entirely — the app appends the user's real
+ * signature (captured via `getComposeBodyHtml`, with its original
+ * formatting) after whatever text is inserted, so a model-authored
+ * sign-off would just end up duplicated underneath it.
  */
 function renderComposeModeBlock(): string {
   return `\n\n[COMPOSE MODE]
 The [CURRENT EMAIL] block above is the user's in-progress DRAFT, not a received
 message — help them write, proofread, and improve it through this chat.
 Whenever you give a complete revised version of the draft that the user might
-want to insert as-is, put ONLY that email text (greeting through sign-off)
-inside a single fenced code block (triple backticks, no language tag) with
-nothing else inside it. Preserve the draft's existing signature/sign-off
-exactly as it already appears — do not remove, invent, or alter it. Any
-explanation of what you changed or why goes OUTSIDE the code block, never
-inside it.
+want to insert as-is, put ONLY the message body — greeting through the
+closing line (e.g. "Best," or "Thanks,") — inside a single fenced code block
+(triple backticks, no language tag) with nothing else inside it. Do NOT
+include a name, title, or signature block after the closing line — the app
+appends the user's actual signature automatically. Any explanation of what
+you changed or why goes OUTSIDE the code block, never inside it.
 [/COMPOSE MODE]`;
 }
 

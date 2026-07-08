@@ -172,7 +172,7 @@ describe("buildSystemPrompt", () => {
     const prompt = await buildSystemPrompt(makeMockAdapter(), null, SETTINGS, {}, null, true);
     expect(prompt).toContain("[COMPOSE MODE]");
     expect(prompt).toMatch(/fenced code block/i);
-    expect(prompt).toMatch(/preserve the draft's existing signature/i);
+    expect(prompt).toMatch(/app\s+appends the user's actual signature automatically/i);
   });
 
   it("BuildSystemPrompt_ComposeModeFalseOrOmitted_OmitsComposeModeBlock", async () => {

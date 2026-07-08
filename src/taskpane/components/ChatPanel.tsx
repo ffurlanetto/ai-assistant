@@ -57,6 +57,7 @@ import {
   hasActiveMailItem,
   isComposeMode,
   insertReplyBody,
+  getComposeBodyHtml,
   addItemChangedHandler,
   removeItemChangedHandler,
 } from "../office-mail";
@@ -321,7 +322,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   async function handleInsertIntoDraft(markdown: string): Promise<void> {
     setQuickActionFeedback(null);
     try {
-      await insertReplyBody(extractEmailBodyForInsert(markdown));
+      await insertReplyBody(extractEmailBodyForInsert(markdown), composeBaselineHtmlRef.current);
       setQuickActionFeedback({ intent: "success", text: "Draft updated." });
     } catch (error) {
       debugLog("quick-action:insert-into-draft-failed", { error: String(error) });
@@ -358,9 +359,23 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
     setTasks(loadTasks());
   };
 
+  // Snapshot of whatever Outlook auto-populated in the compose body (chiefly
+  // the signature) taken the first moment each compose item is seen — before
+  // any AI-driven insert has a chance to touch it — so handleInsertIntoDraft
+  // can re-append it instead of wiping it out. Best-effort: see
+  // getComposeBodyHtml/insertReplyBody in office-mail.ts.
+  const composeBaselineHtmlRef = useRef<string>("");
+
   useEffect(() => {
     setHasItem(hasActiveMailItem());
-    setComposeMode(isComposeMode());
+    const compose = isComposeMode();
+    setComposeMode(compose);
+    composeBaselineHtmlRef.current = "";
+    if (compose) {
+      void getComposeBodyHtml().then((html) => {
+        composeBaselineHtmlRef.current = html;
+      });
+    }
     void Promise.all([detectAdapter(resolveSettings(policy)), getEmailContext()]).then(
       ([det, ctx]) => {
         setAdapter(det);
@@ -375,7 +390,14 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
       // Item presence is what gates the quick actions — read it synchronously so
       // a flaky/slow body read never leaves the actions stuck disabled.
       setHasItem(hasActiveMailItem());
-      setComposeMode(isComposeMode());
+      const composeNow = isComposeMode();
+      setComposeMode(composeNow);
+      composeBaselineHtmlRef.current = "";
+      if (composeNow) {
+        void getComposeBodyHtml().then((html) => {
+          composeBaselineHtmlRef.current = html;
+        });
+      }
       void getEmailContext().then((ctx) => setEmailContext(ctx));
     };
     addItemChangedHandler(refreshContext);

@@ -95,13 +95,42 @@ export async function readCurrentEmail(): Promise<EmailContext> {
   return { subject, body, from, id };
 }
 
-export async function insertReplyBody(text: string): Promise<void> {
+/**
+ * Best-effort read of the compose body as HTML — used to snapshot whatever
+ * Outlook auto-populated (chiefly the signature, with its original
+ * formatting/images/links) before an AI-driven `insertReplyBody` call
+ * replaces the user's drafted text, so that boilerplate can be re-appended
+ * instead of being wiped out. Resolves "" (never rejects) since this is a
+ * non-critical enhancement — a failed snapshot just means nothing gets
+ * preserved, not a broken insert.
+ */
+export async function getComposeBodyHtml(): Promise<string> {
+  const item = Office.context.mailbox?.item;
+  if (!item) return "";
+  return new Promise((resolve) => {
+    item.body.getAsync(Office.CoercionType.Html, (result: Office.AsyncResult<string>) => {
+      resolve(result.status === Office.AsyncResultStatus.Succeeded ? result.value : "");
+    });
+  });
+}
+
+/**
+ * Replaces the compose body with `text`, followed by `preserveTailHtml` if
+ * given (normally a `getComposeBodyHtml` snapshot taken before the draft was
+ * touched, i.e. the signature). Writes via HTML coercion rather than Text:
+ * Text coercion does not reliably preserve line breaks across Outlook
+ * clients (Desktop/Web/Mac/new Outlook), and would discard the preserved
+ * HTML's own formatting.
+ */
+export async function insertReplyBody(text: string, preserveTailHtml = ""): Promise<void> {
   const item = Office.context.mailbox.item;
   if (!item) throw new Error("No active mail item");
+  const escaped = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const html = `<div>${escaped.replace(/\n/g, "<br>")}</div>${preserveTailHtml}`;
   return new Promise((resolve, reject) => {
     item.body.setAsync(
-      text,
-      { coercionType: Office.CoercionType.Text },
+      html,
+      { coercionType: Office.CoercionType.Html },
       (result: Office.AsyncResult<void>) => {
         if (result.status === Office.AsyncResultStatus.Failed) {
           reject(new Error(`Failed to insert reply: ${result.error?.message ?? "unknown"}`));

@@ -175,6 +175,10 @@ describe('SettingsPanel', () => {
     expect(await screen.findByRole('option', { name: 'gpt-oss-120b' })).not.toBeNull();
   });
 
+  // Longer timeout: this chains combobox-open + option-select + save + a
+  // waitFor, and has been observed to occasionally exceed Vitest's 5000ms
+  // default under CI runner load even though it's ~1.5s locally — see PR #3
+  // CI history. Not a logic issue with the test itself, just headroom.
   it('SettingsPanel_WhenModelOptionSelected_UpdatesSettingsModel', async () => {
     vi.mocked(listModels).mockResolvedValue(['gpt-4o-mini', 'gpt-oss-120b']);
     render(<SettingsPanel onSave={onSave} onClose={onClose} />);
@@ -183,7 +187,7 @@ describe('SettingsPanel', () => {
     fireEvent.click(await screen.findByRole('option', { name: 'gpt-oss-120b' }));
     fireEvent.click(screen.getByRole('button', { name: /save/i }));
     await waitFor(() => expect(saveSettings).toHaveBeenCalledWith(expect.objectContaining({ model: 'gpt-oss-120b' })));
-  });
+  }, 15000);
 
   it('SettingsPanel_WhenListModelsFails_ShowsDiscreetErrorAndAllowsFreeText', async () => {
     vi.mocked(listModels).mockRejectedValue(new Error('Not Found'));
