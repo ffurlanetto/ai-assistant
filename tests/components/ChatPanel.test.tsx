@@ -9,8 +9,13 @@ vi.mock("../../src/taskpane/office-mail", () => ({
   getEmailContext: vi.fn().mockResolvedValue(null),
   hasActiveMailItem: vi.fn(() => false),
   isComposeMode: vi.fn(() => false),
+  insertReplyBody: vi.fn().mockResolvedValue(undefined),
   addItemChangedHandler: vi.fn(),
   removeItemChangedHandler: vi.fn(),
+}));
+
+vi.mock("../../src/taskpane/triage", () => ({
+  confirmBatchAction: vi.fn().mockResolvedValue(true),
 }));
 
 vi.mock("../../src/taskpane/mailbox-adapter", () => ({
@@ -124,9 +129,11 @@ import {
   getEmailContext,
   hasActiveMailItem,
   isComposeMode,
+  insertReplyBody,
   addItemChangedHandler,
   removeItemChangedHandler,
 } from "../../src/taskpane/office-mail";
+import { confirmBatchAction } from "../../src/taskpane/triage";
 import { runAgentLoop } from "../../src/taskpane/agent-loop";
 import { loadSettings, resolveSettings, loadStyleProfile } from "../../src/taskpane/settings";
 import {
@@ -895,6 +902,81 @@ describe("ChatPanel compose mode", () => {
     expect(screen.getByText("Draft Reply")).not.toBeNull();
     expect(screen.queryByText("Proofread")).toBeNull();
     await waitFor(() => expect(classifyEmail).toHaveBeenCalled());
+  });
+});
+
+describe("ChatPanel insert into draft (compose mode)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(hasActiveMailItem).mockReturnValue(true);
+    vi.mocked(isComposeMode).mockReturnValue(true);
+    vi.mocked(detectAdapter).mockResolvedValue({ type: "graph" } as never);
+    vi.mocked(loadStyleProfile).mockReturnValue(null);
+    vi.mocked(getEmailContext).mockResolvedValue({
+      subject: "Draft subject",
+      from: "",
+      body: "Hi there, I wanted to reach out about...",
+    });
+    vi.mocked(loadSettings).mockReturnValue({
+      baseUrl: "https://api.openai.com/v1",
+      apiKey: "sk-test",
+      model: "gpt-4o-mini",
+      graphClientId: "",
+      autoAnalyze: true,
+    });
+    vi.mocked(confirmBatchAction).mockResolvedValue(true);
+    vi.mocked(insertReplyBody).mockResolvedValue(undefined);
+  });
+
+  async function sendMessageAndGetInsertButton() {
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    await waitFor(() => screen.queryByRole("textbox") !== null);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Proofread this" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+    await screen.findByText("Here is your answer.");
+    return screen.findByRole("button", { name: /insert into email/i });
+  }
+
+  it("ChatPanel_ComposeMode_ShowsInsertButtonOnAssistantMessage", async () => {
+    expect(await sendMessageAndGetInsertButton()).not.toBeNull();
+  });
+
+  it("ChatPanel_InsertIntoEmail_WhenConfirmed_CallsInsertReplyBodyAndShowsToast", async () => {
+    const insertButton = await sendMessageAndGetInsertButton();
+    fireEvent.click(insertButton);
+
+    await waitFor(() => expect(confirmBatchAction).toHaveBeenCalled());
+    await waitFor(() => expect(insertReplyBody).toHaveBeenCalledWith("Here is your answer."));
+    expect(await screen.findByText("Draft updated.")).not.toBeNull();
+  });
+
+  it("ChatPanel_InsertIntoEmail_WhenCancelled_DoesNotCallInsertReplyBody", async () => {
+    vi.mocked(confirmBatchAction).mockResolvedValue(false);
+    const insertButton = await sendMessageAndGetInsertButton();
+    fireEvent.click(insertButton);
+
+    await waitFor(() => expect(confirmBatchAction).toHaveBeenCalled());
+    expect(insertReplyBody).not.toHaveBeenCalled();
+  });
+
+  it("ChatPanel_InsertIntoEmail_WhenInsertRejects_ShowsErrorToastWithDetail", async () => {
+    vi.mocked(insertReplyBody).mockRejectedValue(new Error("Compose not active"));
+    const insertButton = await sendMessageAndGetInsertButton();
+    fireEvent.click(insertButton);
+
+    expect(
+      await screen.findByText(/couldn't update the draft: compose not active/i)
+    ).not.toBeNull();
+  });
+
+  it("ChatPanel_ReadMode_DoesNotShowInsertButton", async () => {
+    vi.mocked(isComposeMode).mockReturnValue(false);
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    await waitFor(() => screen.queryByRole("textbox") !== null);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Hello" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+    await screen.findByText("Here is your answer.");
+    expect(screen.queryByRole("button", { name: /insert into email/i })).toBeNull();
   });
 });
 

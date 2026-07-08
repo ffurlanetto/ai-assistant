@@ -1,5 +1,5 @@
 import React from "react";
-import { tokens } from "@fluentui/react-components";
+import { Button, tokens } from "@fluentui/react-components";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
@@ -10,6 +10,26 @@ interface ChatMessageProps {
   content: string;
   isTyping?: boolean;
   isToolStatus?: boolean;
+  /** When set, renders an "Insert into email" action under the bubble — used
+   * in compose mode to push this message's text into the draft body. */
+  onInsert?: () => void;
+}
+
+/**
+ * Reduces the assistant's Markdown output to plain text for insertion into
+ * the compose body via `Office.CoercionType.Text` (see `insertReplyBody` in
+ * office-mail.ts) — without this, literal `**`/`#`/`-`/`[]()` markers would
+ * show up in the draft.
+ */
+export function stripMarkdownToPlainText(md: string): string {
+  return md
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/(\*\*\*|___)(.+?)\1/g, "$2")
+    .replace(/(\*\*|__)(.+?)\1/g, "$2")
+    .replace(/(\*|_)(.+?)\1/g, "$2")
+    .replace(/^[ \t]*[-*+]\s+/gm, "")
+    .replace(/^[ \t]*\d+\.\s+/gm, "");
 }
 
 /**
@@ -120,7 +140,7 @@ const markdownComponents: Components = {
   ),
 };
 
-export function ChatMessage({ role, content, isTyping, isToolStatus }: ChatMessageProps) {
+export function ChatMessage({ role, content, isTyping, isToolStatus, onInsert }: ChatMessageProps) {
   const isUser = role === "user";
 
   const bubbleStyle: React.CSSProperties = {
@@ -183,6 +203,11 @@ export function ChatMessage({ role, content, isTyping, isToolStatus }: ChatMessa
           {content}
         </ReactMarkdown>
       </div>
+      {onInsert && (
+        <Button size="small" appearance="subtle" onClick={onInsert} style={{ marginTop: 4 }}>
+          Insert into email
+        </Button>
+      )}
     </div>
   );
 }

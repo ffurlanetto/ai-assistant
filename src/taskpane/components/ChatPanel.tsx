@@ -23,7 +23,7 @@ import {
   Board24Regular,
   TaskListSquareLtr24Regular,
 } from "@fluentui/react-icons";
-import { ChatMessage } from "./ChatMessage";
+import { ChatMessage, stripMarkdownToPlainText } from "./ChatMessage";
 import { Citations } from "./Citations";
 import type { CitationSource } from "./Citations";
 import { QuickActions } from "./QuickActions";
@@ -56,9 +56,11 @@ import {
   getEmailContext,
   hasActiveMailItem,
   isComposeMode,
+  insertReplyBody,
   addItemChangedHandler,
   removeItemChangedHandler,
 } from "../office-mail";
+import { confirmBatchAction } from "../triage";
 import {
   detectAdapter,
   connectGraphAdapter,
@@ -313,6 +315,27 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
       setQuickActionFeedback({
         intent: "error",
         text: detail ? `Couldn't apply tags: ${detail}` : "Couldn't apply tags. Please try again.",
+      });
+    }
+  }
+
+  async function handleInsertIntoDraft(markdown: string): Promise<void> {
+    const confirmed = await confirmBatchAction(
+      "Replace the current draft with this text? This can't be undone."
+    );
+    if (!confirmed) return;
+    setQuickActionFeedback(null);
+    try {
+      await insertReplyBody(stripMarkdownToPlainText(markdown));
+      setQuickActionFeedback({ intent: "success", text: "Draft updated." });
+    } catch (error) {
+      debugLog("quick-action:insert-into-draft-failed", { error: String(error) });
+      const detail = error instanceof Error ? error.message : undefined;
+      setQuickActionFeedback({
+        intent: "error",
+        text: detail
+          ? `Couldn't update the draft: ${detail}`
+          : "Couldn't update the draft. Please try again.",
       });
     }
   }
@@ -997,7 +1020,16 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
       >
         {displayMessages.map((m, i) => (
           <React.Fragment key={i}>
-            <ChatMessage role={m.role} content={m.content} isToolStatus={m.isToolStatus} />
+            <ChatMessage
+              role={m.role}
+              content={m.content}
+              isToolStatus={m.isToolStatus}
+              onInsert={
+                composeMode && m.role === "assistant" && !m.isToolStatus
+                  ? () => handleInsertIntoDraft(m.content)
+                  : undefined
+              }
+            />
             {m.role === "assistant" && m.sources && <Citations sources={m.sources} />}
           </React.Fragment>
         ))}
