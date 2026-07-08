@@ -507,6 +507,17 @@ export class OfficeJsAdapter implements MailboxAdapter {
 const GRAPH_BASE = "https://graph.microsoft.com/v1.0";
 const GRAPH_FIELDS = "$select=id,subject,from,receivedDateTime,isRead,body,categories";
 
+// getSensitivityLabel is called once per email in a batch (up to
+// NEEDS_REPLY_CAP/50 items, in parallel via Promise.all — see
+// data-classification.ts's redactSensitiveSummaries), unlike every other
+// Graph read here which is a single, user-initiated call. `fetch()` has no
+// default timeout, so on a slow/flaky network a single stuck request would
+// hang the whole classification gate (and whatever feature is waiting on
+// it, e.g. the day-summary digest) indefinitely. Bound it — a timeout
+// degrades to "unknown" exactly like any other read failure (ADR-005),
+// never blocks the caller.
+const SENSITIVITY_LABEL_TIMEOUT_MS = 5000;
+
 interface GraphMessage {
   id: string;
   subject: string;
@@ -587,14 +598,25 @@ export class GraphAdapter implements MailboxAdapter {
     return `Bearer ${token}`;
   }
 
-  private async graphGet<T>(url: string, authHeader: string = this.token): Promise<T> {
-    const response = await fetch(url, {
-      headers: { Authorization: authHeader, "Content-Type": "application/json" },
-    });
-    if (!response.ok) {
-      throw new Error(`Graph API error: ${response.statusText}`);
+  private async graphGet<T>(
+    url: string,
+    authHeader: string = this.token,
+    timeoutMs?: number
+  ): Promise<T> {
+    const controller = timeoutMs !== undefined ? new AbortController() : undefined;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
+    try {
+      const response = await fetch(url, {
+        headers: { Authorization: authHeader, "Content-Type": "application/json" },
+        signal: controller?.signal,
+      });
+      if (!response.ok) {
+        throw new Error(`Graph API error: ${response.statusText}`);
+      }
+      return (await response.json()) as T;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
-    return (await response.json()) as T;
   }
 
   private toSummary(msg: GraphMessage): EmailSummary {
@@ -965,7 +987,7 @@ export class GraphAdapter implements MailboxAdapter {
       const url = `${GRAPH_BASE}/me/messages/${encodeURIComponent(messageId)}?$select=internetMessageHeaders`;
       const msg = await this.graphGet<{
         internetMessageHeaders?: Array<{ name: string; value: string }>;
-      }>(url);
+      }>(url, this.token, SENSITIVITY_LABEL_TIMEOUT_MS);
       return this.parseMsipLabelName(msg.internetMessageHeaders);
     } catch {
       return null;

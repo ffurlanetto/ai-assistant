@@ -1257,6 +1257,31 @@ describe("GraphAdapter", () => {
     ];
     expect(init.headers.Authorization).toBe(TOKEN);
   });
+
+  it("GetSensitivityLabel_WhenFetchHangs_TimesOutAndDegradesToNull", async () => {
+    // A stuck request (e.g. flaky corporate network) must never hang the
+    // classification gate indefinitely — it degrades to "unknown" like any
+    // other read failure once the bounded timeout fires.
+    vi.useFakeTimers();
+    try {
+      global.fetch = vi.fn().mockImplementation((_url: string, init: { signal?: AbortSignal }) => {
+        return new Promise((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => {
+            const err = new Error("The operation was aborted");
+            err.name = "AbortError";
+            reject(err);
+          });
+        });
+      });
+
+      const resultPromise = adapter.getSensitivityLabel("msg1");
+      await vi.advanceTimersByTimeAsync(5000);
+
+      await expect(resultPromise).resolves.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("UnavailableMailboxAdapter", () => {
