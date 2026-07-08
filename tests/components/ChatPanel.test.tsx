@@ -943,4 +943,55 @@ describe("ChatPanel folder/tag suggestions", () => {
       expect(screen.getByRole("button", { name: /suggest folder/i })).toBeDisabled()
     );
   });
+
+  // Regression: listFolders/listLabels used to be called outside the
+  // try/catch in handleSuggestFolder/handleSuggestTags, so a rejection there
+  // (most commonly GraphConsentRequiredError, since MailboxSettings.ReadWrite
+  // is rarely pre-consented) never resolved the button's loading state and
+  // the menu/popover spun forever with no feedback.
+  describe("listFolders/listLabels failure (infinite-spinner regression)", () => {
+    it("ChatPanel_SuggestTagsListLabelsRejects_ShowsErrorInsteadOfHanging", async () => {
+      const adapter = makeAdapter({
+        listLabels: vi.fn().mockRejectedValue(new Error("network down")),
+      });
+      vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+      vi.mocked(isGraphConsentError).mockReturnValue(false);
+
+      wrap(<ChatPanel onSettings={vi.fn()} />);
+      fireEvent.click(await screen.findByRole("button", { name: /suggest tags/i }));
+
+      expect(await screen.findByText(/couldn't get tag suggestions/i)).not.toBeNull();
+      // The popover must not be stuck showing its loading spinner.
+      expect(screen.queryByText(/thinking/i)).toBeNull();
+    });
+
+    it("ChatPanel_SuggestTagsListLabelsNeedsConsent_ShowsGrantPermissionBanner", async () => {
+      const adapter = makeAdapter({
+        listLabels: vi.fn().mockRejectedValue(new Error("needs consent")),
+      });
+      vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+      vi.mocked(isGraphConsentError).mockReturnValue(true);
+      vi.mocked(getConsentScopes).mockReturnValue(["MailboxSettings.ReadWrite"]);
+
+      wrap(<ChatPanel onSettings={vi.fn()} />);
+      fireEvent.click(await screen.findByRole("button", { name: /suggest tags/i }));
+
+      expect(await screen.findByRole("button", { name: /grant permission/i })).not.toBeNull();
+      expect(screen.queryByText(/thinking/i)).toBeNull();
+    });
+
+    it("ChatPanel_SuggestFolderListFoldersRejects_ShowsErrorInsteadOfHanging", async () => {
+      const adapter = makeAdapter({
+        listFolders: vi.fn().mockRejectedValue(new Error("network down")),
+      });
+      vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+      vi.mocked(isGraphConsentError).mockReturnValue(false);
+
+      wrap(<ChatPanel onSettings={vi.fn()} />);
+      fireEvent.click(await screen.findByRole("button", { name: /suggest folder/i }));
+
+      expect(await screen.findByText(/couldn't get folder suggestions/i)).not.toBeNull();
+      expect(screen.queryByText(/thinking/i)).toBeNull();
+    });
+  });
 });

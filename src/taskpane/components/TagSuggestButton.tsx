@@ -52,10 +52,20 @@ export function TagSuggestButton({
     setLoading(true);
     setSuggestions([]);
     setExisting([]);
-    const result = await onSuggest();
-    setSuggestions(result.suggestions);
-    setExisting(result.existing);
-    setLoading(false);
+    // onSuggest is expected to catch its own errors and resolve with an empty
+    // result — this catch/finally is a last-resort guard so a stray rejection
+    // can never leave the popover spinning forever or surface as an
+    // unhandled promise rejection (defense in depth, not the primary fix).
+    try {
+      const result = await onSuggest();
+      setSuggestions(result.suggestions);
+      setExisting(result.existing);
+    } catch {
+      setSuggestions([]);
+      setExisting([]);
+    } finally {
+      setLoading(false);
+    }
   }
 
   function setChecked(name: string, checked: boolean) {
@@ -75,10 +85,17 @@ export function TagSuggestButton({
       return;
     }
     setApplying(true);
-    await onApply(Array.from(selected));
-    setApplying(false);
-    setOpen(false);
-    setSelected(new Set());
+    try {
+      await onApply(Array.from(selected));
+      setOpen(false);
+      setSelected(new Set());
+    } catch {
+      // onApply (ChatPanel's handleApplyTags) already catches its own errors
+      // and shows a toast — this only guards against an unhandled rejection
+      // if a future caller doesn't.
+    } finally {
+      setApplying(false);
+    }
   }
 
   const suggestedNames = new Set(suggestions.map((s) => s.name.toLowerCase()));

@@ -50,10 +50,20 @@ export function FolderSuggestButton({
     setLoading(true);
     setSuggestions([]);
     setExisting([]);
-    const result = await onSuggest();
-    setSuggestions(result.suggestions);
-    setExisting(result.existing);
-    setLoading(false);
+    // onSuggest is expected to catch its own errors and resolve with an empty
+    // result — this catch/finally is a last-resort guard so a stray rejection
+    // can never leave the menu spinning forever or surface as an unhandled
+    // promise rejection (defense in depth, not the primary fix).
+    try {
+      const result = await onSuggest();
+      setSuggestions(result.suggestions);
+      setExisting(result.existing);
+    } catch {
+      setSuggestions([]);
+      setExisting([]);
+    } finally {
+      setLoading(false);
+    }
   }
 
   const suggestedNames = new Set(suggestions.map((s) => s.name.toLowerCase()));

@@ -185,8 +185,14 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
       return { suggestions: [], existing: [] };
     }
     const settings = resolveSettings(policy);
-    const existing = await adapter.listFolders();
     try {
+      // listFolders is inside the try too: it's a Graph call that can throw
+      // (most commonly GraphConsentRequiredError, when the account has never
+      // consented to the scope this needs) — left uncaught, that rejection
+      // would propagate straight into FolderSuggestButton's `await
+      // onSuggest()` and skip `setLoading(false)`, leaving the menu spinning
+      // forever with no feedback (the bug this comment is here to prevent).
+      const existing = await adapter.listFolders();
       const suggestions = await suggestFolders(
         emailContext,
         existing.map((f) => f.displayName),
@@ -196,14 +202,19 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
       );
       return { suggestions, existing };
     } catch (error) {
-      setQuickActionFeedback({
-        intent: "error",
-        text:
-          error instanceof BlockedByClassificationError
-            ? classificationBlockMessage(error)
-            : "Couldn't get folder suggestions.",
-      });
-      return { suggestions: [], existing };
+      if (isGraphConsentError(error)) {
+        setNeedsConsent(true);
+        setConsentScopes(getConsentScopes(error));
+      } else {
+        setQuickActionFeedback({
+          intent: "error",
+          text:
+            error instanceof BlockedByClassificationError
+              ? classificationBlockMessage(error)
+              : "Couldn't get folder suggestions.",
+        });
+      }
+      return { suggestions: [], existing: [] };
     }
   }
 
@@ -237,8 +248,14 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
       return { suggestions: [], existing: [] };
     }
     const settings = resolveSettings(policy);
-    const existing = await adapter.listLabels();
     try {
+      // listLabels is inside the try too: it requires the elevated
+      // MailboxSettings.ReadWrite scope, which most accounts won't have
+      // consented to yet (no earlier feature asked for it), so this is the
+      // most likely real-world rejection — left uncaught it would propagate
+      // into TagSuggestButton's `await onSuggest()` and skip
+      // `setLoading(false)`, leaving the popover spinning forever.
+      const existing = await adapter.listLabels();
       const suggestions = await suggestTags(
         emailContext,
         existing.map((t) => t.displayName),
@@ -248,14 +265,19 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
       );
       return { suggestions, existing };
     } catch (error) {
-      setQuickActionFeedback({
-        intent: "error",
-        text:
-          error instanceof BlockedByClassificationError
-            ? classificationBlockMessage(error)
-            : "Couldn't get tag suggestions.",
-      });
-      return { suggestions: [], existing };
+      if (isGraphConsentError(error)) {
+        setNeedsConsent(true);
+        setConsentScopes(getConsentScopes(error));
+      } else {
+        setQuickActionFeedback({
+          intent: "error",
+          text:
+            error instanceof BlockedByClassificationError
+              ? classificationBlockMessage(error)
+              : "Couldn't get tag suggestions.",
+        });
+      }
+      return { suggestions: [], existing: [] };
     }
   }
 

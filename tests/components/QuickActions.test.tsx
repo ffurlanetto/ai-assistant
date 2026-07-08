@@ -155,5 +155,32 @@ describe('QuickActions', () => {
 
       expect(screen.getByRole('button', { name: /apply \(0\)/i })).toBeDisabled();
     });
+
+    // Regression: the spinner must clear even if onSuggest rejects — it's
+    // expected to catch its own errors and resolve, but this is the last
+    // line of defense against a stuck "Thinking…" state.
+    it('SuggestTags_WhenOnSuggestRejects_SpinnerStillClears', async () => {
+      const props = suggestProps({
+        onSuggestTags: vi.fn().mockRejectedValue(new Error('boom')),
+      });
+      wrap(<QuickActions hasEmail onAction={vi.fn()} disabled={false} {...props} />);
+      fireEvent.click(screen.getByRole('button', { name: /suggest tags/i }));
+
+      expect(await screen.findByText(/thinking/i)).not.toBeNull();
+      await waitFor(() => expect(screen.queryByText(/thinking/i)).toBeNull());
+    });
+  });
+
+  describe('Suggest Folder spinner safety net', () => {
+    it('SuggestFolder_WhenOnSuggestRejects_SpinnerStillClears', async () => {
+      const props = suggestProps({
+        onSuggestFolder: vi.fn().mockRejectedValue(new Error('boom')),
+      });
+      wrap(<QuickActions hasEmail onAction={vi.fn()} disabled={false} {...props} />);
+      fireEvent.click(screen.getByRole('button', { name: /suggest folder/i }));
+
+      expect(await screen.findByText(/thinking/i)).not.toBeNull();
+      await waitFor(() => expect(screen.queryByText(/thinking/i)).toBeNull());
+    });
   });
 });
