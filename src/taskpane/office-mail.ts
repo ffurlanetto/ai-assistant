@@ -215,6 +215,19 @@ export function hasActiveMailItem(): boolean {
   }
 }
 
+/**
+ * True when the currently open mail item is a compose surface (new message,
+ * reply, or forward being drafted) rather than a received message being read.
+ * Reuses the same discriminant already relied on in {@link readCurrentEmail}:
+ * READ mode's `item.subject` is a plain string; COMPOSE mode's is a `Subject`
+ * object exposing `.getAsync()`.
+ */
+export function isComposeMode(): boolean {
+  const item = Office.context.mailbox?.item;
+  if (!item) return false;
+  return typeof item.subject !== "string";
+}
+
 /** Register a handler fired when the selected/opened mail item changes. */
 export function addItemChangedHandler(handler: () => void): void {
   Office.context.mailbox.addHandlerAsync(Office.EventType.ItemChanged, handler);

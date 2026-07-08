@@ -1,6 +1,11 @@
 import React from "react";
 import { Tooltip, makeStyles, shorthands, tokens } from "@fluentui/react-components";
-import { TextBulletListSquare24Regular, MailEdit24Regular } from "@fluentui/react-icons";
+import {
+  TextBulletListSquare24Regular,
+  MailEdit24Regular,
+  TextGrammarCheckmark24Regular,
+  Wand24Regular,
+} from "@fluentui/react-icons";
 import { FolderSuggestButton } from "./FolderSuggestButton";
 import { TagSuggestButton } from "./TagSuggestButton";
 import type { FolderSuggestion, TagSuggestion } from "../suggestions";
@@ -18,6 +23,11 @@ interface QuickActionsProps {
   onMoveToFolder: (folderName: string) => void;
   onSuggestTags: () => Promise<{ suggestions: TagSuggestion[]; existing: MasterCategory[] }>;
   onApplyTags: (tagNames: string[]) => Promise<void>;
+  /** True when the open item is a compose surface (draft) rather than a
+   * received message — swaps the read-oriented actions (Summarize, Draft
+   * Reply, Suggest Folder, Suggest Tags) for writing-oriented ones, since
+   * none of the read actions apply to an in-progress draft. */
+  composeMode: boolean;
 }
 
 const ACTIONS = [
@@ -30,6 +40,21 @@ const ACTIONS = [
     label: "Draft Reply",
     prompt: "Please draft a professional reply to this email.",
     Icon: MailEdit24Regular,
+  },
+] as const;
+
+const COMPOSE_ACTIONS = [
+  {
+    label: "Proofread",
+    prompt:
+      "Please proofread this draft: point out any grammar, spelling, or clarity issues, and suggest corrected text.",
+    Icon: TextGrammarCheckmark24Regular,
+  },
+  {
+    label: "Improve",
+    prompt:
+      "Please suggest ways to improve this draft's tone, clarity, and impact, and propose a revised version.",
+    Icon: Wand24Regular,
   },
 ] as const;
 
@@ -85,6 +110,7 @@ export function QuickActions({
   onMoveToFolder,
   onSuggestTags,
   onApplyTags,
+  composeMode,
 }: QuickActionsProps) {
   const styles = useStyles();
   const isDisabled = disabled || !hasEmail;
@@ -94,10 +120,11 @@ export function QuickActions({
     : !graphConnected
       ? "Connect your account first"
       : undefined;
+  const actions = composeMode ? COMPOSE_ACTIONS : ACTIONS;
 
   return (
     <div className={styles.grid}>
-      {ACTIONS.map(({ label, prompt, Icon }) => (
+      {actions.map(({ label, prompt, Icon }) => (
         <Tooltip
           key={label}
           content={hasEmail ? label : "Open an email first"}
@@ -114,24 +141,28 @@ export function QuickActions({
           </button>
         </Tooltip>
       ))}
-      <FolderSuggestButton
-        disabled={suggestDisabled}
-        disabledReason={suggestDisabledReason}
-        className={styles.card}
-        iconClassName={styles.icon}
-        labelClassName={styles.label}
-        onSuggest={onSuggestFolder}
-        onSelect={onMoveToFolder}
-      />
-      <TagSuggestButton
-        disabled={suggestDisabled}
-        disabledReason={suggestDisabledReason}
-        className={styles.card}
-        iconClassName={styles.icon}
-        labelClassName={styles.label}
-        onSuggest={onSuggestTags}
-        onApply={onApplyTags}
-      />
+      {!composeMode && (
+        <>
+          <FolderSuggestButton
+            disabled={suggestDisabled}
+            disabledReason={suggestDisabledReason}
+            className={styles.card}
+            iconClassName={styles.icon}
+            labelClassName={styles.label}
+            onSuggest={onSuggestFolder}
+            onSelect={onMoveToFolder}
+          />
+          <TagSuggestButton
+            disabled={suggestDisabled}
+            disabledReason={suggestDisabledReason}
+            className={styles.card}
+            iconClassName={styles.icon}
+            labelClassName={styles.label}
+            onSuggest={onSuggestTags}
+            onApply={onApplyTags}
+          />
+        </>
+      )}
     </div>
   );
 }

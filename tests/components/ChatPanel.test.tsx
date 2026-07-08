@@ -8,6 +8,7 @@ import { bnpLightTheme } from "../../src/taskpane/theme";
 vi.mock("../../src/taskpane/office-mail", () => ({
   getEmailContext: vi.fn().mockResolvedValue(null),
   hasActiveMailItem: vi.fn(() => false),
+  isComposeMode: vi.fn(() => false),
   addItemChangedHandler: vi.fn(),
   removeItemChangedHandler: vi.fn(),
 }));
@@ -122,6 +123,7 @@ vi.mock("../../src/taskpane/settings", () => {
 import {
   getEmailContext,
   hasActiveMailItem,
+  isComposeMode,
   addItemChangedHandler,
   removeItemChangedHandler,
 } from "../../src/taskpane/office-mail";
@@ -831,6 +833,68 @@ describe("ChatPanel quick actions gating", () => {
     wrap(<ChatPanel onSettings={onSettings} />);
     fireEvent.click(await screen.findByRole("button", { name: /analyze this email/i }));
     expect(onSettings).toHaveBeenCalled();
+  });
+});
+
+describe("ChatPanel compose mode", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(hasActiveMailItem).mockReturnValue(true);
+    vi.mocked(isComposeMode).mockReturnValue(true);
+    vi.mocked(detectAdapter).mockResolvedValue({ type: "graph" } as never);
+    vi.mocked(loadStyleProfile).mockReturnValue(null);
+    vi.mocked(getEmailContext).mockResolvedValue({
+      subject: "Draft subject",
+      from: "",
+      body: "Hi there, I wanted to reach out about...",
+    });
+    vi.mocked(loadSettings).mockReturnValue({
+      baseUrl: "https://api.openai.com/v1",
+      apiKey: "sk-test",
+      model: "gpt-4o-mini",
+      graphClientId: "",
+      autoAnalyze: true,
+    });
+  });
+
+  it("ChatPanel_ComposeMode_HidesAnalysisBanner", async () => {
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    await screen.findByText("Proofread");
+    expect(classifyEmail).not.toHaveBeenCalled();
+    expect(screen.queryByText(/analyzing/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: /analyze this email/i })).toBeNull();
+  });
+
+  it("ChatPanel_ComposeMode_ShowsWritingActionsInsteadOfReadActions", async () => {
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    expect(await screen.findByText("Proofread")).not.toBeNull();
+    expect(screen.getByText("Improve")).not.toBeNull();
+    expect(screen.queryByText("Summarize")).toBeNull();
+    expect(screen.queryByText("Draft Reply")).toBeNull();
+    expect(screen.queryByText("Suggest Folder")).toBeNull();
+    expect(screen.queryByText("Suggest Tags")).toBeNull();
+  });
+
+  it("ChatPanel_ComposeMode_UpdatesInputPlaceholder", async () => {
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    expect(
+      await screen.findByPlaceholderText(/help write, proofread, or improve this email/i)
+    ).not.toBeNull();
+  });
+
+  it("ChatPanel_ReadMode_KeepsReadActionsAndAnalysisBanner", async () => {
+    vi.mocked(isComposeMode).mockReturnValue(false);
+    vi.mocked(classifyEmail).mockResolvedValue({
+      urgency: "high",
+      actions: ["reply"],
+      asks: [],
+      intent: "Wants payment now",
+    });
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    expect(await screen.findByText("Summarize")).not.toBeNull();
+    expect(screen.getByText("Draft Reply")).not.toBeNull();
+    expect(screen.queryByText("Proofread")).toBeNull();
+    await waitFor(() => expect(classifyEmail).toHaveBeenCalled());
   });
 });
 

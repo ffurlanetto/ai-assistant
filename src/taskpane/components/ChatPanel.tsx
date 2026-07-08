@@ -55,6 +55,7 @@ import {
 import {
   getEmailContext,
   hasActiveMailItem,
+  isComposeMode,
   addItemChangedHandler,
   removeItemChangedHandler,
 } from "../office-mail";
@@ -119,6 +120,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   const [isLoading, setIsLoading] = useState(false);
   const [emailContext, setEmailContext] = useState<EmailContext | null>(null);
   const [hasItem, setHasItem] = useState<boolean>(false);
+  const [composeMode, setComposeMode] = useState<boolean>(false);
   const [adapter, setAdapter] = useState<MailboxAdapter | null>(null);
   const [toolStatus, setToolStatus] = useState<string | null>(null);
   const [streamingContent, setStreamingContent] = useState<string | null>(null);
@@ -160,7 +162,13 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
     blockedMessage: insightBlockedMessage,
     analyze: analyzeEmail,
     refresh: refreshInsight,
-  } = useEmailInsight(emailContext, insightSettings, insightSettings.autoAnalyze, adapter, policy);
+  } = useEmailInsight(
+    emailContext,
+    insightSettings,
+    insightSettings.autoAnalyze && !composeMode,
+    adapter,
+    policy
+  );
 
   // The manual analyze path needs the same no-key guard as handleSend: route to
   // Settings instead of firing a call that would fail.
@@ -334,6 +342,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
 
   useEffect(() => {
     setHasItem(hasActiveMailItem());
+    setComposeMode(isComposeMode());
     void Promise.all([detectAdapter(resolveSettings(policy)), getEmailContext()]).then(
       ([det, ctx]) => {
         setAdapter(det);
@@ -348,6 +357,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
       // Item presence is what gates the quick actions — read it synchronously so
       // a flaky/slow body read never leaves the actions stuck disabled.
       setHasItem(hasActiveMailItem());
+      setComposeMode(isComposeMode());
       void getEmailContext().then((ctx) => setEmailContext(ctx));
     };
     addItemChangedHandler(refreshContext);
@@ -960,15 +970,19 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
         </div>
       )}
 
-      <EmailInsightBanner
-        insight={emailInsight}
-        state={insightState}
-        blockedMessage={insightBlockedMessage}
-        autoAnalyze={insightSettings.autoAnalyze}
-        onAnalyze={handleAnalyze}
-        onRefresh={refreshInsight}
-        onCreateTask={handleCreateTaskFromBanner}
-      />
+      {/* No analysis UI while composing — urgency/actions/asks classification
+          assumes a received message, not an in-progress draft. */}
+      {!composeMode && (
+        <EmailInsightBanner
+          insight={emailInsight}
+          state={insightState}
+          blockedMessage={insightBlockedMessage}
+          autoAnalyze={insightSettings.autoAnalyze}
+          onAnalyze={handleAnalyze}
+          onRefresh={refreshInsight}
+          onCreateTask={handleCreateTaskFromBanner}
+        />
+      )}
 
       {/* Message list */}
       <div
@@ -1017,6 +1031,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
           onMoveToFolder={(folderName) => void handleMoveToFolder(folderName)}
           onSuggestTags={handleSuggestTags}
           onApplyTags={handleApplyTags}
+          composeMode={composeMode}
         />
         <div style={{ display: "flex", gap: 8 }}>
           <textarea
@@ -1029,7 +1044,11 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
                 void handleSend(input);
               }
             }}
-            placeholder="Ask anything about your emails…"
+            placeholder={
+              composeMode
+                ? "Ask me to help write, proofread, or improve this email…"
+                : "Ask anything about your emails…"
+            }
             disabled={isLoading || !adapter}
             rows={2}
             style={{

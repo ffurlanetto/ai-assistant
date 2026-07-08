@@ -5,6 +5,7 @@ import {
   applyCategories,
   getEmailContext,
   hasActiveMailItem,
+  isComposeMode,
   addItemChangedHandler,
   removeItemChangedHandler,
   listAttachments,
@@ -22,6 +23,36 @@ describe('hasActiveMailItem', () => {
     Office.context.mailbox.item = undefined;
     try {
       expect(hasActiveMailItem()).toBe(false);
+    } finally {
+      Office.context.mailbox.item = original;
+    }
+  });
+});
+
+describe('isComposeMode', () => {
+  it('IsComposeMode_WhenSubjectIsObjectWithGetAsync_ReturnsTrue', () => {
+    // The shared mock's default item.subject is a Subject object (getAsync),
+    // matching a compose surface — same discriminant as readCurrentEmail.
+    expect(isComposeMode()).toBe(true);
+  });
+
+  it('IsComposeMode_WhenSubjectIsString_ReturnsFalse', () => {
+    const original = Office.context.mailbox.item.subject;
+    // @ts-expect-error simulating read-mode subject (a plain string)
+    Office.context.mailbox.item.subject = 'Read-mode subject';
+    try {
+      expect(isComposeMode()).toBe(false);
+    } finally {
+      Office.context.mailbox.item.subject = original;
+    }
+  });
+
+  it('IsComposeMode_WhenNoItem_ReturnsFalse', () => {
+    const original = Office.context.mailbox.item;
+    // @ts-expect-error simulating no active mail item
+    Office.context.mailbox.item = undefined;
+    try {
+      expect(isComposeMode()).toBe(false);
     } finally {
       Office.context.mailbox.item = original;
     }

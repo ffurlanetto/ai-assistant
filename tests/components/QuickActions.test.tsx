@@ -15,6 +15,7 @@ function suggestProps(overrides: Partial<Parameters<typeof QuickActions>[0]> = {
     onMoveToFolder: vi.fn(),
     onSuggestTags: vi.fn().mockResolvedValue({ suggestions: [], existing: [] }),
     onApplyTags: vi.fn().mockResolvedValue(undefined),
+    composeMode: false,
     ...overrides,
   };
 }
@@ -181,6 +182,53 @@ describe('QuickActions', () => {
 
       expect(await screen.findByText(/thinking/i)).not.toBeNull();
       await waitFor(() => expect(screen.queryByText(/thinking/i)).toBeNull());
+    });
+  });
+
+  describe('compose mode', () => {
+    it('QuickActions_ComposeMode_ShowsProofreadAndImproveInsteadOfReadActions', () => {
+      wrap(
+        <QuickActions
+          hasEmail
+          onAction={vi.fn()}
+          disabled={false}
+          {...suggestProps({ composeMode: true })}
+        />
+      );
+      expect(screen.queryByRole('button', { name: /proofread/i })).not.toBeNull();
+      expect(screen.queryByRole('button', { name: /improve/i })).not.toBeNull();
+      expect(screen.queryByRole('button', { name: /summarize/i })).toBeNull();
+      expect(screen.queryByRole('button', { name: /draft reply/i })).toBeNull();
+      expect(screen.queryByRole('button', { name: /suggest folder/i })).toBeNull();
+      expect(screen.queryByRole('button', { name: /suggest tags/i })).toBeNull();
+    });
+
+    it('QuickActions_ComposeMode_ProofreadClicked_CallsOnActionWithProofreadPrompt', () => {
+      const onAction = vi.fn();
+      wrap(
+        <QuickActions
+          hasEmail
+          onAction={onAction}
+          disabled={false}
+          {...suggestProps({ composeMode: true })}
+        />
+      );
+      fireEvent.click(screen.getByRole('button', { name: /proofread/i }));
+      expect(onAction).toHaveBeenCalledWith(expect.stringContaining('proofread'));
+    });
+
+    it('QuickActions_ComposeMode_ImproveClicked_CallsOnActionWithImprovePrompt', () => {
+      const onAction = vi.fn();
+      wrap(
+        <QuickActions
+          hasEmail
+          onAction={onAction}
+          disabled={false}
+          {...suggestProps({ composeMode: true })}
+        />
+      );
+      fireEvent.click(screen.getByRole('button', { name: /improve/i }));
+      expect(onAction).toHaveBeenCalledWith(expect.stringContaining('improve'));
     });
   });
 });
