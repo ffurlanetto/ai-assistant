@@ -14,10 +14,6 @@ vi.mock("../../src/taskpane/office-mail", () => ({
   removeItemChangedHandler: vi.fn(),
 }));
 
-vi.mock("../../src/taskpane/triage", () => ({
-  confirmBatchAction: vi.fn().mockResolvedValue(true),
-}));
-
 vi.mock("../../src/taskpane/mailbox-adapter", () => ({
   detectAdapter: vi.fn().mockResolvedValue({ type: "officejs" }),
   connectGraphAdapter: vi.fn(),
@@ -133,7 +129,6 @@ import {
   addItemChangedHandler,
   removeItemChangedHandler,
 } from "../../src/taskpane/office-mail";
-import { confirmBatchAction } from "../../src/taskpane/triage";
 import { runAgentLoop } from "../../src/taskpane/agent-loop";
 import { loadSettings, resolveSettings, loadStyleProfile } from "../../src/taskpane/settings";
 import {
@@ -924,7 +919,6 @@ describe("ChatPanel insert into draft (compose mode)", () => {
       graphClientId: "",
       autoAnalyze: true,
     });
-    vi.mocked(confirmBatchAction).mockResolvedValue(true);
     vi.mocked(insertReplyBody).mockResolvedValue(undefined);
   });
 
@@ -941,22 +935,32 @@ describe("ChatPanel insert into draft (compose mode)", () => {
     expect(await sendMessageAndGetInsertButton()).not.toBeNull();
   });
 
-  it("ChatPanel_InsertIntoEmail_WhenConfirmed_CallsInsertReplyBodyAndShowsToast", async () => {
+  it("ChatPanel_InsertIntoEmail_WhenClicked_CallsInsertReplyBodyImmediatelyAndShowsToast", async () => {
     const insertButton = await sendMessageAndGetInsertButton();
     fireEvent.click(insertButton);
 
-    await waitFor(() => expect(confirmBatchAction).toHaveBeenCalled());
+    // No confirmation dialog: clicking the button IS the user's confirmation.
     await waitFor(() => expect(insertReplyBody).toHaveBeenCalledWith("Here is your answer."));
     expect(await screen.findByText("Draft updated.")).not.toBeNull();
   });
 
-  it("ChatPanel_InsertIntoEmail_WhenCancelled_DoesNotCallInsertReplyBody", async () => {
-    vi.mocked(confirmBatchAction).mockResolvedValue(false);
-    const insertButton = await sendMessageAndGetInsertButton();
-    fireEvent.click(insertButton);
+  it("ChatPanel_InsertIntoEmail_WithFencedCodeBlockReply_InsertsOnlyBlockContent", async () => {
+    vi.mocked(runAgentLoop).mockResolvedValueOnce({
+      text:
+        "Here's a tightened version, I fixed the greeting:\n\n" +
+        "```\nHi Sam,\n\nThanks for the update.\n\nBest,\nAlex\n```\n\n" +
+        "Let me know if you'd like it shorter.",
+      sources: [],
+    });
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    await waitFor(() => screen.queryByRole("textbox") !== null);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Proofread this" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /insert into email/i }));
 
-    await waitFor(() => expect(confirmBatchAction).toHaveBeenCalled());
-    expect(insertReplyBody).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(insertReplyBody).toHaveBeenCalledWith("Hi Sam,\n\nThanks for the update.\n\nBest,\nAlex")
+    );
   });
 
   it("ChatPanel_InsertIntoEmail_WhenInsertRejects_ShowsErrorToastWithDetail", async () => {

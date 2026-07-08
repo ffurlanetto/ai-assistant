@@ -16,10 +16,10 @@ interface ChatMessageProps {
 }
 
 /**
- * Reduces the assistant's Markdown output to plain text for insertion into
- * the compose body via `Office.CoercionType.Text` (see `insertReplyBody` in
- * office-mail.ts) — without this, literal `**`/`#`/`-`/`[]()` markers would
- * show up in the draft.
+ * Reduces Markdown to plain text for insertion into the compose body via
+ * `Office.CoercionType.Text` (see `insertReplyBody` in office-mail.ts) —
+ * without this, literal `**`/`#`/`-`/`[]()` markers would show up in the
+ * draft.
  */
 export function stripMarkdownToPlainText(md: string): string {
   return md
@@ -30,6 +30,20 @@ export function stripMarkdownToPlainText(md: string): string {
     .replace(/(\*|_)(.+?)\1/g, "$2")
     .replace(/^[ \t]*[-*+]\s+/gm, "")
     .replace(/^[ \t]*\d+\.\s+/gm, "");
+}
+
+/**
+ * Picks out the text to insert into the compose draft from an assistant
+ * message. In compose mode the system prompt (see `renderComposeModeBlock`
+ * in agent-loop.ts) instructs the model to put a complete, ready-to-use
+ * draft — and nothing else — inside a single fenced code block, so the rest
+ * of the message (commentary, a list of what changed, etc.) is never
+ * inserted. Falls back to the whole message, plain-texted, for replies that
+ * don't follow that convention (e.g. free-form chat with no code block).
+ */
+export function extractEmailBodyForInsert(markdown: string): string {
+  const codeBlock = markdown.match(/```[a-zA-Z]*\n?([\s\S]*?)```/);
+  return stripMarkdownToPlainText((codeBlock ? codeBlock[1] : markdown).trim());
 }
 
 /**

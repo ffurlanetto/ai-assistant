@@ -610,6 +610,28 @@ ${dosAndDonts}
 }
 
 /**
+ * Compose-mode instruction appended to the system prompt so the assistant's
+ * revised-draft output can be inserted into the compose body as-is (see the
+ * "Insert into email" action in ChatPanel/ChatMessage): the model is told to
+ * isolate the insertable email text in a single fenced code block and to
+ * preserve the draft's existing sign-off, since the client has no reliable
+ * way to tell signature from body text on its own.
+ */
+function renderComposeModeBlock(): string {
+  return `\n\n[COMPOSE MODE]
+The [CURRENT EMAIL] block above is the user's in-progress DRAFT, not a received
+message — help them write, proofread, and improve it through this chat.
+Whenever you give a complete revised version of the draft that the user might
+want to insert as-is, put ONLY that email text (greeting through sign-off)
+inside a single fenced code block (triple backticks, no language tag) with
+nothing else inside it. Preserve the draft's existing signature/sign-off
+exactly as it already appears — do not remove, invent, or alter it. Any
+explanation of what you changed or why goes OUTSIDE the code block, never
+inside it.
+[/COMPOSE MODE]`;
+}
+
+/**
  * Builds the agent's system prompt, including the current email (if any).
  * Throws `BlockedByClassificationError` (data-classification.ts, ADR-005)
  * before embedding the email's subject/body when its sensitivity
@@ -622,7 +644,8 @@ export async function buildSystemPrompt(
   emailContext: EmailContext | null,
   settings: AddinSettings,
   policy: OrgPolicy = {},
-  styleProfile?: StyleProfile | null
+  styleProfile?: StyleProfile | null,
+  composeMode = false
 ): Promise<string> {
   const today = new Date().toISOString().split("T")[0];
   const accessDescription =
@@ -645,6 +668,7 @@ export async function buildSystemPrompt(
     ? `\n\n[CURRENT EMAIL]\nSubject: ${emailContext.subject}\nFrom: ${emailContext.from}\n---\n${emailContext.body}\n[/CURRENT EMAIL]`
     : "";
   const styleBlock = renderStyleProfileBlock(styleProfile);
+  const composeBlock = composeMode ? renderComposeModeBlock() : "";
 
   return `You are an AI email assistant running inside Microsoft Outlook.
 
@@ -698,7 +722,7 @@ plainly to the user instead of retrying.
 
 Mailbox access level: ${accessDescription}
 
-Today's date: ${today}.${emailBlock}${styleBlock}`;
+Today's date: ${today}.${emailBlock}${styleBlock}${composeBlock}`;
 }
 
 async function executeTool(

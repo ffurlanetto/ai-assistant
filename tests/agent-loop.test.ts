@@ -168,6 +168,18 @@ describe("buildSystemPrompt", () => {
     expect(prompt).not.toContain("[STYLE PROFILE]");
   });
 
+  it("BuildSystemPrompt_ComposeModeTrue_IncludesComposeModeBlockWithFencedCodeInstruction", async () => {
+    const prompt = await buildSystemPrompt(makeMockAdapter(), null, SETTINGS, {}, null, true);
+    expect(prompt).toContain("[COMPOSE MODE]");
+    expect(prompt).toMatch(/fenced code block/i);
+    expect(prompt).toMatch(/preserve the draft's existing signature/i);
+  });
+
+  it("BuildSystemPrompt_ComposeModeFalseOrOmitted_OmitsComposeModeBlock", async () => {
+    const prompt = await buildSystemPrompt(makeMockAdapter(), null, SETTINGS);
+    expect(prompt).not.toContain("[COMPOSE MODE]");
+  });
+
   it("BuildSystemPrompt_CurrentEmailBlockedByLabel_ThrowsBeforeEmbeddingBody", async () => {
     const ctx: EmailContext = {
       subject: "Q3 Budget",

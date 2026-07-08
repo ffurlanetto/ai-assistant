@@ -2,7 +2,11 @@ import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { FluentProvider } from '@fluentui/react-components';
-import { ChatMessage, stripMarkdownToPlainText } from '../../src/taskpane/components/ChatMessage';
+import {
+  ChatMessage,
+  stripMarkdownToPlainText,
+  extractEmailBodyForInsert,
+} from '../../src/taskpane/components/ChatMessage';
 import { bnpLightTheme } from '../../src/taskpane/theme';
 
 function wrap(ui: React.ReactElement) {
@@ -149,6 +153,36 @@ describe('stripMarkdownToPlainText', () => {
   it('StripMarkdown_WithPlainText_ReturnsUnchanged', () => {
     expect(stripMarkdownToPlainText('Hi there, I wanted to reach out about this.')).toBe(
       'Hi there, I wanted to reach out about this.'
+    );
+  });
+});
+
+describe('extractEmailBodyForInsert', () => {
+  it('ExtractEmailBody_WithFencedCodeBlockAndCommentary_ReturnsOnlyBlockContent', () => {
+    const content =
+      "Here's a proofread version, I fixed a typo and tightened the closing line:\n\n" +
+      '```\n' +
+      'Hi Sam,\n\nThanks for the update. Talk soon.\n\nBest,\nAlex\n' +
+      '```\n\n' +
+      'Let me know if you want it more formal.';
+    expect(extractEmailBodyForInsert(content)).toBe(
+      'Hi Sam,\n\nThanks for the update. Talk soon.\n\nBest,\nAlex'
+    );
+  });
+
+  it('ExtractEmailBody_WithLanguageTaggedFence_StripsTheTag', () => {
+    const content = '```text\nHi Sam,\n\nBest,\nAlex\n```';
+    expect(extractEmailBodyForInsert(content)).toBe('Hi Sam,\n\nBest,\nAlex');
+  });
+
+  it('ExtractEmailBody_WithMarkdownInsideFence_StripsFormattingToo', () => {
+    const content = '```\n**Hi Sam,**\n\n- point one\n\nBest,\nAlex\n```';
+    expect(extractEmailBodyForInsert(content)).toBe('Hi Sam,\n\npoint one\n\nBest,\nAlex');
+  });
+
+  it('ExtractEmailBody_WithNoFencedBlock_FallsBackToWholeMessagePlainTexted', () => {
+    expect(extractEmailBodyForInsert('Sure, **happy** to help with that.')).toBe(
+      'Sure, happy to help with that.'
     );
   });
 });

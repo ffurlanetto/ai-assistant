@@ -23,7 +23,7 @@ import {
   Board24Regular,
   TaskListSquareLtr24Regular,
 } from "@fluentui/react-icons";
-import { ChatMessage, stripMarkdownToPlainText } from "./ChatMessage";
+import { ChatMessage, extractEmailBodyForInsert } from "./ChatMessage";
 import { Citations } from "./Citations";
 import type { CitationSource } from "./Citations";
 import { QuickActions } from "./QuickActions";
@@ -60,7 +60,6 @@ import {
   addItemChangedHandler,
   removeItemChangedHandler,
 } from "../office-mail";
-import { confirmBatchAction } from "../triage";
 import {
   detectAdapter,
   connectGraphAdapter,
@@ -320,13 +319,9 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   }
 
   async function handleInsertIntoDraft(markdown: string): Promise<void> {
-    const confirmed = await confirmBatchAction(
-      "Replace the current draft with this text? This can't be undone."
-    );
-    if (!confirmed) return;
     setQuickActionFeedback(null);
     try {
-      await insertReplyBody(stripMarkdownToPlainText(markdown));
+      await insertReplyBody(extractEmailBodyForInsert(markdown));
       setQuickActionFeedback({ intent: "success", text: "Draft updated." });
     } catch (error) {
       debugLog("quick-action:insert-into-draft-failed", { error: String(error) });
@@ -432,7 +427,14 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
     try {
       const systemMessage: Message = {
         role: "system",
-        content: await buildSystemPrompt(adapter, emailContext, settings, policy, styleProfile),
+        content: await buildSystemPrompt(
+          adapter,
+          emailContext,
+          settings,
+          policy,
+          styleProfile,
+          composeMode
+        ),
       };
 
       setMessages((prev) => [...prev, userMessage]);
