@@ -5,6 +5,26 @@ import { FluentProvider } from "@fluentui/react-components";
 import { ChatPanel } from "../../src/taskpane/components/ChatPanel";
 import { bnpLightTheme } from "../../src/taskpane/theme";
 
+// `@fluentui/react-components`'s overflow hooks decide header-action visibility using
+// real ResizeObserver + layout geometry, which jsdom does not compute. Mock just those
+// two hooks (everything else passes through to the real module) so tests can force the
+// "collapsed" (overflowing) state deterministically, independent of Fluent's own
+// (separately tested) measurement algorithm.
+const overflowMock = vi.hoisted(() => ({ hiddenIds: new Set<string>() }));
+
+vi.mock("@fluentui/react-components", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@fluentui/react-components")>();
+  return {
+    ...actual,
+    useIsOverflowItemVisible: (id: string) => !overflowMock.hiddenIds.has(id),
+    useOverflowMenu: () => ({
+      ref: { current: null },
+      overflowCount: overflowMock.hiddenIds.size,
+      isOverflowing: overflowMock.hiddenIds.size > 0,
+    }),
+  };
+});
+
 vi.mock("../../src/taskpane/office-mail", () => ({
   getEmailContext: vi.fn().mockResolvedValue(null),
   hasActiveMailItem: vi.fn(() => false),
@@ -1244,5 +1264,72 @@ describe("ChatPanel folder/tag suggestions", () => {
         await screen.findByText(/couldn't apply tags: graph api error: bad request/i)
       ).not.toBeNull();
     });
+  });
+});
+
+describe("ChatPanel header actions overflow", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    overflowMock.hiddenIds = new Set();
+    vi.mocked(getEmailContext).mockResolvedValue(null);
+    vi.mocked(detectAdapter).mockResolvedValue({ type: "officejs" } as never);
+    vi.mocked(loadStyleProfile).mockReturnValue(null);
+    vi.mocked(loadSettings).mockReturnValue({
+      baseUrl: "https://api.openai.com/v1",
+      apiKey: "sk-test",
+      model: "gpt-4o-mini",
+      graphClientId: "",
+    });
+    vi.mocked(loadDashboard).mockResolvedValue({
+      unreadCount: 0,
+      needsReply: [],
+      meetings: [],
+      categories: [],
+      meetingsUnavailable: false,
+    });
+  });
+
+  it("ChatPanel_HeaderActionsFit_ShowsIndividualButtonsAndNoMoreActionsMenu", async () => {
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    await screen.findByRole("button", { name: /dashboard/i });
+    expect(screen.queryByRole("button", { name: /more actions/i })).toBeNull();
+  });
+
+  it("ChatPanel_HeaderActionsOverflow_ShowsMoreActionsMenuWithOverflowCount", async () => {
+    overflowMock.hiddenIds = new Set(["dashboard", "tasks", "history", "rules", "settings", "clear"]);
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    expect(await screen.findByRole("button", { name: /6 more actions/i })).not.toBeNull();
+  });
+
+  it("ChatPanel_HeaderActionsOverflow_MenuListsEachCollapsedActionByLabel", async () => {
+    overflowMock.hiddenIds = new Set(["dashboard", "tasks", "history", "rules", "settings", "clear"]);
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: /more actions/i }));
+
+    expect(await screen.findByRole("menuitem", { name: /^dashboard$/i })).not.toBeNull();
+    expect(screen.getByRole("menuitem", { name: /^tasks$/i })).not.toBeNull();
+    expect(screen.getByRole("menuitem", { name: /conversation history/i })).not.toBeNull();
+    expect(screen.getByRole("menuitem", { name: /triage rules/i })).not.toBeNull();
+    expect(screen.getByRole("menuitem", { name: /^settings$/i })).not.toBeNull();
+    expect(screen.getByRole("menuitem", { name: /clear chat/i })).not.toBeNull();
+  });
+
+  it("ChatPanel_HeaderActionsOverflow_ClickingSettingsMenuItemCallsOnSettings", async () => {
+    overflowMock.hiddenIds = new Set(["settings"]);
+    const onSettings = vi.fn();
+    wrap(<ChatPanel onSettings={onSettings} />);
+    fireEvent.click(await screen.findByRole("button", { name: /1 more actions/i }));
+
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^settings$/i }));
+    expect(onSettings).toHaveBeenCalled();
+  });
+
+  it("ChatPanel_HeaderActionsOverflow_ClickingDashboardMenuItemOpensDashboard", async () => {
+    overflowMock.hiddenIds = new Set(["dashboard"]);
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: /1 more actions/i }));
+
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^dashboard$/i }));
+    await waitFor(() => expect(loadDashboard).toHaveBeenCalled());
   });
 });

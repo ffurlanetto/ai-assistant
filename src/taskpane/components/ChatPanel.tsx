@@ -13,6 +13,10 @@ import {
   MenuList,
   MenuItem,
   MenuGroupHeader,
+  Overflow,
+  OverflowItem,
+  useIsOverflowItemVisible,
+  useOverflowMenu,
   tokens,
 } from "@fluentui/react-components";
 import {
@@ -22,6 +26,7 @@ import {
   HistoryRegular,
   Board24Regular,
   TaskListSquareLtr24Regular,
+  MoreHorizontal24Regular,
 } from "@fluentui/react-icons";
 import { ChatMessage, extractEmailBodyForInsert } from "./ChatMessage";
 import { Citations } from "./Citations";
@@ -113,6 +118,62 @@ interface ChatPanelProps {
    * user override — see CLAUDE.md B6/B7 and the governance (gap-5) plan.
    */
   policy?: OrgPolicy;
+}
+
+interface HeaderAction {
+  id: string;
+  label: string;
+  icon: React.ReactElement;
+  onClick: () => void;
+}
+
+function HeaderActionButton({ action }: { action: HeaderAction }) {
+  return (
+    <Tooltip content={action.label} relationship="label">
+      <Button
+        appearance="subtle"
+        size="small"
+        icon={action.icon}
+        aria-label={action.label}
+        onClick={action.onClick}
+      />
+    </Tooltip>
+  );
+}
+
+function HeaderOverflowMenuItem({ action }: { action: HeaderAction }) {
+  const isVisible = useIsOverflowItemVisible(action.id);
+  if (isVisible) return null;
+  return (
+    <MenuItem icon={action.icon} onClick={action.onClick}>
+      {action.label}
+    </MenuItem>
+  );
+}
+
+function HeaderOverflowMenu({ actions }: { actions: HeaderAction[] }) {
+  const { ref, overflowCount, isOverflowing } = useOverflowMenu<HTMLButtonElement>();
+  if (!isOverflowing) return null;
+  return (
+    <Menu>
+      <MenuTrigger disableButtonEnhancement>
+        <Button
+          ref={ref}
+          appearance="subtle"
+          size="small"
+          icon={<MoreHorizontal24Regular />}
+          aria-label={`${overflowCount} more actions`}
+        />
+      </MenuTrigger>
+      <MenuPopover>
+        <MenuList>
+          {actions.map((action) => (
+            <HeaderOverflowMenuItem key={action.id} action={action} />
+          ))}
+        </MenuList>
+      </MenuPopover>
+    </Menu>
+  );
 }
 
 export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} }: ChatPanelProps) {
@@ -789,6 +850,33 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
     );
   }
 
+  const headerActions: HeaderAction[] = [
+    {
+      id: "dashboard",
+      label: "Dashboard",
+      icon: <Board24Regular />,
+      onClick: () => void openDashboard(),
+    },
+    { id: "tasks", label: "Tasks", icon: <TaskListSquareLtr24Regular />, onClick: openTasks },
+    {
+      id: "history",
+      label: "Conversation history",
+      icon: <HistoryRegular />,
+      onClick: () => {
+        setConversations(listConversations());
+        setShowHistory(true);
+      },
+    },
+    {
+      id: "rules",
+      label: "Triage rules",
+      icon: <TextBulletListSquare24Regular />,
+      onClick: () => setShowRules(true),
+    },
+    { id: "settings", label: "Settings", icon: <Settings24Regular />, onClick: onSettings },
+    { id: "clear", label: "Clear chat", icon: <Dismiss24Regular />, onClick: clearChat },
+  ];
+
   return (
     <div
       style={{
@@ -823,111 +911,75 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
         >
           {appName}
         </Text>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-          {adapter && adapter.type !== "unavailable" && (
-            <Menu>
-              <MenuTrigger disableButtonEnhancement>
-                <button
-                  type="button"
-                  aria-label="Account menu"
-                  style={{ background: "none", border: "none", padding: 0, cursor: "pointer" }}
-                >
-                  {reconnecting ? (
-                    <Spinner size="tiny" />
-                  ) : (
-                    <Badge
-                      color={adapter.type === "graph" ? "success" : "warning"}
-                      appearance="tint"
-                      size="medium"
-                    >
-                      {adapter.type === "graph" ? "Full access" : "Limited access"}
-                    </Badge>
-                  )}
-                </button>
-              </MenuTrigger>
-              <MenuPopover>
-                <MenuList>
-                  {accountName && <MenuGroupHeader>{accountName}</MenuGroupHeader>}
-                  <MenuItem onClick={() => void handleReconnect("switch_account")}>
-                    Switch account
-                  </MenuItem>
-                  <MenuItem onClick={() => void handleReconnect("expand_permissions")}>
-                    Grant more permissions
-                  </MenuItem>
-                  <MenuItem onClick={() => void handleDisconnect()}>Disconnect</MenuItem>
-                  <MenuItem onClick={onSettings}>Manage in Settings</MenuItem>
-                </MenuList>
-              </MenuPopover>
-            </Menu>
-          )}
-          {adapter?.type === "unavailable" && (
-            <Badge
-              color="danger"
-              appearance="tint"
-              size="medium"
-              role="button"
-              tabIndex={0}
-              onClick={() => void handleConnect()}
-              onKeyDown={(e: React.KeyboardEvent) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  void handleConnect();
-                }
-              }}
-              style={{ cursor: "pointer" }}
-              aria-label="Not connected. Click to connect your account."
-            >
-              Not connected
-            </Badge>
-          )}
-          <Button
-            appearance="subtle"
-            size="small"
-            icon={<Board24Regular />}
-            aria-label="Dashboard"
-            onClick={() => void openDashboard()}
-          />
-          <Button
-            appearance="subtle"
-            size="small"
-            icon={<TaskListSquareLtr24Regular />}
-            aria-label="Tasks"
-            onClick={openTasks}
-          />
-          <Button
-            appearance="subtle"
-            size="small"
-            icon={<HistoryRegular />}
-            aria-label="Conversation history"
-            onClick={() => {
-              setConversations(listConversations());
-              setShowHistory(true);
-            }}
-          />
-          <Tooltip content="Triage rules" relationship="label">
-            <Button
-              appearance="subtle"
-              icon={<TextBulletListSquare24Regular />}
-              onClick={() => setShowRules(true)}
-              aria-label="Triage rules"
-            />
-          </Tooltip>
-          <Tooltip content="Settings" relationship="label">
-            <Button
-              appearance="subtle"
-              icon={<Settings24Regular />}
-              onClick={onSettings}
-              aria-label="Settings"
-            />
-          </Tooltip>
-          <Tooltip content="Clear chat" relationship="label">
-            <Button
-              appearance="subtle"
-              icon={<Dismiss24Regular />}
-              onClick={clearChat}
-              aria-label="Clear chat"
-            />
-          </Tooltip>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", flexShrink: 0 }}>
+            {adapter && adapter.type !== "unavailable" && (
+              <Menu>
+                <MenuTrigger disableButtonEnhancement>
+                  <button
+                    type="button"
+                    aria-label="Account menu"
+                    style={{ background: "none", border: "none", padding: 0, cursor: "pointer" }}
+                  >
+                    {reconnecting ? (
+                      <Spinner size="tiny" />
+                    ) : (
+                      <Badge
+                        color={adapter.type === "graph" ? "success" : "warning"}
+                        appearance="tint"
+                        size="medium"
+                      >
+                        {adapter.type === "graph" ? "Full access" : "Limited access"}
+                      </Badge>
+                    )}
+                  </button>
+                </MenuTrigger>
+                <MenuPopover>
+                  <MenuList>
+                    {accountName && <MenuGroupHeader>{accountName}</MenuGroupHeader>}
+                    <MenuItem onClick={() => void handleReconnect("switch_account")}>
+                      Switch account
+                    </MenuItem>
+                    <MenuItem onClick={() => void handleReconnect("expand_permissions")}>
+                      Grant more permissions
+                    </MenuItem>
+                    <MenuItem onClick={() => void handleDisconnect()}>Disconnect</MenuItem>
+                    <MenuItem onClick={onSettings}>Manage in Settings</MenuItem>
+                  </MenuList>
+                </MenuPopover>
+              </Menu>
+            )}
+            {adapter?.type === "unavailable" && (
+              <Badge
+                color="danger"
+                appearance="tint"
+                size="medium"
+                role="button"
+                tabIndex={0}
+                onClick={() => void handleConnect()}
+                onKeyDown={(e: React.KeyboardEvent) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    void handleConnect();
+                  }
+                }}
+                style={{ cursor: "pointer" }}
+                aria-label="Not connected. Click to connect your account."
+              >
+                Not connected
+              </Badge>
+            )}
+          </div>
+          <Overflow minimumVisible={0}>
+            <div style={{ display: "flex", alignItems: "center", gap: 4, minWidth: 0 }}>
+              {headerActions.map((action) => (
+                <OverflowItem key={action.id} id={action.id}>
+                  <HeaderActionButton action={action} />
+                </OverflowItem>
+              ))}
+              <HeaderOverflowMenu actions={headerActions} />
+            </div>
+          </Overflow>
         </div>
       </div>
 
