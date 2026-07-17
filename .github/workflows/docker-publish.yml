@@ -33,7 +33,28 @@ jobs:
             echo "tag=edge" >> "$GITHUB_OUTPUT"
           fi
 
+      # Scaleway credentials are provisioned manually as repo secrets
+      # (docs/deployment-scaleway.md) — never generated or stored by this
+      # workflow. Until they're configured, degrade to a clean skip instead
+      # of failing: without this check, docker/login-action silently falls
+      # back to Docker Hub (empty registry input) and fails with a
+      # confusing "docker.io unauthorized" error instead of a clear signal
+      # that setup is incomplete.
+      - name: Check Scaleway credentials configured
+        id: scw_check
+        run: |
+          if [ -n "${{ secrets.SCW_CONTAINER_REGISTRY_ENDPOINT }}" ] && [ -n "${{ secrets.SCW_SECRET_KEY }}" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Scaleway credentials not configured
+        if: steps.scw_check.outputs.configured != 'true'
+        run: echo "::warning::Scaleway secrets (SCW_CONTAINER_REGISTRY_ENDPOINT, SCW_SECRET_KEY) are not configured on this repository — skipping registry push. See docs/deployment-scaleway.md."
+
       - name: Log in to Scaleway Container Registry
+        if: steps.scw_check.outputs.configured == 'true'
         uses: docker/login-action@v3
         with:
           registry: ${{ secrets.SCW_CONTAINER_REGISTRY_ENDPOINT }}
@@ -41,9 +62,11 @@ jobs:
           password: ${{ secrets.SCW_SECRET_KEY }}
 
       - name: Set up Docker Buildx
+        if: steps.scw_check.outputs.configured == 'true'
         uses: docker/setup-buildx-action@v3
 
       - name: Build and push
+        if: steps.scw_check.outputs.configured == 'true'
         uses: docker/build-push-action@v6
         with:
           context: .

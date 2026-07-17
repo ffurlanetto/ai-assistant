@@ -14,6 +14,12 @@ export interface AddinSettings {
   /** When true, the current email is auto-classified on open (sends body to the
    * AI endpoint). Off by default — egress is opt-in. */
   autoAnalyze: boolean;
+  /** Global switch for the Purview sensitivity-label / content-heuristic gate
+   * (see data-classification.ts). `false` = unchanged legacy behavior — no
+   * check at all, exactly as before this feature existed. `true` (default) =
+   * every email is checked before being sent to the AI endpoint. Org-lockable
+   * via config.json (see policy.ts). */
+  purviewFilterEnabled: boolean;
 }
 
 const DEFAULTS: AddinSettings = {
@@ -22,6 +28,7 @@ const DEFAULTS: AddinSettings = {
   model: DEFAULT_MODEL,
   graphClientId: "",
   autoAnalyze: false,
+  purviewFilterEnabled: true,
 };
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
@@ -71,6 +78,8 @@ export function loadSettings(): AddinSettings {
     model: (rs.get("model") as string | undefined) ?? DEFAULTS.model,
     graphClientId: (rs.get("graphClientId") as string | undefined) ?? DEFAULTS.graphClientId,
     autoAnalyze: (rs.get("autoAnalyze") as boolean | undefined) ?? DEFAULTS.autoAnalyze,
+    purviewFilterEnabled:
+      (rs.get("purviewFilterEnabled") as boolean | undefined) ?? DEFAULTS.purviewFilterEnabled,
   };
 }
 
@@ -158,6 +167,7 @@ export async function saveSettings(settings: AddinSettings): Promise<void> {
   rs.set("model", settings.model);
   rs.set("graphClientId", settings.graphClientId);
   rs.set("autoAnalyze", settings.autoAnalyze);
+  rs.set("purviewFilterEnabled", settings.purviewFilterEnabled);
   return new Promise((resolve, reject) => {
     rs.saveAsync((result: Office.AsyncResult<void>) => {
       if (result.status === Office.AsyncResultStatus.Succeeded) {

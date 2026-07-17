@@ -5,9 +5,32 @@ import { FluentProvider } from "@fluentui/react-components";
 import { ChatPanel } from "../../src/taskpane/components/ChatPanel";
 import { bnpLightTheme } from "../../src/taskpane/theme";
 
+// `@fluentui/react-components`'s overflow hooks decide header-action visibility using
+// real ResizeObserver + layout geometry, which jsdom does not compute. Mock just those
+// two hooks (everything else passes through to the real module) so tests can force the
+// "collapsed" (overflowing) state deterministically, independent of Fluent's own
+// (separately tested) measurement algorithm.
+const overflowMock = vi.hoisted(() => ({ hiddenIds: new Set<string>() }));
+
+vi.mock("@fluentui/react-components", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@fluentui/react-components")>();
+  return {
+    ...actual,
+    useIsOverflowItemVisible: (id: string) => !overflowMock.hiddenIds.has(id),
+    useOverflowMenu: () => ({
+      ref: { current: null },
+      overflowCount: overflowMock.hiddenIds.size,
+      isOverflowing: overflowMock.hiddenIds.size > 0,
+    }),
+  };
+});
+
 vi.mock("../../src/taskpane/office-mail", () => ({
   getEmailContext: vi.fn().mockResolvedValue(null),
   hasActiveMailItem: vi.fn(() => false),
+  isComposeMode: vi.fn(() => false),
+  insertReplyBody: vi.fn().mockResolvedValue(undefined),
+  getComposeBodyHtml: vi.fn().mockResolvedValue(""),
   addItemChangedHandler: vi.fn(),
   removeItemChangedHandler: vi.fn(),
 }));
@@ -67,6 +90,20 @@ vi.mock("../../src/taskpane/ai-client", async () => {
 
 vi.mock("../../src/taskpane/insights", () => ({ classifyEmail: vi.fn() }));
 
+// Keep the real ensureFolderId/ensureTagsExist (pure orchestration, worth
+// exercising end-to-end) but stub the two AI-calling functions.
+vi.mock("../../src/taskpane/suggestions", async () => {
+  const actual =
+    await vi.importActual<typeof import("../../src/taskpane/suggestions")>(
+      "../../src/taskpane/suggestions"
+    );
+  return {
+    ...actual,
+    suggestFolders: vi.fn(),
+    suggestTags: vi.fn(),
+  };
+});
+
 vi.mock("../../src/taskpane/settings", () => {
   const loadSettings = vi.fn().mockReturnValue({
     baseUrl: "https://api.openai.com/v1",
@@ -108,6 +145,9 @@ vi.mock("../../src/taskpane/settings", () => {
 import {
   getEmailContext,
   hasActiveMailItem,
+  isComposeMode,
+  insertReplyBody,
+  getComposeBodyHtml,
   addItemChangedHandler,
   removeItemChangedHandler,
 } from "../../src/taskpane/office-mail";
@@ -124,8 +164,10 @@ import {
   getConsentScopes,
 } from "../../src/taskpane/mailbox-adapter";
 import { loadDashboard } from "../../src/taskpane/dashboard";
-import { sendChat } from "../../src/taskpane/ai-client";
+import { AiError, sendChat } from "../../src/taskpane/ai-client";
 import { classifyEmail } from "../../src/taskpane/insights";
+import { suggestFolders, suggestTags } from "../../src/taskpane/suggestions";
+import { BlockedByClassificationError } from "../../src/taskpane/data-classification";
 
 function wrap(ui: React.ReactElement) {
   return render(<FluentProvider theme={bnpLightTheme}>{ui}</FluentProvider>);
@@ -448,56 +490,70 @@ describe("ChatPanel", () => {
     await waitFor(() => expect(screen.queryByText(/full access/i)).not.toBeNull());
   });
 
-  it("ChatPanel_WhenToolNeedsConsent_ShowsGrantPermissionButtonThenElevates", async () => {
-    vi.mocked(isGraphConsentError).mockReturnValue(true);
-    vi.mocked(runAgentLoop).mockRejectedValue(new Error("needs consent"));
-    vi.mocked(elevateGraphAdapter).mockResolvedValue({ type: "graph" } as never);
-    wrap(<ChatPanel onSettings={onSettings} />);
-    await waitFor(() => screen.queryByRole("textbox") !== null);
+  it(
+    "ChatPanel_WhenToolNeedsConsent_ShowsGrantPermissionButtonThenElevates",
+    async () => {
+      vi.mocked(isGraphConsentError).mockReturnValue(true);
+      vi.mocked(runAgentLoop).mockRejectedValue(new Error("needs consent"));
+      vi.mocked(elevateGraphAdapter).mockResolvedValue({ type: "graph" } as never);
+      wrap(<ChatPanel onSettings={onSettings} />);
+      await waitFor(() => screen.queryByRole("textbox") !== null);
 
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Label this email" } });
-    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+      fireEvent.change(screen.getByRole("textbox"), { target: { value: "Label this email" } });
+      fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
-    await waitFor(() =>
-      expect(screen.queryByRole("button", { name: /grant permission/i })).not.toBeNull()
-    );
+      await waitFor(() =>
+        expect(screen.queryByRole("button", { name: /grant permission/i })).not.toBeNull()
+      );
 
-    fireEvent.click(screen.getByRole("button", { name: /grant permission/i }));
+      fireEvent.click(screen.getByRole("button", { name: /grant permission/i }));
 
-    await waitFor(() => expect(elevateGraphAdapter).toHaveBeenCalled());
-    await waitFor(() =>
-      expect(screen.queryByRole("button", { name: /grant permission/i })).toBeNull()
-    );
-  });
+      await waitFor(() => expect(elevateGraphAdapter).toHaveBeenCalled());
+      await waitFor(() =>
+        expect(screen.queryByRole("button", { name: /grant permission/i })).toBeNull()
+      );
+    },
+    // This test's full render + two waitFor cycles sits right at the default
+    // 5000ms vitest timeout under CI load (observed 5503ms/5692ms on a
+    // shared runner vs. ~1.6s locally) — give it headroom rather than chase
+    // a flake that doesn't reproduce locally.
+    15000
+  );
 
-  it("ChatPanel_WhenToolNeedsConsent_ElevatesOnlyTheSpecificScopeTheToolNeeded", async () => {
-    // I1: a label/delete tool only needs MailboxSettings.ReadWrite — the
-    // re-consent popup must request only that, never the full feature-scope
-    // bundle (which would drag in the admin-consent-only
-    // RecordsManagement.ReadWrite.All and break "Grant permission" for a
-    // non-admin user).
-    vi.mocked(isGraphConsentError).mockReturnValue(true);
-    vi.mocked(getConsentScopes).mockReturnValue(["MailboxSettings.ReadWrite"]);
-    vi.mocked(runAgentLoop).mockRejectedValue(new Error("needs consent"));
-    vi.mocked(elevateGraphAdapter).mockResolvedValue({ type: "graph" } as never);
-    wrap(<ChatPanel onSettings={onSettings} />);
-    await waitFor(() => screen.queryByRole("textbox") !== null);
+  it(
+    "ChatPanel_WhenToolNeedsConsent_ElevatesOnlyTheSpecificScopeTheToolNeeded",
+    async () => {
+      // I1: a label/delete tool only needs MailboxSettings.ReadWrite — the
+      // re-consent popup must request only that, never the full feature-scope
+      // bundle (which would drag in the admin-consent-only
+      // RecordsManagement.ReadWrite.All and break "Grant permission" for a
+      // non-admin user).
+      vi.mocked(isGraphConsentError).mockReturnValue(true);
+      vi.mocked(getConsentScopes).mockReturnValue(["MailboxSettings.ReadWrite"]);
+      vi.mocked(runAgentLoop).mockRejectedValue(new Error("needs consent"));
+      vi.mocked(elevateGraphAdapter).mockResolvedValue({ type: "graph" } as never);
+      wrap(<ChatPanel onSettings={onSettings} />);
+      await waitFor(() => screen.queryByRole("textbox") !== null);
 
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Label this email" } });
-    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+      fireEvent.change(screen.getByRole("textbox"), { target: { value: "Label this email" } });
+      fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
-    await waitFor(() =>
-      expect(screen.queryByRole("button", { name: /grant permission/i })).not.toBeNull()
-    );
+      await waitFor(() =>
+        expect(screen.queryByRole("button", { name: /grant permission/i })).not.toBeNull()
+      );
 
-    fireEvent.click(screen.getByRole("button", { name: /grant permission/i }));
+      fireEvent.click(screen.getByRole("button", { name: /grant permission/i }));
 
-    await waitFor(() =>
-      expect(elevateGraphAdapter).toHaveBeenCalledWith(expect.anything(), [
-        "MailboxSettings.ReadWrite",
-      ])
-    );
-  });
+      await waitFor(() =>
+        expect(elevateGraphAdapter).toHaveBeenCalledWith(expect.anything(), [
+          "MailboxSettings.ReadWrite",
+        ])
+      );
+    },
+    // Same CI-load headroom as the sibling test above (observed 4660-4975ms,
+    // right at the default 5000ms edge).
+    15000
+  );
 
   it("ChatPanel_WhenConnectFails_ShowsError", async () => {
     vi.mocked(detectAdapter).mockResolvedValue({ type: "unavailable" } as never);
@@ -801,5 +857,479 @@ describe("ChatPanel quick actions gating", () => {
     wrap(<ChatPanel onSettings={onSettings} />);
     fireEvent.click(await screen.findByRole("button", { name: /analyze this email/i }));
     expect(onSettings).toHaveBeenCalled();
+  });
+});
+
+describe("ChatPanel compose mode", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(hasActiveMailItem).mockReturnValue(true);
+    vi.mocked(isComposeMode).mockReturnValue(true);
+    vi.mocked(detectAdapter).mockResolvedValue({ type: "graph" } as never);
+    vi.mocked(loadStyleProfile).mockReturnValue(null);
+    vi.mocked(getEmailContext).mockResolvedValue({
+      subject: "Draft subject",
+      from: "",
+      body: "Hi there, I wanted to reach out about...",
+    });
+    vi.mocked(loadSettings).mockReturnValue({
+      baseUrl: "https://api.openai.com/v1",
+      apiKey: "sk-test",
+      model: "gpt-4o-mini",
+      graphClientId: "",
+      autoAnalyze: true,
+    });
+  });
+
+  it("ChatPanel_ComposeMode_HidesAnalysisBanner", async () => {
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    await screen.findByText("Proofread");
+    expect(classifyEmail).not.toHaveBeenCalled();
+    expect(screen.queryByText(/analyzing/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: /analyze this email/i })).toBeNull();
+  });
+
+  it("ChatPanel_ComposeMode_ShowsWritingActionsInsteadOfReadActions", async () => {
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    expect(await screen.findByText("Proofread")).not.toBeNull();
+    expect(screen.getByText("Improve")).not.toBeNull();
+    expect(screen.queryByText("Summarize")).toBeNull();
+    expect(screen.queryByText("Draft Reply")).toBeNull();
+    expect(screen.queryByText("Suggest Folder")).toBeNull();
+    expect(screen.queryByText("Suggest Tags")).toBeNull();
+  });
+
+  it("ChatPanel_ComposeMode_UpdatesInputPlaceholder", async () => {
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    expect(
+      await screen.findByPlaceholderText(/help write, proofread, or improve this email/i)
+    ).not.toBeNull();
+  });
+
+  it("ChatPanel_ReadMode_KeepsReadActionsAndAnalysisBanner", async () => {
+    vi.mocked(isComposeMode).mockReturnValue(false);
+    vi.mocked(classifyEmail).mockResolvedValue({
+      urgency: "high",
+      actions: ["reply"],
+      asks: [],
+      intent: "Wants payment now",
+    });
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    expect(await screen.findByText("Summarize")).not.toBeNull();
+    expect(screen.getByText("Draft Reply")).not.toBeNull();
+    expect(screen.queryByText("Proofread")).toBeNull();
+    await waitFor(() => expect(classifyEmail).toHaveBeenCalled());
+  });
+});
+
+describe("ChatPanel insert into draft (compose mode)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(hasActiveMailItem).mockReturnValue(true);
+    vi.mocked(isComposeMode).mockReturnValue(true);
+    vi.mocked(detectAdapter).mockResolvedValue({ type: "graph" } as never);
+    vi.mocked(loadStyleProfile).mockReturnValue(null);
+    vi.mocked(getEmailContext).mockResolvedValue({
+      subject: "Draft subject",
+      from: "",
+      body: "Hi there, I wanted to reach out about...",
+    });
+    vi.mocked(loadSettings).mockReturnValue({
+      baseUrl: "https://api.openai.com/v1",
+      apiKey: "sk-test",
+      model: "gpt-4o-mini",
+      graphClientId: "",
+      autoAnalyze: true,
+    });
+    vi.mocked(insertReplyBody).mockResolvedValue(undefined);
+    vi.mocked(getComposeBodyHtml).mockResolvedValue("");
+  });
+
+  async function sendMessageAndGetInsertButton() {
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    await waitFor(() => screen.queryByRole("textbox") !== null);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Proofread this" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+    await screen.findByText("Here is your answer.");
+    return screen.findByRole("button", { name: /insert into email/i });
+  }
+
+  it("ChatPanel_ComposeMode_ShowsInsertButtonOnAssistantMessage", async () => {
+    expect(await sendMessageAndGetInsertButton()).not.toBeNull();
+  });
+
+  it("ChatPanel_InsertIntoEmail_WhenClicked_CallsInsertReplyBodyImmediatelyAndShowsToast", async () => {
+    const insertButton = await sendMessageAndGetInsertButton();
+    fireEvent.click(insertButton);
+
+    // No confirmation dialog: clicking the button IS the user's confirmation.
+    // No signature was captured (getComposeBodyHtml resolves "" in this
+    // test), so the second argument is the default empty tail.
+    await waitFor(() => expect(insertReplyBody).toHaveBeenCalledWith("Here is your answer.", ""));
+    expect(await screen.findByText("Draft updated.")).not.toBeNull();
+  });
+
+  it("ChatPanel_InsertIntoEmail_WithCapturedSignature_AppendsItAsTheSecondArgument", async () => {
+    vi.mocked(getComposeBodyHtml).mockResolvedValue('<div id="Signature">Best, Alex</div>');
+    const insertButton = await sendMessageAndGetInsertButton();
+    fireEvent.click(insertButton);
+
+    await waitFor(() =>
+      expect(insertReplyBody).toHaveBeenCalledWith(
+        "Here is your answer.",
+        '<div id="Signature">Best, Alex</div>'
+      )
+    );
+  });
+
+  it("ChatPanel_InsertIntoEmail_WithFencedCodeBlockReply_InsertsOnlyBlockContent", async () => {
+    vi.mocked(runAgentLoop).mockResolvedValueOnce({
+      text:
+        "Here's a tightened version, I fixed the greeting:\n\n" +
+        "```\nHi Sam,\n\nThanks for the update.\n\nBest,\nAlex\n```\n\n" +
+        "Let me know if you'd like it shorter.",
+      sources: [],
+    });
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    await waitFor(() => screen.queryByRole("textbox") !== null);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Proofread this" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /insert into email/i }));
+
+    await waitFor(() =>
+      expect(insertReplyBody).toHaveBeenCalledWith(
+        "Hi Sam,\n\nThanks for the update.\n\nBest,\nAlex",
+        ""
+      )
+    );
+  });
+
+  it("ChatPanel_InsertIntoEmail_WhenInsertRejects_ShowsErrorToastWithDetail", async () => {
+    vi.mocked(insertReplyBody).mockRejectedValue(new Error("Compose not active"));
+    const insertButton = await sendMessageAndGetInsertButton();
+    fireEvent.click(insertButton);
+
+    expect(
+      await screen.findByText(/couldn't update the draft: compose not active/i)
+    ).not.toBeNull();
+  });
+
+  it("ChatPanel_ReadMode_DoesNotShowInsertButton", async () => {
+    vi.mocked(isComposeMode).mockReturnValue(false);
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    await waitFor(() => screen.queryByRole("textbox") !== null);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Hello" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+    await screen.findByText("Here is your answer.");
+    expect(screen.queryByRole("button", { name: /insert into email/i })).toBeNull();
+  });
+});
+
+describe("ChatPanel folder/tag suggestions", () => {
+  const FOLDERS = [
+    { id: "f1", displayName: "Finance" },
+    { id: "f2", displayName: "Personal" },
+  ];
+  const TAGS = [{ id: "c1", displayName: "Urgent", color: "preset0" }];
+
+  function makeAdapter(overrides: Record<string, unknown> = {}) {
+    return {
+      type: "graph",
+      listFolders: vi.fn().mockResolvedValue(FOLDERS),
+      createFolder: vi.fn().mockResolvedValue({ id: "f3", displayName: "Archive" }),
+      moveEmail: vi.fn().mockResolvedValue(undefined),
+      listLabels: vi.fn().mockResolvedValue(TAGS),
+      createLabel: vi.fn().mockResolvedValue({ id: "c2", displayName: "New Tag", color: "preset1" }),
+      applyLabel: vi.fn().mockResolvedValue(undefined),
+      getSensitivityLabel: vi.fn().mockResolvedValue(null),
+      ...overrides,
+    };
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(hasActiveMailItem).mockReturnValue(true);
+    vi.mocked(getEmailContext).mockResolvedValue({
+      subject: "Invoice",
+      from: "billing@x.com",
+      body: "Pay soon.",
+      id: "msg1",
+    });
+    vi.mocked(loadSettings).mockReturnValue({
+      baseUrl: "https://api.openai.com/v1",
+      apiKey: "sk-test",
+      model: "gpt-4o-mini",
+      graphClientId: "",
+      autoAnalyze: false,
+      purviewFilterEnabled: false,
+    });
+    vi.mocked(loadStyleProfile).mockReturnValue(null);
+  });
+
+  it("ChatPanel_SuggestFolderExistingName_MovesWithoutCreating", async () => {
+    const adapter = makeAdapter();
+    vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+    vi.mocked(suggestFolders).mockResolvedValue([{ name: "Finance", reason: "invoice" }]);
+
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: /suggest folder/i }));
+    fireEvent.click(await screen.findByText("Finance"));
+
+    await waitFor(() => expect(adapter.moveEmail).toHaveBeenCalledWith("msg1", "f1"));
+    expect(adapter.createFolder).not.toHaveBeenCalled();
+    expect(await screen.findByText(/moved to "finance"/i)).not.toBeNull();
+  });
+
+  it("ChatPanel_SuggestFolderNewName_CreatesThenMoves", async () => {
+    const adapter = makeAdapter();
+    vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+    vi.mocked(suggestFolders).mockResolvedValue([{ name: "Archive", reason: "old" }]);
+
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: /suggest folder/i }));
+    fireEvent.click(await screen.findByText("Archive"));
+
+    await waitFor(() => expect(adapter.createFolder).toHaveBeenCalledWith("Archive"));
+    expect(adapter.moveEmail).toHaveBeenCalledWith("msg1", "f3");
+  });
+
+  it("ChatPanel_SuggestTagsMixedSelection_CreatesMissingThenAppliesAll", async () => {
+    const adapter = makeAdapter();
+    vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+    vi.mocked(suggestTags).mockResolvedValue([{ name: "New Tag", reason: "new" }]);
+
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: /suggest tags/i }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: /new tag/i }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /urgent/i }));
+    fireEvent.click(screen.getByRole("button", { name: /apply \(2\)/i }));
+
+    await waitFor(() => expect(adapter.createLabel).toHaveBeenCalledWith("New Tag"));
+    expect(adapter.createLabel).not.toHaveBeenCalledWith("Urgent");
+    expect(adapter.applyLabel).toHaveBeenCalledWith(
+      "msg1",
+      expect.arrayContaining(["New Tag", "Urgent"])
+    );
+    expect(await screen.findByText(/applied 2 tags/i)).not.toBeNull();
+  });
+
+  it("ChatPanel_SuggestFolderBlockedByClassification_ShowsGenericMessage", async () => {
+    const adapter = makeAdapter();
+    vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+    vi.mocked(suggestFolders).mockRejectedValue(
+      new BlockedByClassificationError("label", "Secret")
+    );
+
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: /suggest folder/i }));
+
+    expect(await screen.findByText(/classified/i)).not.toBeNull();
+  });
+
+  it("ChatPanel_WhenNotGraphConnected_SuggestFolderButtonDisabled", async () => {
+    vi.mocked(detectAdapter).mockResolvedValue({ type: "officejs" } as never);
+
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /suggest folder/i })).toBeDisabled()
+    );
+  });
+
+  // Regression: listFolders/listLabels used to be called outside the
+  // try/catch in handleSuggestFolder/handleSuggestTags, so a rejection there
+  // (most commonly GraphConsentRequiredError, since MailboxSettings.ReadWrite
+  // is rarely pre-consented) never resolved the button's loading state and
+  // the menu/popover spun forever with no feedback.
+  describe("listFolders/listLabels failure (infinite-spinner regression)", () => {
+    it("ChatPanel_SuggestTagsListLabelsRejects_ShowsErrorInsteadOfHanging", async () => {
+      const adapter = makeAdapter({
+        listLabels: vi.fn().mockRejectedValue(new Error("network down")),
+      });
+      vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+      vi.mocked(isGraphConsentError).mockReturnValue(false);
+
+      wrap(<ChatPanel onSettings={vi.fn()} />);
+      fireEvent.click(await screen.findByRole("button", { name: /suggest tags/i }));
+
+      expect(await screen.findByText(/couldn't get tag suggestions/i)).not.toBeNull();
+      // The popover must not be stuck showing its loading spinner.
+      expect(screen.queryByText(/thinking/i)).toBeNull();
+    });
+
+    it("ChatPanel_SuggestTagsListLabelsNeedsConsent_ShowsGrantPermissionBanner", async () => {
+      const adapter = makeAdapter({
+        listLabels: vi.fn().mockRejectedValue(new Error("needs consent")),
+      });
+      vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+      vi.mocked(isGraphConsentError).mockReturnValue(true);
+      vi.mocked(getConsentScopes).mockReturnValue(["MailboxSettings.ReadWrite"]);
+
+      wrap(<ChatPanel onSettings={vi.fn()} />);
+      fireEvent.click(await screen.findByRole("button", { name: /suggest tags/i }));
+
+      expect(await screen.findByRole("button", { name: /grant permission/i })).not.toBeNull();
+      expect(screen.queryByText(/thinking/i)).toBeNull();
+    });
+
+    it("ChatPanel_SuggestFolderListFoldersRejects_ShowsErrorInsteadOfHanging", async () => {
+      const adapter = makeAdapter({
+        listFolders: vi.fn().mockRejectedValue(new Error("network down")),
+      });
+      vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+      vi.mocked(isGraphConsentError).mockReturnValue(false);
+
+      wrap(<ChatPanel onSettings={vi.fn()} />);
+      fireEvent.click(await screen.findByRole("button", { name: /suggest folder/i }));
+
+      expect(await screen.findByText(/couldn't get folder suggestions/i)).not.toBeNull();
+      expect(screen.queryByText(/thinking/i)).toBeNull();
+    });
+  });
+
+  // Regression: the generic toast used to discard the real error, making it
+  // impossible to tell a Graph API failure apart from an AI parsing failure
+  // without devtools access. The toast must now include the original
+  // error.message so the failure is self-diagnosing.
+  describe("quick action toasts surface the real error detail", () => {
+    it("ChatPanel_SuggestTagsGraphApiErrorRejects_ToastIncludesStatusDetail", async () => {
+      const adapter = makeAdapter({
+        listLabels: vi.fn().mockRejectedValue(new Error("Graph API error: Forbidden")),
+      });
+      vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+      vi.mocked(isGraphConsentError).mockReturnValue(false);
+
+      wrap(<ChatPanel onSettings={vi.fn()} />);
+      fireEvent.click(await screen.findByRole("button", { name: /suggest tags/i }));
+
+      expect(
+        await screen.findByText(/couldn't get tag suggestions: graph api error: forbidden/i)
+      ).not.toBeNull();
+    });
+
+    it("ChatPanel_SuggestTagsJsonParseFailureRejects_ToastIncludesDetail", async () => {
+      const adapter = makeAdapter();
+      vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+      vi.mocked(suggestTags).mockRejectedValue(new Error("Could not suggest a tag."));
+
+      wrap(<ChatPanel onSettings={vi.fn()} />);
+      fireEvent.click(await screen.findByRole("button", { name: /suggest tags/i }));
+
+      expect(
+        await screen.findByText(/couldn't get tag suggestions: could not suggest a tag\./i)
+      ).not.toBeNull();
+    });
+
+    it("ChatPanel_SuggestFolderAiErrorRejects_ToastIncludesDetail", async () => {
+      const adapter = makeAdapter();
+      vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+      vi.mocked(suggestFolders).mockRejectedValue(new AiError("Invalid API key", 401));
+
+      wrap(<ChatPanel onSettings={vi.fn()} />);
+      fireEvent.click(await screen.findByRole("button", { name: /suggest folder/i }));
+
+      expect(
+        await screen.findByText(/couldn't get folder suggestions: invalid api key/i)
+      ).not.toBeNull();
+    });
+
+    it("ChatPanel_MoveToFolderRejects_ToastIncludesDetail", async () => {
+      const adapter = makeAdapter({
+        moveEmail: vi.fn().mockRejectedValue(new Error("Graph API error: Not Found")),
+      });
+      vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+      vi.mocked(suggestFolders).mockResolvedValue([{ name: "Finance", reason: "invoice" }]);
+
+      wrap(<ChatPanel onSettings={vi.fn()} />);
+      fireEvent.click(await screen.findByRole("button", { name: /suggest folder/i }));
+      fireEvent.click(await screen.findByText("Finance"));
+
+      expect(
+        await screen.findByText(/couldn't move the email: graph api error: not found/i)
+      ).not.toBeNull();
+    });
+
+    it("ChatPanel_ApplyTagsRejects_ToastIncludesDetail", async () => {
+      const adapter = makeAdapter({
+        applyLabel: vi.fn().mockRejectedValue(new Error("Graph API error: Bad Request")),
+      });
+      vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+      vi.mocked(suggestTags).mockResolvedValue([{ name: "Urgent", reason: "billing" }]);
+
+      wrap(<ChatPanel onSettings={vi.fn()} />);
+      fireEvent.click(await screen.findByRole("button", { name: /suggest tags/i }));
+      fireEvent.click(await screen.findByRole("checkbox", { name: /urgent/i }));
+      fireEvent.click(screen.getByRole("button", { name: /apply \(1\)/i }));
+
+      expect(
+        await screen.findByText(/couldn't apply tags: graph api error: bad request/i)
+      ).not.toBeNull();
+    });
+  });
+});
+
+describe("ChatPanel header actions overflow", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    overflowMock.hiddenIds = new Set();
+    vi.mocked(getEmailContext).mockResolvedValue(null);
+    vi.mocked(detectAdapter).mockResolvedValue({ type: "officejs" } as never);
+    vi.mocked(loadStyleProfile).mockReturnValue(null);
+    vi.mocked(loadSettings).mockReturnValue({
+      baseUrl: "https://api.openai.com/v1",
+      apiKey: "sk-test",
+      model: "gpt-4o-mini",
+      graphClientId: "",
+    });
+    vi.mocked(loadDashboard).mockResolvedValue({
+      unreadCount: 0,
+      needsReply: [],
+      meetings: [],
+      categories: [],
+      meetingsUnavailable: false,
+    });
+  });
+
+  it("ChatPanel_HeaderActionsFit_ShowsIndividualButtonsAndNoMoreActionsMenu", async () => {
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    await screen.findByRole("button", { name: /dashboard/i });
+    expect(screen.queryByRole("button", { name: /more actions/i })).toBeNull();
+  });
+
+  it("ChatPanel_HeaderActionsOverflow_ShowsMoreActionsMenuWithOverflowCount", async () => {
+    overflowMock.hiddenIds = new Set(["dashboard", "tasks", "history", "rules", "settings", "clear"]);
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    expect(await screen.findByRole("button", { name: /6 more actions/i })).not.toBeNull();
+  });
+
+  it("ChatPanel_HeaderActionsOverflow_MenuListsEachCollapsedActionByLabel", async () => {
+    overflowMock.hiddenIds = new Set(["dashboard", "tasks", "history", "rules", "settings", "clear"]);
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: /more actions/i }));
+
+    expect(await screen.findByRole("menuitem", { name: /^dashboard$/i })).not.toBeNull();
+    expect(screen.getByRole("menuitem", { name: /^tasks$/i })).not.toBeNull();
+    expect(screen.getByRole("menuitem", { name: /conversation history/i })).not.toBeNull();
+    expect(screen.getByRole("menuitem", { name: /triage rules/i })).not.toBeNull();
+    expect(screen.getByRole("menuitem", { name: /^settings$/i })).not.toBeNull();
+    expect(screen.getByRole("menuitem", { name: /clear chat/i })).not.toBeNull();
+  });
+
+  it("ChatPanel_HeaderActionsOverflow_ClickingSettingsMenuItemCallsOnSettings", async () => {
+    overflowMock.hiddenIds = new Set(["settings"]);
+    const onSettings = vi.fn();
+    wrap(<ChatPanel onSettings={onSettings} />);
+    fireEvent.click(await screen.findByRole("button", { name: /1 more actions/i }));
+
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^settings$/i }));
+    expect(onSettings).toHaveBeenCalled();
+  });
+
+  it("ChatPanel_HeaderActionsOverflow_ClickingDashboardMenuItemOpensDashboard", async () => {
+    overflowMock.hiddenIds = new Set(["dashboard"]);
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: /1 more actions/i }));
+
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^dashboard$/i }));
+    await waitFor(() => expect(loadDashboard).toHaveBeenCalled());
   });
 });

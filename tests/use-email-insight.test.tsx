@@ -7,7 +7,14 @@ import type { AddinSettings } from "../src/taskpane/settings";
 vi.mock("../src/taskpane/insights", () => ({ classifyEmail: vi.fn() }));
 import { classifyEmail } from "../src/taskpane/insights";
 
-const settings: AddinSettings = { baseUrl: "https://api.x.com/v1", apiKey: "k", model: "m", graphClientId: "", autoAnalyze: false };
+const settings: AddinSettings = {
+  baseUrl: "https://api.x.com/v1",
+  apiKey: "k",
+  model: "m",
+  graphClientId: "",
+  autoAnalyze: false,
+  purviewFilterEnabled: false,
+};
 const ctx: EmailContext = { subject: "S", from: "a@x.com", body: "B" };
 const insight = { urgency: "normal" as const, actions: [], asks: [], intent: "i" };
 

@@ -14,8 +14,9 @@
 
 import { AddinSettings } from "./settings";
 import { DEFAULT_APP_NAME } from "./config";
+import type { SensitivityLevel } from "./data-classification";
 
-export type PolicyField = "baseUrl" | "apiKey" | "model";
+export type PolicyField = "baseUrl" | "apiKey" | "model" | "purviewFilterEnabled";
 
 export interface OrgPolicy {
   baseUrl?: string;
@@ -25,6 +26,14 @@ export interface OrgPolicy {
   hidden?: PolicyField[];
   /** Deployment-wide override for the app name shown in the task pane UI (header, tab title). */
   appName?: string;
+  /** Imposes the global Purview filter switch (see settings.ts, data-classification.ts). */
+  purviewFilterEnabled?: boolean;
+  /** Minimum sensitivity level that triggers a block. Defaults to "secret" (see
+   * data-classification.ts DEFAULT_BLOCK_THRESHOLD) when unset. */
+  blockThreshold?: SensitivityLevel;
+  /** Tenant-specific label display name → level, merged over (and taking priority
+   * over) the built-in FR/EN default mapping in data-classification.ts. */
+  sensitivityLabelMap?: Record<string, SensitivityLevel>;
 }
 
 const POLICY_URL = "/config.json";
@@ -55,6 +64,9 @@ export function applyPolicy(settings: AddinSettings, policy: OrgPolicy): AddinSe
     ...(policy.baseUrl !== undefined ? { baseUrl: policy.baseUrl } : {}),
     ...(policy.apiKey !== undefined ? { apiKey: policy.apiKey } : {}),
     ...(policy.model !== undefined ? { model: policy.model } : {}),
+    ...(policy.purviewFilterEnabled !== undefined
+      ? { purviewFilterEnabled: policy.purviewFilterEnabled }
+      : {}),
   };
 }
 
@@ -88,6 +100,7 @@ export function isPolicyActive(policy: OrgPolicy): boolean {
     policy.baseUrl !== undefined ||
     policy.apiKey !== undefined ||
     policy.model !== undefined ||
+    policy.purviewFilterEnabled !== undefined ||
     (policy.locked?.length ?? 0) > 0 ||
     (policy.hidden?.length ?? 0) > 0
   );

@@ -45,6 +45,13 @@ None of these are read by application code or baked into the image — they
 exist only in the GitHub Actions runner environment for the duration of a
 workflow run.
 
+**Before these secrets are provisioned**, `docker-publish.yml`'s login/build/push
+steps skip cleanly (with a `::warning::` annotation pointing back here)
+instead of failing — a bare `docker/login-action` with an empty `registry`
+input would otherwise silently fall back to Docker Hub and fail with a
+confusing "docker.io unauthorized" error. Once all of the secrets above are
+set, the workflow builds and pushes normally with no further changes needed.
+
 ## What each workflow does
 
 - **`docker-publish.yml`** — on every push to `main` (tag `edge`) and on

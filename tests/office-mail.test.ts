@@ -2,9 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   readCurrentEmail,
   insertReplyBody,
+  getComposeBodyHtml,
   applyCategories,
   getEmailContext,
   hasActiveMailItem,
+  isComposeMode,
   addItemChangedHandler,
   removeItemChangedHandler,
   listAttachments,
@@ -22,6 +24,36 @@ describe('hasActiveMailItem', () => {
     Office.context.mailbox.item = undefined;
     try {
       expect(hasActiveMailItem()).toBe(false);
+    } finally {
+      Office.context.mailbox.item = original;
+    }
+  });
+});
+
+describe('isComposeMode', () => {
+  it('IsComposeMode_WhenSubjectIsObjectWithGetAsync_ReturnsTrue', () => {
+    // The shared mock's default item.subject is a Subject object (getAsync),
+    // matching a compose surface — same discriminant as readCurrentEmail.
+    expect(isComposeMode()).toBe(true);
+  });
+
+  it('IsComposeMode_WhenSubjectIsString_ReturnsFalse', () => {
+    const original = Office.context.mailbox.item.subject;
+    // @ts-expect-error simulating read-mode subject (a plain string)
+    Office.context.mailbox.item.subject = 'Read-mode subject';
+    try {
+      expect(isComposeMode()).toBe(false);
+    } finally {
+      Office.context.mailbox.item.subject = original;
+    }
+  });
+
+  it('IsComposeMode_WhenNoItem_ReturnsFalse', () => {
+    const original = Office.context.mailbox.item;
+    // @ts-expect-error simulating no active mail item
+    Office.context.mailbox.item = undefined;
+    try {
+      expect(isComposeMode()).toBe(false);
     } finally {
       Office.context.mailbox.item = original;
     }
@@ -67,6 +99,63 @@ describe('readCurrentEmail', () => {
     await expect(readCurrentEmail()).rejects.toThrow('Failed to read email subject: Read error');
     });
 
+  it('ReadCurrentEmail_WithItemId_ConvertsToRestV2Id', async () => {
+    vi.mocked(Office.context.mailbox.item.body.getAsync).mockImplementation((_: unknown, cb: (r: { status: string; value: string }) => void) => {
+      cb({ status: 'succeeded', value: 'body' });
+      });
+    vi.mocked(Office.context.mailbox.item.subject.getAsync).mockImplementation((cb: (r: { status: string; value: string }) => void) => {
+      cb({ status: 'succeeded', value: 'subject' });
+      });
+    // @ts-expect-error test-only field, not in the base mock
+    Office.context.mailbox.item.itemId = 'ews-id-123';
+    try {
+      const result = await readCurrentEmail();
+      expect(result.id).toBe('rest-ews-id-123');
+      expect(Office.context.mailbox.convertToRestId).toHaveBeenCalledWith(
+        'ews-id-123',
+        Office.MailboxEnums.RestVersion.v2_0
+      );
+    } finally {
+      // @ts-expect-error cleanup
+      delete Office.context.mailbox.item.itemId;
+    }
+    });
+
+  it('ReadCurrentEmail_WithNoItemId_LeavesIdUndefined', async () => {
+    vi.mocked(Office.context.mailbox.item.body.getAsync).mockImplementation((_: unknown, cb: (r: { status: string; value: string }) => void) => {
+      cb({ status: 'succeeded', value: 'body' });
+      });
+    vi.mocked(Office.context.mailbox.item.subject.getAsync).mockImplementation((cb: (r: { status: string; value: string }) => void) => {
+      cb({ status: 'succeeded', value: 'subject' });
+      });
+
+    const result = await readCurrentEmail();
+
+    expect(result.id).toBeUndefined();
+    });
+
+  it('ReadCurrentEmail_WhenRestIdConversionThrows_DegradesToUndefinedIdNeverThrows', async () => {
+    vi.mocked(Office.context.mailbox.item.body.getAsync).mockImplementation((_: unknown, cb: (r: { status: string; value: string }) => void) => {
+      cb({ status: 'succeeded', value: 'body' });
+      });
+    vi.mocked(Office.context.mailbox.item.subject.getAsync).mockImplementation((cb: (r: { status: string; value: string }) => void) => {
+      cb({ status: 'succeeded', value: 'subject' });
+      });
+    // @ts-expect-error test-only field
+    Office.context.mailbox.item.itemId = 'malformed-id';
+    vi.mocked(Office.context.mailbox.convertToRestId).mockImplementationOnce(() => {
+      throw new Error('bad id format');
+    });
+    try {
+      const result = await readCurrentEmail();
+      expect(result.id).toBeUndefined();
+      expect(result.body).toBe('body');
+    } finally {
+      // @ts-expect-error cleanup
+      delete Office.context.mailbox.item.itemId;
+    }
+    });
+
   // Read mode (an opened/selected message): item.subject is a plain string, NOT
   // a Subject object with getAsync (that shape is compose-only). Reading it must
   // not call getAsync — doing so throws "subject.getAsync is not a function",
@@ -91,13 +180,55 @@ describe('readCurrentEmail', () => {
 });
 
 describe('insertReplyBody', () => {
-  it('InsertReplyBody_WhenSucceeds_ResolvesWithoutValue', async () => {
-    vi.mocked(Office.context.mailbox.item.body.setAsync).mockImplementation((_t: unknown, _o: unknown, cb: (r: { status: string }) => void) => {
-      cb({ status: 'succeeded' });
-      });
+  function captureSetAsyncCall(): { html: string; options: { coercionType: string } } {
+    const calls = vi.mocked(Office.context.mailbox.item.body.setAsync).mock.calls;
+    const call = calls[calls.length - 1];
+    return { html: call[0] as string, options: call[1] as { coercionType: string } };
+  }
 
+  beforeEach(() => {
+    vi.mocked(Office.context.mailbox.item.body.setAsync).mockReset();
+    vi.mocked(Office.context.mailbox.item.body.setAsync).mockImplementation(
+      (_t: unknown, _o: unknown, cb: (r: { status: string }) => void) => {
+        cb({ status: 'succeeded' });
+      }
+    );
+  });
+
+  it('InsertReplyBody_WhenSucceeds_ResolvesWithoutValue', async () => {
     await expect(insertReplyBody('Reply text here')).resolves.toBeUndefined();
-    });
+  });
+
+  it('InsertReplyBody_UsesHtmlCoercion_NotText', async () => {
+    await insertReplyBody('Reply text here');
+    expect(captureSetAsyncCall().options.coercionType).toBe(Office.CoercionType.Html);
+  });
+
+  it('InsertReplyBody_WithNewlines_ConvertsEachToABrTag', async () => {
+    await insertReplyBody('Hi Sam,\n\nThanks for the update.\n\nBest,\nAlex');
+    expect(captureSetAsyncCall().html).toBe(
+      '<div>Hi Sam,<br><br>Thanks for the update.<br><br>Best,<br>Alex</div>'
+    );
+  });
+
+  it('InsertReplyBody_WithHtmlSpecialCharacters_EscapesThem', async () => {
+    await insertReplyBody('Ben & Jerry\'s <deal> was great');
+    expect(captureSetAsyncCall().html).toBe(
+      '<div>Ben &amp; Jerry\'s &lt;deal&gt; was great</div>'
+    );
+  });
+
+  it('InsertReplyBody_WithPreserveTailHtml_AppendsItAfterTheText', async () => {
+    await insertReplyBody('New draft text', '<div id="Signature">Best, Alex</div>');
+    expect(captureSetAsyncCall().html).toBe(
+      '<div>New draft text</div><div id="Signature">Best, Alex</div>'
+    );
+  });
+
+  it('InsertReplyBody_WithoutPreserveTailHtml_OmitsIt', async () => {
+    await insertReplyBody('New draft text');
+    expect(captureSetAsyncCall().html).toBe('<div>New draft text</div>');
+  });
 
   it('InsertReplyBody_WhenFails_ThrowsError', async () => {
     vi.mocked(Office.context.mailbox.item.body.setAsync).mockImplementation((_t: unknown, _o: unknown, cb: (r: { status: string; error: { message: string } }) => void) => {
@@ -106,6 +237,35 @@ describe('insertReplyBody', () => {
 
     await expect(insertReplyBody('text')).rejects.toThrow('Failed to insert reply: Compose not active');
     });
+});
+
+describe('getComposeBodyHtml', () => {
+  it('GetComposeBodyHtml_WhenSucceeds_ResolvesWithHtmlValue', async () => {
+    vi.mocked(Office.context.mailbox.item.body.getAsync).mockImplementation((_: unknown, cb: (r: { status: string; value: string }) => void) => {
+      cb({ status: 'succeeded', value: '<div id="Signature">Best, Alex</div>' });
+    });
+
+    await expect(getComposeBodyHtml()).resolves.toBe('<div id="Signature">Best, Alex</div>');
+  });
+
+  it('GetComposeBodyHtml_WhenFails_ResolvesWithEmptyString', async () => {
+    vi.mocked(Office.context.mailbox.item.body.getAsync).mockImplementation((_: unknown, cb: (r: { status: string }) => void) => {
+      cb({ status: 'failed' });
+    });
+
+    await expect(getComposeBodyHtml()).resolves.toBe('');
+  });
+
+  it('GetComposeBodyHtml_WhenNoItem_ResolvesWithEmptyString', async () => {
+    const original = Office.context.mailbox.item;
+    // @ts-expect-error simulating no active mail item
+    Office.context.mailbox.item = undefined;
+    try {
+      await expect(getComposeBodyHtml()).resolves.toBe('');
+    } finally {
+      Office.context.mailbox.item = original;
+    }
+  });
 });
 
 describe('applyCategories', () => {

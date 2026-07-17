@@ -78,6 +78,32 @@ describe('SettingsPanel', () => {
     expect(saveSettings).toHaveBeenCalledWith(expect.objectContaining({ autoAnalyze: true }));
   });
 
+  it('SettingsPanel_ToggleBlockAiOnClassifiedEmails_UpdatesAndSaves', async () => {
+    vi.mocked(loadSettings).mockReturnValue({
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: '',
+      model: 'gpt-4o-mini',
+      graphClientId: '',
+      autoAnalyze: false,
+      purviewFilterEnabled: true,
+    });
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('tab', { name: /avancé/i }));
+    fireEvent.click(screen.getByRole('switch', { name: /block ai on classified emails/i }));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(saveSettings).toHaveBeenCalled());
+    expect(saveSettings).toHaveBeenCalledWith(expect.objectContaining({ purviewFilterEnabled: false }));
+  });
+
+  it('SettingsPanel_PurviewFilterFieldLockedByPolicy_SwitchIsDisabled', async () => {
+    vi.mocked(loadPolicy).mockResolvedValue({ purviewFilterEnabled: true, locked: ['purviewFilterEnabled'] });
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('tab', { name: /avancé/i }));
+    await waitFor(() =>
+      expect(screen.getByRole('switch', { name: /block ai on classified emails/i })).toBeDisabled()
+    );
+  });
+
   it('SettingsPanel_WhenSaveAsyncFails_ShowsErrorMessage', async () => {
     vi.mocked(saveSettings).mockRejectedValue(new Error('Network error'));
     render(<SettingsPanel onSave={onSave} onClose={onClose} />);
@@ -149,6 +175,10 @@ describe('SettingsPanel', () => {
     expect(await screen.findByRole('option', { name: 'gpt-oss-120b' })).not.toBeNull();
   });
 
+  // Longer timeout: this chains combobox-open + option-select + save + a
+  // waitFor, and has been observed to occasionally exceed Vitest's 5000ms
+  // default under CI runner load even though it's ~1.5s locally — see PR #3
+  // CI history. Not a logic issue with the test itself, just headroom.
   it('SettingsPanel_WhenModelOptionSelected_UpdatesSettingsModel', async () => {
     vi.mocked(listModels).mockResolvedValue(['gpt-4o-mini', 'gpt-oss-120b']);
     render(<SettingsPanel onSave={onSave} onClose={onClose} />);
@@ -157,7 +187,7 @@ describe('SettingsPanel', () => {
     fireEvent.click(await screen.findByRole('option', { name: 'gpt-oss-120b' }));
     fireEvent.click(screen.getByRole('button', { name: /save/i }));
     await waitFor(() => expect(saveSettings).toHaveBeenCalledWith(expect.objectContaining({ model: 'gpt-oss-120b' })));
-  });
+  }, 15000);
 
   it('SettingsPanel_WhenListModelsFails_ShowsDiscreetErrorAndAllowsFreeText', async () => {
     vi.mocked(listModels).mockRejectedValue(new Error('Not Found'));

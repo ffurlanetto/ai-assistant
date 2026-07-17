@@ -2,6 +2,9 @@ import { sendChat } from "./ai-client";
 import { stripCodeFence } from "./json-extract";
 import type { EmailContext } from "./office-mail";
 import type { AddinSettings } from "./settings";
+import type { MailboxAdapter } from "./mailbox-adapter";
+import type { OrgPolicy } from "./policy";
+import { assertSafeToSendToAI } from "./data-classification";
 
 export type Urgency = "high" | "normal" | "low";
 
@@ -76,12 +79,25 @@ function coerceInsight(parsed: Record<string, unknown>): EmailInsight {
  * Classifies one email into a structured `EmailInsight` via a single LLM call.
  * Model output is validated and coerced (unknown enum values dropped, lists
  * capped) — never trusted verbatim. Throws a clear, user-surfaceable error when
- * the response is not parseable JSON of the expected shape.
+ * the response is not parseable JSON of the expected shape. Throws
+ * `BlockedByClassificationError` (data-classification.ts, ADR-005) before
+ * ever building the prompt when the email's sensitivity classification
+ * disallows AI processing.
  */
 export async function classifyEmail(
   context: EmailContext,
-  settings: AddinSettings
+  settings: AddinSettings,
+  adapter: Pick<MailboxAdapter, "getSensitivityLabel">,
+  policy: OrgPolicy = {}
 ): Promise<EmailInsight> {
+  await assertSafeToSendToAI(
+    context.id ?? null,
+    context.subject,
+    context.body,
+    adapter,
+    settings,
+    policy
+  );
   const response = await sendChat(
     [{ role: "system", content: buildPrompt(context) }],
     [],

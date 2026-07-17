@@ -188,7 +188,8 @@ describe("RulesPanel", () => {
       [RULE_A],
       expect.anything(),
       adapter,
-      { autoApply: false }
+      { autoApply: false },
+      {}
     );
     expect(await screen.findByText("Invoice from Acme")).not.toBeNull();
     expect(screen.queryByRole("button", { name: /apply 1 proposal/i })).not.toBeNull();

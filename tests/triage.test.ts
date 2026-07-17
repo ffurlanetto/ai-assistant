@@ -9,6 +9,7 @@ import type { TriageProposal } from "../src/taskpane/triage";
 import type { Rule } from "../src/taskpane/triage-rules";
 import type { MailboxAdapter, EmailSummary } from "../src/taskpane/mailbox-adapter";
 import type { AddinSettings } from "../src/taskpane/settings";
+import { BlockedByClassificationError } from "../src/taskpane/data-classification";
 
 vi.mock("../src/taskpane/ai-client", () => ({
   sendChat: vi.fn(),
@@ -58,6 +59,7 @@ function makeMockAdapter(overrides: Partial<MailboxAdapter> = {}): MailboxAdapte
     listFolders: vi.fn().mockResolvedValue([{ id: "folder-finance", displayName: "Finance" }]),
     moveEmail: vi.fn().mockResolvedValue(undefined),
     applyCategories: vi.fn().mockResolvedValue(undefined),
+    getSensitivityLabel: vi.fn().mockResolvedValue(null),
     ...overrides,
   };
 }
@@ -274,6 +276,55 @@ describe("runTriage", () => {
     expect(result.applied[0].itemId).toBe("msg2");
     expect(result.errors).toHaveLength(1);
     expect(result.errors[0].itemId).toBe("msg1");
+  });
+
+  describe("classification gate (ADR-005)", () => {
+    const FILTERED_SETTINGS: AddinSettings = { ...SETTINGS, purviewFilterEnabled: true };
+
+    it("RunTriage_EmailWithBlockingLabel_RecordsErrorInsteadOfCallingLlm", async () => {
+      const adapter = makeMockAdapter({
+        getSensitivityLabel: vi.fn().mockResolvedValue("Secret"),
+      });
+
+      const result = await runTriage([EMAIL], [INVOICE_RULE], FILTERED_SETTINGS, adapter, {
+        autoApply: false,
+      });
+
+      expect(sendChat).not.toHaveBeenCalled();
+      expect(result.proposals).toEqual([]);
+      expect(result.errors).toHaveLength(1);
+      expect(result.errors[0].itemId).toBe("msg1");
+      // The error message must be the generic, non-leaking one — never the
+      // label name or the email content.
+      expect(result.errors[0].message).not.toContain("Secret");
+    });
+
+    it("RunTriage_EmailWithNonBlockingLabel_StillClassifiesNormally", async () => {
+      vi.mocked(sendChat).mockResolvedValue({
+        content: JSON.stringify({ ruleId: "rule-invoice" }),
+        tool_calls: null,
+      });
+      const adapter = makeMockAdapter({
+        getSensitivityLabel: vi.fn().mockResolvedValue("Public"),
+      });
+
+      const result = await runTriage([EMAIL], [INVOICE_RULE], FILTERED_SETTINGS, adapter, {
+        autoApply: false,
+      });
+
+      expect(result.proposals).toHaveLength(1);
+      expect(result.errors).toEqual([]);
+    });
+
+    it("ClassifyEmail_DirectCall_LabelAtThreshold_ThrowsBlockedByClassificationError", async () => {
+      const adapter = makeMockAdapter({
+        getSensitivityLabel: vi.fn().mockResolvedValue("Secret"),
+      });
+
+      await expect(
+        classifyEmail(EMAIL, [INVOICE_RULE], FILTERED_SETTINGS, adapter)
+      ).rejects.toBeInstanceOf(BlockedByClassificationError);
+    });
   });
 });
 

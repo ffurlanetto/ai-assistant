@@ -13,6 +13,10 @@ import {
   MenuList,
   MenuItem,
   MenuGroupHeader,
+  Overflow,
+  OverflowItem,
+  useIsOverflowItemVisible,
+  useOverflowMenu,
   tokens,
 } from "@fluentui/react-components";
 import {
@@ -22,8 +26,9 @@ import {
   HistoryRegular,
   Board24Regular,
   TaskListSquareLtr24Regular,
+  MoreHorizontal24Regular,
 } from "@fluentui/react-icons";
-import { ChatMessage } from "./ChatMessage";
+import { ChatMessage, extractEmailBodyForInsert } from "./ChatMessage";
 import { Citations } from "./Citations";
 import type { CitationSource } from "./Citations";
 import { QuickActions } from "./QuickActions";
@@ -55,6 +60,9 @@ import {
 import {
   getEmailContext,
   hasActiveMailItem,
+  isComposeMode,
+  insertReplyBody,
+  getComposeBodyHtml,
   addItemChangedHandler,
   removeItemChangedHandler,
 } from "../office-mail";
@@ -71,10 +79,28 @@ import {
 import { runAgentLoop, buildSystemPrompt } from "../agent-loop";
 import { resolveSettings, isLoopbackBaseUrl, loadStyleProfile } from "../settings";
 import { AiError, sendChat } from "../ai-client";
+import {
+  BlockedByClassificationError,
+  classificationBlockMessage,
+  redactSensitiveSummaries,
+} from "../data-classification";
 import { DEFAULT_APP_NAME } from "../config";
 import { debugLog } from "../debug";
+import {
+  suggestFolders,
+  suggestTags,
+  ensureFolderId,
+  ensureTagsExist,
+  type FolderSuggestion,
+  type TagSuggestion,
+} from "../suggestions";
 import type { EmailContext } from "../office-mail";
-import type { MailboxAdapter, ReconnectIntent } from "../mailbox-adapter";
+import type {
+  MailboxAdapter,
+  ReconnectIntent,
+  MailFolder,
+  MasterCategory,
+} from "../mailbox-adapter";
 import type { Message } from "../ai-client";
 import type { StyleProfile } from "../settings";
 import type { OrgPolicy } from "../policy";
@@ -94,6 +120,62 @@ interface ChatPanelProps {
   policy?: OrgPolicy;
 }
 
+interface HeaderAction {
+  id: string;
+  label: string;
+  icon: React.ReactElement;
+  onClick: () => void;
+}
+
+function HeaderActionButton({ action }: { action: HeaderAction }) {
+  return (
+    <Tooltip content={action.label} relationship="label">
+      <Button
+        appearance="subtle"
+        size="small"
+        icon={action.icon}
+        aria-label={action.label}
+        onClick={action.onClick}
+      />
+    </Tooltip>
+  );
+}
+
+function HeaderOverflowMenuItem({ action }: { action: HeaderAction }) {
+  const isVisible = useIsOverflowItemVisible(action.id);
+  if (isVisible) return null;
+  return (
+    <MenuItem icon={action.icon} onClick={action.onClick}>
+      {action.label}
+    </MenuItem>
+  );
+}
+
+function HeaderOverflowMenu({ actions }: { actions: HeaderAction[] }) {
+  const { ref, overflowCount, isOverflowing } = useOverflowMenu<HTMLButtonElement>();
+  if (!isOverflowing) return null;
+  return (
+    <Menu>
+      <MenuTrigger disableButtonEnhancement>
+        <Button
+          ref={ref}
+          appearance="subtle"
+          size="small"
+          icon={<MoreHorizontal24Regular />}
+          aria-label={`${overflowCount} more actions`}
+        />
+      </MenuTrigger>
+      <MenuPopover>
+        <MenuList>
+          {actions.map((action) => (
+            <HeaderOverflowMenuItem key={action.id} action={action} />
+          ))}
+        </MenuList>
+      </MenuPopover>
+    </Menu>
+  );
+}
+
 export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} }: ChatPanelProps) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [displayMessages, setDisplayMessages] = useState<DisplayMessage[]>([]);
@@ -101,6 +183,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   const [isLoading, setIsLoading] = useState(false);
   const [emailContext, setEmailContext] = useState<EmailContext | null>(null);
   const [hasItem, setHasItem] = useState<boolean>(false);
+  const [composeMode, setComposeMode] = useState<boolean>(false);
   const [adapter, setAdapter] = useState<MailboxAdapter | null>(null);
   const [toolStatus, setToolStatus] = useState<string | null>(null);
   const [streamingContent, setStreamingContent] = useState<string | null>(null);
@@ -112,6 +195,11 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
     text: string;
   } | null>(null);
   const [connectError, setConnectError] = useState<string | null>(null);
+  const [blockedMessage, setBlockedMessage] = useState<string | null>(null);
+  const [quickActionFeedback, setQuickActionFeedback] = useState<{
+    intent: "success" | "error";
+    text: string;
+  } | null>(null);
   const [needsConsent, setNeedsConsent] = useState(false);
   const [consentScopes, setConsentScopes] = useState<string[]>([]);
   const [elevating, setElevating] = useState(false);
@@ -134,9 +222,16 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   const {
     insight: emailInsight,
     state: insightState,
+    blockedMessage: insightBlockedMessage,
     analyze: analyzeEmail,
     refresh: refreshInsight,
-  } = useEmailInsight(emailContext, insightSettings, insightSettings.autoAnalyze);
+  } = useEmailInsight(
+    emailContext,
+    insightSettings,
+    insightSettings.autoAnalyze && !composeMode,
+    adapter,
+    policy
+  );
 
   // The manual analyze path needs the same no-key guard as handleSend: route to
   // Settings instead of firing a call that would fail.
@@ -147,6 +242,160 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
     }
     analyzeEmail();
   };
+
+  // Folder/tag move+apply are Graph-only, same as every other write in this
+  // app that touches folders or the master category list (move_email,
+  // apply_label, create_folder, create_label all already require Graph).
+  const graphConnected = adapter?.type === "graph";
+
+  async function handleSuggestFolder(): Promise<{
+    suggestions: FolderSuggestion[];
+    existing: MailFolder[];
+  }> {
+    if (!adapter || !emailContext) {
+      return { suggestions: [], existing: [] };
+    }
+    const settings = resolveSettings(policy);
+    try {
+      // listFolders is inside the try too: it's a Graph call that can throw
+      // (most commonly GraphConsentRequiredError, when the account has never
+      // consented to the scope this needs) — left uncaught, that rejection
+      // would propagate straight into FolderSuggestButton's `await
+      // onSuggest()` and skip `setLoading(false)`, leaving the menu spinning
+      // forever with no feedback (the bug this comment is here to prevent).
+      const existing = await adapter.listFolders();
+      const suggestions = await suggestFolders(
+        emailContext,
+        existing.map((f) => f.displayName),
+        settings,
+        adapter,
+        policy
+      );
+      return { suggestions, existing };
+    } catch (error) {
+      if (isGraphConsentError(error)) {
+        setNeedsConsent(true);
+        setConsentScopes(getConsentScopes(error));
+      } else if (error instanceof BlockedByClassificationError) {
+        setQuickActionFeedback({ intent: "error", text: classificationBlockMessage(error) });
+      } else {
+        debugLog("quick-action:suggest-folder-failed", { error: String(error) });
+        const detail = error instanceof Error ? error.message : undefined;
+        setQuickActionFeedback({
+          intent: "error",
+          text: detail ? `Couldn't get folder suggestions: ${detail}` : "Couldn't get folder suggestions.",
+        });
+      }
+      return { suggestions: [], existing: [] };
+    }
+  }
+
+  async function handleMoveToFolder(folderName: string): Promise<void> {
+    if (!adapter || !emailContext?.id) {
+      setQuickActionFeedback({
+        intent: "error",
+        text: "Couldn't move the email. Please try again.",
+      });
+      return;
+    }
+    setQuickActionFeedback(null);
+    try {
+      const existing = await adapter.listFolders();
+      const folderId = await ensureFolderId(adapter, folderName, existing);
+      await adapter.moveEmail(emailContext.id, folderId);
+      setQuickActionFeedback({ intent: "success", text: `Moved to "${folderName}".` });
+    } catch (error) {
+      debugLog("quick-action:move-to-folder-failed", { error: String(error) });
+      const detail = error instanceof Error ? error.message : undefined;
+      setQuickActionFeedback({
+        intent: "error",
+        text: detail ? `Couldn't move the email: ${detail}` : "Couldn't move the email. Please try again.",
+      });
+    }
+  }
+
+  async function handleSuggestTags(): Promise<{
+    suggestions: TagSuggestion[];
+    existing: MasterCategory[];
+  }> {
+    if (!adapter || !emailContext) {
+      return { suggestions: [], existing: [] };
+    }
+    const settings = resolveSettings(policy);
+    try {
+      // listLabels is inside the try too: it requires the elevated
+      // MailboxSettings.ReadWrite scope, which most accounts won't have
+      // consented to yet (no earlier feature asked for it), so this is the
+      // most likely real-world rejection — left uncaught it would propagate
+      // into TagSuggestButton's `await onSuggest()` and skip
+      // `setLoading(false)`, leaving the popover spinning forever.
+      const existing = await adapter.listLabels();
+      const suggestions = await suggestTags(
+        emailContext,
+        existing.map((t) => t.displayName),
+        settings,
+        adapter,
+        policy
+      );
+      return { suggestions, existing };
+    } catch (error) {
+      if (isGraphConsentError(error)) {
+        setNeedsConsent(true);
+        setConsentScopes(getConsentScopes(error));
+      } else if (error instanceof BlockedByClassificationError) {
+        setQuickActionFeedback({ intent: "error", text: classificationBlockMessage(error) });
+      } else {
+        debugLog("quick-action:suggest-tags-failed", { error: String(error) });
+        const detail = error instanceof Error ? error.message : undefined;
+        setQuickActionFeedback({
+          intent: "error",
+          text: detail ? `Couldn't get tag suggestions: ${detail}` : "Couldn't get tag suggestions.",
+        });
+      }
+      return { suggestions: [], existing: [] };
+    }
+  }
+
+  async function handleApplyTags(tagNames: string[]): Promise<void> {
+    if (!adapter || !emailContext?.id || tagNames.length === 0) {
+      setQuickActionFeedback({ intent: "error", text: "Couldn't apply tags. Please try again." });
+      return;
+    }
+    setQuickActionFeedback(null);
+    try {
+      const existing = await adapter.listLabels();
+      await ensureTagsExist(adapter, tagNames, existing);
+      await adapter.applyLabel(emailContext.id, tagNames);
+      setQuickActionFeedback({
+        intent: "success",
+        text: `Applied ${tagNames.length} tag${tagNames.length === 1 ? "" : "s"}.`,
+      });
+    } catch (error) {
+      debugLog("quick-action:apply-tags-failed", { error: String(error) });
+      const detail = error instanceof Error ? error.message : undefined;
+      setQuickActionFeedback({
+        intent: "error",
+        text: detail ? `Couldn't apply tags: ${detail}` : "Couldn't apply tags. Please try again.",
+      });
+    }
+  }
+
+  async function handleInsertIntoDraft(markdown: string): Promise<void> {
+    setQuickActionFeedback(null);
+    try {
+      await insertReplyBody(extractEmailBodyForInsert(markdown), composeBaselineHtmlRef.current);
+      setQuickActionFeedback({ intent: "success", text: "Draft updated." });
+    } catch (error) {
+      debugLog("quick-action:insert-into-draft-failed", { error: String(error) });
+      const detail = error instanceof Error ? error.message : undefined;
+      setQuickActionFeedback({
+        intent: "error",
+        text: detail
+          ? `Couldn't update the draft: ${detail}`
+          : "Couldn't update the draft. Please try again.",
+      });
+    }
+  }
 
   const [showTasks, setShowTasks] = useState(false);
   const [tasks, setTasks] = useState<FollowUpTask[]>([]);
@@ -171,8 +420,23 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
     setTasks(loadTasks());
   };
 
+  // Snapshot of whatever Outlook auto-populated in the compose body (chiefly
+  // the signature) taken the first moment each compose item is seen — before
+  // any AI-driven insert has a chance to touch it — so handleInsertIntoDraft
+  // can re-append it instead of wiping it out. Best-effort: see
+  // getComposeBodyHtml/insertReplyBody in office-mail.ts.
+  const composeBaselineHtmlRef = useRef<string>("");
+
   useEffect(() => {
     setHasItem(hasActiveMailItem());
+    const compose = isComposeMode();
+    setComposeMode(compose);
+    composeBaselineHtmlRef.current = "";
+    if (compose) {
+      void getComposeBodyHtml().then((html) => {
+        composeBaselineHtmlRef.current = html;
+      });
+    }
     void Promise.all([detectAdapter(resolveSettings(policy)), getEmailContext()]).then(
       ([det, ctx]) => {
         setAdapter(det);
@@ -187,6 +451,14 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
       // Item presence is what gates the quick actions — read it synchronously so
       // a flaky/slow body read never leaves the actions stuck disabled.
       setHasItem(hasActiveMailItem());
+      const composeNow = isComposeMode();
+      setComposeMode(composeNow);
+      composeBaselineHtmlRef.current = "";
+      if (composeNow) {
+        void getComposeBodyHtml().then((html) => {
+          composeBaselineHtmlRef.current = html;
+        });
+      }
       void getEmailContext().then((ctx) => setEmailContext(ctx));
     };
     addItemChangedHandler(refreshContext);
@@ -228,20 +500,30 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
       return;
     }
 
+    setBlockedMessage(null);
     const userMessage: Message = { role: "user", content: userText };
-    const systemMessage: Message = {
-      role: "system",
-      content: buildSystemPrompt(adapter, emailContext, styleProfile),
-    };
 
-    setMessages((prev) => [...prev, userMessage]);
-    setDisplayMessages((prev) => [...prev, { role: "user", content: userText }]);
-    setInput("");
     setIsLoading(true);
     setToolStatus(null);
     setStreamingContent(null);
 
     try {
+      const systemMessage: Message = {
+        role: "system",
+        content: await buildSystemPrompt(
+          adapter,
+          emailContext,
+          settings,
+          policy,
+          styleProfile,
+          composeMode
+        ),
+      };
+
+      setMessages((prev) => [...prev, userMessage]);
+      setDisplayMessages((prev) => [...prev, { role: "user", content: userText }]);
+      setInput("");
+
       const history: Message[] = [systemMessage, ...messages, userMessage];
       const reply = await runAgentLoop(
         history,
@@ -255,7 +537,8 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
           // incremental text (not the tool label) is what the user sees updating.
           setToolStatus(null);
           setStreamingContent((prev) => (prev ?? "") + chunk);
-        }
+        },
+        policy
       );
       setMessages((prev) => [...prev, { role: "assistant", content: reply.text }]);
       setDisplayMessages((prev) => [
@@ -263,7 +546,12 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
         { role: "assistant", content: reply.text, sources: reply.sources },
       ]);
     } catch (error) {
-      if (isGraphConsentError(error)) {
+      if (error instanceof BlockedByClassificationError) {
+        // A mid-conversation tool call (get_email_body/read_attachment) pulled in
+        // classified content — abort the turn without narrating it back to the
+        // model, same generic banner as the pre-flight buildSystemPrompt check.
+        setBlockedMessage(classificationBlockMessage(error));
+      } else if (isGraphConsentError(error)) {
         // A tool needed an elevated scope that hasn't been consented to yet.
         // Surface an actionable re-consent affordance (MessageBar below) rather
         // than a generic failure the user can't act on. Remember exactly which
@@ -343,7 +631,7 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   }
 
   async function handleSummarizeDay() {
-    if (!dashboardData) return;
+    if (!dashboardData || !adapter) return;
     const settings = resolveSettings(policy);
     if (!settings.apiKey && !isLoopbackBaseUrl(settings.baseUrl)) {
       onSettings();
@@ -352,9 +640,18 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
     setDaySummaryState("loading");
     setDaySummary(null);
     try {
+      // Withhold the subject/preview of any classified email before it enters
+      // the digest (ADR-005) — the digest only ever uses subject/from/preview,
+      // so redacting those is what keeps classified content out of the prompt.
+      const needsReply = await redactSensitiveSummaries(
+        dashboardData.needsReply,
+        adapter,
+        settings,
+        policy
+      );
       // The digest is derived, untrusted mailbox metadata — frame it as data,
       // never as instructions (prompt-injection hardening, same as the agent loop).
-      const digest = buildDaySummaryDigest(dashboardData);
+      const digest = buildDaySummaryDigest({ ...dashboardData, needsReply });
       const reply = await sendChat(
         [
           {
@@ -553,6 +850,33 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
     );
   }
 
+  const headerActions: HeaderAction[] = [
+    {
+      id: "dashboard",
+      label: "Dashboard",
+      icon: <Board24Regular />,
+      onClick: () => void openDashboard(),
+    },
+    { id: "tasks", label: "Tasks", icon: <TaskListSquareLtr24Regular />, onClick: openTasks },
+    {
+      id: "history",
+      label: "Conversation history",
+      icon: <HistoryRegular />,
+      onClick: () => {
+        setConversations(listConversations());
+        setShowHistory(true);
+      },
+    },
+    {
+      id: "rules",
+      label: "Triage rules",
+      icon: <TextBulletListSquare24Regular />,
+      onClick: () => setShowRules(true),
+    },
+    { id: "settings", label: "Settings", icon: <Settings24Regular />, onClick: onSettings },
+    { id: "clear", label: "Clear chat", icon: <Dismiss24Regular />, onClick: clearChat },
+  ];
+
   return (
     <div
       style={{
@@ -587,111 +911,75 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
         >
           {appName}
         </Text>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-          {adapter && adapter.type !== "unavailable" && (
-            <Menu>
-              <MenuTrigger disableButtonEnhancement>
-                <button
-                  type="button"
-                  aria-label="Account menu"
-                  style={{ background: "none", border: "none", padding: 0, cursor: "pointer" }}
-                >
-                  {reconnecting ? (
-                    <Spinner size="tiny" />
-                  ) : (
-                    <Badge
-                      color={adapter.type === "graph" ? "success" : "warning"}
-                      appearance="tint"
-                      size="medium"
-                    >
-                      {adapter.type === "graph" ? "Full access" : "Limited access"}
-                    </Badge>
-                  )}
-                </button>
-              </MenuTrigger>
-              <MenuPopover>
-                <MenuList>
-                  {accountName && <MenuGroupHeader>{accountName}</MenuGroupHeader>}
-                  <MenuItem onClick={() => void handleReconnect("switch_account")}>
-                    Switch account
-                  </MenuItem>
-                  <MenuItem onClick={() => void handleReconnect("expand_permissions")}>
-                    Grant more permissions
-                  </MenuItem>
-                  <MenuItem onClick={() => void handleDisconnect()}>Disconnect</MenuItem>
-                  <MenuItem onClick={onSettings}>Manage in Settings</MenuItem>
-                </MenuList>
-              </MenuPopover>
-            </Menu>
-          )}
-          {adapter?.type === "unavailable" && (
-            <Badge
-              color="danger"
-              appearance="tint"
-              size="medium"
-              role="button"
-              tabIndex={0}
-              onClick={() => void handleConnect()}
-              onKeyDown={(e: React.KeyboardEvent) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  void handleConnect();
-                }
-              }}
-              style={{ cursor: "pointer" }}
-              aria-label="Not connected. Click to connect your account."
-            >
-              Not connected
-            </Badge>
-          )}
-          <Button
-            appearance="subtle"
-            size="small"
-            icon={<Board24Regular />}
-            aria-label="Dashboard"
-            onClick={() => void openDashboard()}
-          />
-          <Button
-            appearance="subtle"
-            size="small"
-            icon={<TaskListSquareLtr24Regular />}
-            aria-label="Tasks"
-            onClick={openTasks}
-          />
-          <Button
-            appearance="subtle"
-            size="small"
-            icon={<HistoryRegular />}
-            aria-label="Conversation history"
-            onClick={() => {
-              setConversations(listConversations());
-              setShowHistory(true);
-            }}
-          />
-          <Tooltip content="Triage rules" relationship="label">
-            <Button
-              appearance="subtle"
-              icon={<TextBulletListSquare24Regular />}
-              onClick={() => setShowRules(true)}
-              aria-label="Triage rules"
-            />
-          </Tooltip>
-          <Tooltip content="Settings" relationship="label">
-            <Button
-              appearance="subtle"
-              icon={<Settings24Regular />}
-              onClick={onSettings}
-              aria-label="Settings"
-            />
-          </Tooltip>
-          <Tooltip content="Clear chat" relationship="label">
-            <Button
-              appearance="subtle"
-              icon={<Dismiss24Regular />}
-              onClick={clearChat}
-              aria-label="Clear chat"
-            />
-          </Tooltip>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", flexShrink: 0 }}>
+            {adapter && adapter.type !== "unavailable" && (
+              <Menu>
+                <MenuTrigger disableButtonEnhancement>
+                  <button
+                    type="button"
+                    aria-label="Account menu"
+                    style={{ background: "none", border: "none", padding: 0, cursor: "pointer" }}
+                  >
+                    {reconnecting ? (
+                      <Spinner size="tiny" />
+                    ) : (
+                      <Badge
+                        color={adapter.type === "graph" ? "success" : "warning"}
+                        appearance="tint"
+                        size="medium"
+                      >
+                        {adapter.type === "graph" ? "Full access" : "Limited access"}
+                      </Badge>
+                    )}
+                  </button>
+                </MenuTrigger>
+                <MenuPopover>
+                  <MenuList>
+                    {accountName && <MenuGroupHeader>{accountName}</MenuGroupHeader>}
+                    <MenuItem onClick={() => void handleReconnect("switch_account")}>
+                      Switch account
+                    </MenuItem>
+                    <MenuItem onClick={() => void handleReconnect("expand_permissions")}>
+                      Grant more permissions
+                    </MenuItem>
+                    <MenuItem onClick={() => void handleDisconnect()}>Disconnect</MenuItem>
+                    <MenuItem onClick={onSettings}>Manage in Settings</MenuItem>
+                  </MenuList>
+                </MenuPopover>
+              </Menu>
+            )}
+            {adapter?.type === "unavailable" && (
+              <Badge
+                color="danger"
+                appearance="tint"
+                size="medium"
+                role="button"
+                tabIndex={0}
+                onClick={() => void handleConnect()}
+                onKeyDown={(e: React.KeyboardEvent) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    void handleConnect();
+                  }
+                }}
+                style={{ cursor: "pointer" }}
+                aria-label="Not connected. Click to connect your account."
+              >
+                Not connected
+              </Badge>
+            )}
+          </div>
+          <Overflow minimumVisible={0}>
+            <div style={{ display: "flex", alignItems: "center", gap: 4, minWidth: 0 }}>
+              {headerActions.map((action) => (
+                <OverflowItem key={action.id} id={action.id}>
+                  <HeaderActionButton action={action} />
+                </OverflowItem>
+              ))}
+              <HeaderOverflowMenu actions={headerActions} />
+            </div>
+          </Overflow>
         </div>
       </div>
 
@@ -745,6 +1033,26 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
         </div>
       )}
 
+      {/* Classification block: the email/content is not allowed to reach the AI (ADR-005) */}
+      {blockedMessage && (
+        <div style={{ padding: "8px 12px", flexShrink: 0 }}>
+          <MessageBar intent="warning">
+            <MessageBarBody>{blockedMessage}</MessageBarBody>
+          </MessageBar>
+        </div>
+      )}
+
+      {/* Quick-action feedback: folder move / tag apply from QuickActions, kept
+          out of the chat transcript per design (a lightweight toast, not a
+          conversation turn) */}
+      {quickActionFeedback && (
+        <div style={{ padding: "8px 12px", flexShrink: 0 }}>
+          <MessageBar intent={quickActionFeedback.intent}>
+            <MessageBarBody>{quickActionFeedback.text}</MessageBarBody>
+          </MessageBar>
+        </div>
+      )}
+
       {/* Re-consent banner: a tool needed an elevated Graph scope not yet granted */}
       {needsConsent && (
         <div style={{ padding: "8px 12px", flexShrink: 0 }}>
@@ -761,14 +1069,19 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
         </div>
       )}
 
-      <EmailInsightBanner
-        insight={emailInsight}
-        state={insightState}
-        autoAnalyze={insightSettings.autoAnalyze}
-        onAnalyze={handleAnalyze}
-        onRefresh={refreshInsight}
-        onCreateTask={handleCreateTaskFromBanner}
-      />
+      {/* No analysis UI while composing — urgency/actions/asks classification
+          assumes a received message, not an in-progress draft. */}
+      {!composeMode && (
+        <EmailInsightBanner
+          insight={emailInsight}
+          state={insightState}
+          blockedMessage={insightBlockedMessage}
+          autoAnalyze={insightSettings.autoAnalyze}
+          onAnalyze={handleAnalyze}
+          onRefresh={refreshInsight}
+          onCreateTask={handleCreateTaskFromBanner}
+        />
+      )}
 
       {/* Message list */}
       <div
@@ -783,7 +1096,16 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
       >
         {displayMessages.map((m, i) => (
           <React.Fragment key={i}>
-            <ChatMessage role={m.role} content={m.content} isToolStatus={m.isToolStatus} />
+            <ChatMessage
+              role={m.role}
+              content={m.content}
+              isToolStatus={m.isToolStatus}
+              onInsert={
+                composeMode && m.role === "assistant" && !m.isToolStatus
+                  ? () => handleInsertIntoDraft(m.content)
+                  : undefined
+              }
+            />
             {m.role === "assistant" && m.sources && <Citations sources={m.sources} />}
           </React.Fragment>
         ))}
@@ -812,6 +1134,12 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
           hasEmail={hasItem}
           onAction={(prompt) => void handleSend(prompt)}
           disabled={isLoading || !adapter}
+          graphConnected={graphConnected}
+          onSuggestFolder={handleSuggestFolder}
+          onMoveToFolder={(folderName) => void handleMoveToFolder(folderName)}
+          onSuggestTags={handleSuggestTags}
+          onApplyTags={handleApplyTags}
+          composeMode={composeMode}
         />
         <div style={{ display: "flex", gap: 8 }}>
           <textarea
@@ -824,7 +1152,11 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
                 void handleSend(input);
               }
             }}
-            placeholder="Ask anything about your emails…"
+            placeholder={
+              composeMode
+                ? "Ask me to help write, proofread, or improve this email…"
+                : "Ask anything about your emails…"
+            }
             disabled={isLoading || !adapter}
             rows={2}
             style={{

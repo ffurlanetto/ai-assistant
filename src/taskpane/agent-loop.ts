@@ -11,6 +11,13 @@ import { loadRules, upsertRule, deleteRule, generateRuleId } from "./triage-rule
 import { confirmBatchAction } from "./triage";
 import { GraphConsentRequiredError } from "./office-auth";
 import { debugLog } from "./debug";
+import type { OrgPolicy } from "./policy";
+import {
+  assertSafeToSendToAI,
+  scanForSensitiveContent,
+  redactSensitiveSummaries,
+  BlockedByClassificationError,
+} from "./data-classification";
 
 /** Validates an AI-supplied string argument is present and non-blank, per CLAUDE.md A3
  * (fail fast at the boundary) — never act on a missing/blank id from the model. */
@@ -602,21 +609,68 @@ ${dosAndDonts}
 [/STYLE PROFILE]`;
 }
 
-export function buildSystemPrompt(
+/**
+ * Compose-mode instruction appended to the system prompt so the assistant's
+ * revised-draft output can be inserted into the compose body as-is (see the
+ * "Insert into email" action in ChatPanel/ChatMessage): the model is told to
+ * isolate the insertable email text in a single fenced code block and to
+ * leave the signature out entirely — the app appends the user's real
+ * signature (captured via `getComposeBodyHtml`, with its original
+ * formatting) after whatever text is inserted, so a model-authored
+ * sign-off would just end up duplicated underneath it.
+ */
+function renderComposeModeBlock(): string {
+  return `\n\n[COMPOSE MODE]
+The [CURRENT EMAIL] block above is the user's in-progress DRAFT, not a received
+message — help them write, proofread, and improve it through this chat.
+Whenever you give a complete revised version of the draft that the user might
+want to insert as-is, put ONLY the message body — greeting through the
+closing line (e.g. "Best," or "Thanks,") — inside a single fenced code block
+(triple backticks, no language tag) with nothing else inside it. Do NOT
+include a name, title, or signature block after the closing line — the app
+appends the user's actual signature automatically. Any explanation of what
+you changed or why goes OUTSIDE the code block, never inside it.
+[/COMPOSE MODE]`;
+}
+
+/**
+ * Builds the agent's system prompt, including the current email (if any).
+ * Throws `BlockedByClassificationError` (data-classification.ts, ADR-005)
+ * before embedding the email's subject/body when its sensitivity
+ * classification disallows AI processing — callers must not fall back to
+ * sending the prompt without the email block in that case; the turn should
+ * be aborted and the block surfaced to the user.
+ */
+export async function buildSystemPrompt(
   adapter: MailboxAdapter,
   emailContext: EmailContext | null,
-  styleProfile?: StyleProfile | null
-): string {
+  settings: AddinSettings,
+  policy: OrgPolicy = {},
+  styleProfile?: StyleProfile | null,
+  composeMode = false
+): Promise<string> {
   const today = new Date().toISOString().split("T")[0];
   const accessDescription =
     adapter.type === "graph"
       ? "Full (Graph API — full mailbox access, cross-folder search, unlimited history)"
       : "Limited (Office.js/EWS — inbox only, max 50 items, basic search). Inform the user when a request exceeds this scope.";
 
+  if (emailContext) {
+    await assertSafeToSendToAI(
+      emailContext.id ?? null,
+      emailContext.subject,
+      emailContext.body,
+      adapter,
+      settings,
+      policy
+    );
+  }
+
   const emailBlock = emailContext
     ? `\n\n[CURRENT EMAIL]\nSubject: ${emailContext.subject}\nFrom: ${emailContext.from}\n---\n${emailContext.body}\n[/CURRENT EMAIL]`
     : "";
   const styleBlock = renderStyleProfileBlock(styleProfile);
+  const composeBlock = composeMode ? renderComposeModeBlock() : "";
 
   return `You are an AI email assistant running inside Microsoft Outlook.
 
@@ -670,13 +724,15 @@ plainly to the user instead of retrying.
 
 Mailbox access level: ${accessDescription}
 
-Today's date: ${today}.${emailBlock}${styleBlock}`;
+Today's date: ${today}.${emailBlock}${styleBlock}${composeBlock}`;
 }
 
 async function executeTool(
   name: string,
   args: Record<string, unknown>,
-  adapter: MailboxAdapter
+  adapter: MailboxAdapter,
+  settings: AddinSettings,
+  policy: OrgPolicy = {}
 ): Promise<string> {
   // Log the tool name and which arguments were supplied — never their values,
   // which for draft/reply tools contain recipient addresses and email bodies.
@@ -688,7 +744,7 @@ async function executeTool(
           args.filter as ListFilter,
           args.folder as string | undefined
         );
-        return JSON.stringify(items);
+        return JSON.stringify(await redactSensitiveSummaries(items, adapter, settings, policy));
       }
       case "search_emails": {
         const items = await adapter.searchEmails({
@@ -697,10 +753,15 @@ async function executeTool(
           dateTo: args.date_to as string | undefined,
           from: args.from as string | undefined,
         } as SearchOptions);
-        return JSON.stringify(items);
+        return JSON.stringify(await redactSensitiveSummaries(items, adapter, settings, policy));
       }
-      case "get_email_body":
-        return await adapter.getEmailBody(args.item_id as string);
+      case "get_email_body": {
+        const itemId = args.item_id as string;
+        const body = await adapter.getEmailBody(itemId);
+        const summary = await adapter.getEmailSummary(itemId);
+        await assertSafeToSendToAI(itemId, summary.subject, body, adapter, settings, policy);
+        return body;
+      }
       case "draft_new_email":
         await adapter.draftNewEmail(args.to as string, args.subject as string, args.body as string);
         return "Compose window opened successfully.";
@@ -720,6 +781,15 @@ async function executeTool(
       }
       case "read_attachment": {
         const text = await readAttachmentText(args.attachment_id as string);
+        // Attachments have no sensitivity label of their own (only the message
+        // does, already gated in buildSystemPrompt for the current email) — the
+        // content heuristic is the only signal available here.
+        if (settings.purviewFilterEnabled) {
+          const scan = scanForSensitiveContent(text);
+          if (scan.hit) {
+            throw new BlockedByClassificationError("content-heuristic", scan.ruleId);
+          }
+        }
         return text;
       }
       case "list_folders": {
@@ -860,6 +930,17 @@ async function executeTool(
     // it in a tool-result string the model would just narrate back.
     if (error instanceof GraphConsentRequiredError) {
       debugLog("tool:consent-required", { name });
+      throw error;
+    }
+    // A classification block must stop the turn, not be narrated back to the
+    // model as a "Tool error" string — that would still make the caller think
+    // it's safe to keep going, and the whole point is to abort. Propagate it
+    // so ChatPanel can show the same generic MessageBar as the other gates
+    // (buildSystemPrompt, insights, triage). Never log the reason detail
+    // (label name / matched rule id) beyond what BlockedByClassificationError
+    // itself already carries.
+    if (error instanceof BlockedByClassificationError) {
+      debugLog("tool:classification-blocked", { name, reason: error.reason });
       throw error;
     }
     debugLog("tool:error", { name, error: error instanceof Error ? error.message : String(error) });
@@ -1078,7 +1159,8 @@ export async function runAgentLoop(
   adapter: MailboxAdapter,
   settings: AddinSettings,
   onToolStatus: (label: string) => void,
-  onDelta?: (chunk: string) => void
+  onDelta?: (chunk: string) => void,
+  policy: OrgPolicy = {}
 ): Promise<AgentLoopResult> {
   const loopMessages = [...messages];
   const citations = new CitationTracker();
@@ -1113,7 +1195,7 @@ export async function runAgentLoop(
         ? toolName === "delete_folder"
           ? "Delete folder cancelled: the user did not confirm the dialog."
           : "Delete email cancelled: the user did not confirm the dialog."
-        : await executeTool(toolName, args, adapter);
+        : await executeTool(toolName, args, adapter, settings, policy);
 
       citations.observeToolResult(toolName, result);
       if (toolName === "get_email_body") {

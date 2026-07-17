@@ -1,16 +1,29 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { classifyEmail, MAX_ASKS, MAX_INTENT_CHARS } from "../src/taskpane/insights";
+import { BlockedByClassificationError } from "../src/taskpane/data-classification";
 import type { EmailContext } from "../src/taskpane/office-mail";
 import type { AddinSettings } from "../src/taskpane/settings";
+import type { MailboxAdapter } from "../src/taskpane/mailbox-adapter";
 
 vi.mock("../src/taskpane/ai-client", () => ({ sendChat: vi.fn() }));
 import { sendChat } from "../src/taskpane/ai-client";
 
-const settings: AddinSettings = { baseUrl: "https://api.x.com/v1", apiKey: "k", model: "m", graphClientId: "", autoAnalyze: false };
+const settings: AddinSettings = {
+  baseUrl: "https://api.x.com/v1",
+  apiKey: "k",
+  model: "m",
+  graphClientId: "",
+  autoAnalyze: false,
+  purviewFilterEnabled: false,
+};
 const ctx: EmailContext = { subject: "Invoice due", from: "billing@x.com", body: "Please pay by Friday." };
 
 function reply(content: string) {
   vi.mocked(sendChat).mockResolvedValue({ content, tool_calls: [] });
+}
+
+function adapterReturning(labelName: string | null): Pick<MailboxAdapter, "getSensitivityLabel"> {
+  return { getSensitivityLabel: vi.fn().mockResolvedValue(labelName) };
 }
 
 describe("classifyEmail", () => {
@@ -75,5 +88,44 @@ describe("classifyEmail", () => {
     const prompt = messages[0].content;
     expect(prompt).toContain("Please pay by Friday.");
     expect(prompt.toLowerCase()).toContain("untrusted");
+  });
+
+  describe("classification gate (ADR-005)", () => {
+    const filteredSettings: AddinSettings = { ...settings, purviewFilterEnabled: true };
+    // A resolvable id is required to exercise the label-lookup path — without
+    // one, the gate always falls back to the content heuristic (see the null
+    // itemId behavior covered in data-classification.test.ts).
+    const ctxWithId: EmailContext = { ...ctx, id: "msg1" };
+
+    it("classifyEmail_LabelAtThreshold_ThrowsBeforeCallingSendChat", async () => {
+      const adapter = adapterReturning("Secret");
+      await expect(classifyEmail(ctxWithId, filteredSettings, adapter)).rejects.toBeInstanceOf(
+        BlockedByClassificationError
+      );
+      expect(sendChat).not.toHaveBeenCalled();
+    });
+
+    it("classifyEmail_NoLabelButHeuristicHit_ThrowsBeforeCallingSendChat", async () => {
+      const adapter = adapterReturning(null);
+      const sensitiveCtx: EmailContext = { ...ctx, body: "This contract is strictly confidential." };
+      await expect(classifyEmail(sensitiveCtx, filteredSettings, adapter)).rejects.toBeInstanceOf(
+        BlockedByClassificationError
+      );
+      expect(sendChat).not.toHaveBeenCalled();
+    });
+
+    it("classifyEmail_LabelBelowThreshold_ProceedsToSendChat", async () => {
+      reply(JSON.stringify({ urgency: "low", actions: [], asks: [], intent: "x" }));
+      const adapter = adapterReturning("Public");
+      await expect(classifyEmail(ctxWithId, filteredSettings, adapter)).resolves.toBeDefined();
+      expect(sendChat).toHaveBeenCalled();
+    });
+
+    it("classifyEmail_FilterDisabled_NeverCallsAdapter", async () => {
+      reply(JSON.stringify({ urgency: "low", actions: [], asks: [], intent: "x" }));
+      const adapter = adapterReturning("Secret");
+      await classifyEmail(ctxWithId, settings, adapter);
+      expect(adapter.getSensitivityLabel).not.toHaveBeenCalled();
+    });
   });
 });
