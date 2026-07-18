@@ -44,6 +44,7 @@ vi.mock("../../src/taskpane/mailbox-adapter", () => ({
   getConnectedAccountName: vi.fn().mockResolvedValue("user@corp.com"),
   isGraphConsentError: vi.fn(() => false),
   getConsentScopes: vi.fn(() => []),
+  openEmailForm: vi.fn(),
 }));
 
 vi.mock("../../src/taskpane/agent-loop", () => ({
@@ -51,6 +52,11 @@ vi.mock("../../src/taskpane/agent-loop", () => ({
   buildSystemPrompt: vi.fn().mockReturnValue("System prompt"),
   distillStyleProfile: vi.fn(),
   EMAIL_TOOLS: [],
+  LARGE_DELETION_WARNING_THRESHOLD: 10,
+}));
+
+vi.mock("../../src/taskpane/triage", () => ({
+  confirmBatchAction: vi.fn().mockResolvedValue(true),
 }));
 
 vi.mock("../../src/taskpane/history", () => ({
@@ -162,12 +168,14 @@ import {
   getConnectedAccountName,
   isGraphConsentError,
   getConsentScopes,
+  openEmailForm,
 } from "../../src/taskpane/mailbox-adapter";
 import { loadDashboard } from "../../src/taskpane/dashboard";
 import { AiError, sendChat } from "../../src/taskpane/ai-client";
 import { classifyEmail } from "../../src/taskpane/insights";
 import { suggestFolders, suggestTags } from "../../src/taskpane/suggestions";
 import { BlockedByClassificationError } from "../../src/taskpane/data-classification";
+import { confirmBatchAction } from "../../src/taskpane/triage";
 
 function wrap(ui: React.ReactElement) {
   return render(<FluentProvider theme={bnpLightTheme}>{ui}</FluentProvider>);
@@ -1363,5 +1371,173 @@ describe("ChatPanel header actions overflow", () => {
 
     fireEvent.click(await screen.findByRole("menuitem", { name: /^dashboard$/i }));
     await waitFor(() => expect(loadDashboard).toHaveBeenCalled());
+  });
+});
+
+describe("ChatPanel email list (open + bulk actions)", () => {
+  const LISTED_EMAILS = [
+    { id: "msg1", subject: "Hello", from: "alice@example.com" },
+    { id: "msg2", subject: "Budget", from: "bob@example.com" },
+  ];
+  const FOLDERS = [{ id: "f1", displayName: "Archive" }];
+  const TAGS = [{ id: "t1", displayName: "Urgent", color: "preset0" }];
+
+  function makeAdapter(overrides: Record<string, unknown> = {}) {
+    return {
+      type: "graph",
+      listFolders: vi.fn().mockResolvedValue(FOLDERS),
+      listLabels: vi.fn().mockResolvedValue(TAGS),
+      createFolder: vi.fn().mockResolvedValue({ id: "f2", displayName: "New" }),
+      createLabel: vi.fn().mockResolvedValue({ id: "t2", displayName: "New Tag" }),
+      moveEmail: vi.fn().mockResolvedValue(undefined),
+      applyLabel: vi.fn().mockResolvedValue(undefined),
+      deleteEmail: vi.fn().mockResolvedValue(undefined),
+      getSensitivityLabel: vi.fn().mockResolvedValue(null),
+      ...overrides,
+    };
+  }
+
+  async function sendMessageAndGetEmailList() {
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    await waitFor(() => screen.queryByRole("textbox") !== null);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "List today's emails" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+    return screen.findByRole("checkbox", { name: "Select Hello" });
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(hasActiveMailItem).mockReturnValue(true);
+    vi.mocked(isComposeMode).mockReturnValue(false);
+    vi.mocked(getEmailContext).mockResolvedValue(null);
+    vi.mocked(loadStyleProfile).mockReturnValue(null);
+    vi.mocked(loadSettings).mockReturnValue({
+      baseUrl: "https://api.openai.com/v1",
+      apiKey: "sk-test",
+      model: "gpt-4o-mini",
+      graphClientId: "",
+    });
+    vi.mocked(confirmBatchAction).mockResolvedValue(true);
+    vi.mocked(runAgentLoop).mockResolvedValue({
+      text: "Here are your emails.",
+      sources: [],
+      listedEmails: LISTED_EMAILS,
+    });
+  });
+
+  it("ChatPanel_AssistantMessageWithListedEmails_RendersEmailList", async () => {
+    vi.mocked(detectAdapter).mockResolvedValue(makeAdapter() as never);
+    await sendMessageAndGetEmailList();
+    expect(screen.getByRole("checkbox", { name: "Select Budget" })).not.toBeNull();
+  });
+
+  it("ChatPanel_ComposeMode_NeverRendersEmailListEvenWithListedEmails", async () => {
+    vi.mocked(detectAdapter).mockResolvedValue(makeAdapter() as never);
+    vi.mocked(isComposeMode).mockReturnValue(true);
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    await waitFor(() => screen.queryByRole("textbox") !== null);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "List today's emails" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+    await screen.findByText("Here are your emails.");
+    expect(screen.queryByRole("checkbox", { name: "Select Hello" })).toBeNull();
+  });
+
+  it("ChatPanel_EmailListOpenClicked_CallsOpenEmailFormWithAdapterType", async () => {
+    vi.mocked(detectAdapter).mockResolvedValue(makeAdapter() as never);
+    await sendMessageAndGetEmailList();
+    fireEvent.click(screen.getByRole("button", { name: "Hello — alice@example.com" }));
+    expect(openEmailForm).toHaveBeenCalledWith("msg1", "graph");
+  });
+
+  it("ChatPanel_CitationsSourceClicked_CallsOpenEmailForm", async () => {
+    vi.mocked(detectAdapter).mockResolvedValue(makeAdapter() as never);
+    vi.mocked(runAgentLoop).mockResolvedValue({
+      text: "Summarized.",
+      sources: [{ id: "msg1", subject: "Hello", from: "alice@example.com" }],
+      listedEmails: [],
+    });
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    await waitFor(() => screen.queryByRole("textbox") !== null);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Summarize" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Hello — alice@example.com" }));
+    expect(openEmailForm).toHaveBeenCalledWith("msg1", "graph");
+  });
+
+  it("ChatPanel_BulkMove_MovesAllSelectedAndShowsSummaryToast", async () => {
+    const adapter = makeAdapter();
+    vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+    await sendMessageAndGetEmailList();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Hello" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Budget" }));
+    fireEvent.click(screen.getByRole("button", { name: /move to/i }));
+    fireEvent.click(await screen.findByText("Archive"));
+
+    await waitFor(() => expect(adapter.moveEmail).toHaveBeenCalledTimes(2));
+    expect(adapter.moveEmail).toHaveBeenCalledWith("msg1", "f1");
+    expect(adapter.moveEmail).toHaveBeenCalledWith("msg2", "f1");
+    expect(await screen.findByText('Moved 2 emails to "Archive".')).not.toBeNull();
+  });
+
+  // Occasionally slow under full-suite CPU contention (same class of flake as
+  // SettingsPanel_WhenModelOptionSelected_UpdatesSettingsModel) — raise the
+  // timeout rather than the default 5000ms.
+  it(
+    "ChatPanel_BulkApplyTags_AppliesToAllSelectedAndShowsSummaryToast",
+    async () => {
+      const adapter = makeAdapter();
+      vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+      await sendMessageAndGetEmailList();
+      fireEvent.click(screen.getByRole("checkbox", { name: "Select Hello" }));
+      fireEvent.click(screen.getByRole("button", { name: /apply tags/i }));
+      fireEvent.click(await screen.findByRole("checkbox", { name: "Urgent" }));
+      fireEvent.click(screen.getByRole("button", { name: /apply \(1\)/i }));
+
+      await waitFor(() => expect(adapter.applyLabel).toHaveBeenCalledWith("msg1", ["Urgent"]));
+      expect(await screen.findByText("Applied 1 tag to 1 email.")).not.toBeNull();
+    },
+    15000
+  );
+
+  it("ChatPanel_BulkDelete_PromptsConfirmationThenDeletesAllSelected", async () => {
+    const adapter = makeAdapter();
+    vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+    vi.mocked(confirmBatchAction).mockResolvedValue(true);
+    await sendMessageAndGetEmailList();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Hello" }));
+    fireEvent.click(screen.getByRole("button", { name: /delete/i }));
+
+    await waitFor(() => expect(confirmBatchAction).toHaveBeenCalled());
+    expect(confirmBatchAction).toHaveBeenCalledWith(expect.stringContaining("Hello"));
+    await waitFor(() => expect(adapter.deleteEmail).toHaveBeenCalledWith("msg1"));
+    expect(await screen.findByText("Deleted 1 email.")).not.toBeNull();
+  });
+
+  it("ChatPanel_BulkDelete_WhenDeclined_DeletesNothing", async () => {
+    const adapter = makeAdapter();
+    vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+    vi.mocked(confirmBatchAction).mockResolvedValue(false);
+    await sendMessageAndGetEmailList();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Hello" }));
+    fireEvent.click(screen.getByRole("button", { name: /delete/i }));
+
+    await waitFor(() => expect(confirmBatchAction).toHaveBeenCalled());
+    expect(adapter.deleteEmail).not.toHaveBeenCalled();
+  });
+
+  it("ChatPanel_BulkActionPartialFailure_ShowsErrorToastWithDetail", async () => {
+    const adapter = makeAdapter({
+      moveEmail: vi.fn().mockRejectedValue(new Error("Graph API error: Not Found")),
+    });
+    vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+    await sendMessageAndGetEmailList();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Hello" }));
+    fireEvent.click(screen.getByRole("button", { name: /move to/i }));
+    fireEvent.click(await screen.findByText("Archive"));
+
+    expect(
+      await screen.findByText(/couldn't move all emails: graph api error: not found/i)
+    ).not.toBeNull();
   });
 });
