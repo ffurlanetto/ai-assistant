@@ -1853,6 +1853,105 @@ describe("runAgentLoop", () => {
       expect(result.sources).toEqual([{ id: "msg_untracked", subject: "msg_untracked", from: "" }]);
     });
   });
+
+  describe("listedEmails", () => {
+    it("RunAgentLoop_AfterListEmails_ExposesAllListedEmailsRegardlessOfWhetherRead", async () => {
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_1",
+              type: "function",
+              function: { name: "list_emails", arguments: '{"filter":"today"}' },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Here are your emails.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(result.sources).toEqual([]);
+      expect(result.listedEmails).toEqual([
+        { id: "msg1", subject: "Hello", from: "alice@example.com" },
+      ]);
+    });
+
+    it("RunAgentLoop_AfterListEmailsThenGetEmailBody_BothListedEmailsAndSourcesArePopulated", async () => {
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_1",
+              type: "function",
+              function: { name: "list_emails", arguments: '{"filter":"today"}' },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_2",
+              type: "function",
+              function: { name: "get_email_body", arguments: '{"item_id":"msg1"}' },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Summarized.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(result.listedEmails).toEqual([
+        { id: "msg1", subject: "Hello", from: "alice@example.com" },
+      ]);
+      expect(result.sources).toEqual([{ id: "msg1", subject: "Hello", from: "alice@example.com" }]);
+    });
+
+    it("RunAgentLoop_WithDuplicateIdsAcrossTwoListCalls_DeduplicatesListedEmails", async () => {
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_1",
+              type: "function",
+              function: { name: "list_emails", arguments: '{"filter":"today"}' },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_2",
+              type: "function",
+              function: { name: "search_emails", arguments: '{"query":"hello"}' },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Done.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(result.listedEmails).toEqual([
+        { id: "msg1", subject: "Hello", from: "alice@example.com" },
+      ]);
+    });
+
+    it("RunAgentLoop_WithNoListingToolCalled_ListedEmailsIsEmpty", async () => {
+      vi.mocked(sendChat).mockResolvedValue({ content: "Hi there.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(result.listedEmails).toEqual([]);
+    });
+  });
 });
 
 describe("distillStyleProfile", () => {

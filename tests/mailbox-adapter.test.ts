@@ -11,6 +11,7 @@ import {
   getConsentScopes,
   openComposeWindow,
   openReplyWindow,
+  openEmailForm,
 } from "../src/taskpane/mailbox-adapter";
 import { GraphConsentRequiredError } from "../src/taskpane/office-auth";
 import {
@@ -153,6 +154,18 @@ describe("shared compose/reply helpers", () => {
     } finally {
       Office.context.mailbox.item = originalItem;
     }
+  });
+
+  it("OpenEmailForm_WithOfficejsAdapterType_CallsDisplayMessageFormWithIdUnchanged", () => {
+    openEmailForm("AAMk-ews-id", "officejs");
+    expect(Office.context.mailbox.convertToEwsId).not.toHaveBeenCalled();
+    expect(Office.context.mailbox.displayMessageForm).toHaveBeenCalledWith("AAMk-ews-id");
+  });
+
+  it("OpenEmailForm_WithGraphAdapterType_ConvertsToEwsIdBeforeDisplayMessageForm", () => {
+    openEmailForm("AAMk-rest-id", "graph");
+    expect(Office.context.mailbox.convertToEwsId).toHaveBeenCalledWith("AAMk-rest-id", "v2.0");
+    expect(Office.context.mailbox.displayMessageForm).toHaveBeenCalledWith("ews-AAMk-rest-id");
   });
 });
 

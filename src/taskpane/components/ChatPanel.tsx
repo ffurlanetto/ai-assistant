@@ -31,6 +31,7 @@ import {
 import { ChatMessage, extractEmailBodyForInsert } from "./ChatMessage";
 import { Citations } from "./Citations";
 import type { CitationSource } from "./Citations";
+import { EmailList } from "./EmailList";
 import { QuickActions } from "./QuickActions";
 import { RulesPanel } from "./RulesPanel";
 import { HistoryPanel } from "./HistoryPanel";
@@ -77,8 +78,9 @@ import {
   getConnectedAccountName,
   isGraphConsentError,
   getConsentScopes,
+  openEmailForm,
 } from "../mailbox-adapter";
-import { runAgentLoop, buildSystemPrompt } from "../agent-loop";
+import { runAgentLoop, buildSystemPrompt, LARGE_DELETION_WARNING_THRESHOLD } from "../agent-loop";
 import { resolveSettings, isLoopbackBaseUrl, loadStyleProfile } from "../settings";
 import { AiError, sendChat } from "../ai-client";
 import {
@@ -88,6 +90,7 @@ import {
 } from "../data-classification";
 import { DEFAULT_APP_NAME } from "../config";
 import { debugLog } from "../debug";
+import { confirmBatchAction } from "../triage";
 import {
   suggestFolders,
   suggestTags,
@@ -395,6 +398,109 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
     }
   }
 
+  function handleOpenEmail(id: string): void {
+    try {
+      openEmailForm(id, adapter?.type ?? "unavailable");
+    } catch (error) {
+      debugLog("email-list:open-failed", { error: String(error) });
+    }
+  }
+
+  async function handleBulkMove(ids: string[], folderName: string): Promise<void> {
+    if (!adapter || ids.length === 0) {
+      setQuickActionFeedback({
+        intent: "error",
+        text: "Couldn't move the emails. Please try again.",
+      });
+      return;
+    }
+    setQuickActionFeedback(null);
+    try {
+      const existing = await adapter.listFolders();
+      const folderId = await ensureFolderId(adapter, folderName, existing);
+      for (const id of ids) {
+        await adapter.moveEmail(id, folderId);
+      }
+      setQuickActionFeedback({
+        intent: "success",
+        text: `Moved ${ids.length} email${ids.length === 1 ? "" : "s"} to "${folderName}".`,
+      });
+    } catch (error) {
+      debugLog("email-list:bulk-move-failed", { error: String(error) });
+      const detail = error instanceof Error ? error.message : undefined;
+      setQuickActionFeedback({
+        intent: "error",
+        text: detail
+          ? `Couldn't move all emails: ${detail}. Some may not have been moved.`
+          : "Couldn't move all emails. Some may not have been moved.",
+      });
+    }
+  }
+
+  async function handleBulkApplyTags(ids: string[], tagNames: string[]): Promise<void> {
+    if (!adapter || ids.length === 0 || tagNames.length === 0) {
+      setQuickActionFeedback({ intent: "error", text: "Couldn't apply tags. Please try again." });
+      return;
+    }
+    setQuickActionFeedback(null);
+    try {
+      const existing = await adapter.listLabels();
+      await ensureTagsExist(adapter, tagNames, existing);
+      for (const id of ids) {
+        await adapter.applyLabel(id, tagNames);
+      }
+      setQuickActionFeedback({
+        intent: "success",
+        text: `Applied ${tagNames.length} tag${tagNames.length === 1 ? "" : "s"} to ${ids.length} email${ids.length === 1 ? "" : "s"}.`,
+      });
+    } catch (error) {
+      debugLog("email-list:bulk-apply-tags-failed", { error: String(error) });
+      const detail = error instanceof Error ? error.message : undefined;
+      setQuickActionFeedback({
+        intent: "error",
+        text: detail
+          ? `Couldn't apply tags to all emails: ${detail}. Some may not have been tagged.`
+          : "Couldn't apply tags to all emails. Some may not have been tagged.",
+      });
+    }
+  }
+
+  async function handleBulkDelete(ids: string[], subjectsById: Map<string, string>): Promise<void> {
+    if (!adapter || ids.length === 0) {
+      return;
+    }
+    const warning =
+      ids.length >= LARGE_DELETION_WARNING_THRESHOLD
+        ? `⚠️ This will move ${ids.length} items to Deleted Items — please review carefully.\n\n`
+        : "";
+    const list = ids.map((id) => `• ${subjectsById.get(id) ?? id}`).join("\n");
+    const confirmed = await confirmBatchAction(
+      `${warning}Delete ${ids.length} email${ids.length === 1 ? "" : "s"}? They will be moved to Deleted Items (recoverable).\n\n${list}`
+    );
+    if (!confirmed) {
+      return;
+    }
+    setQuickActionFeedback(null);
+    try {
+      for (const id of ids) {
+        await adapter.deleteEmail(id);
+      }
+      setQuickActionFeedback({
+        intent: "success",
+        text: `Deleted ${ids.length} email${ids.length === 1 ? "" : "s"}.`,
+      });
+    } catch (error) {
+      debugLog("email-list:bulk-delete-failed", { error: String(error) });
+      const detail = error instanceof Error ? error.message : undefined;
+      setQuickActionFeedback({
+        intent: "error",
+        text: detail
+          ? `Couldn't delete all emails: ${detail}. Some may not have been deleted.`
+          : "Couldn't delete all emails. Some may not have been deleted.",
+      });
+    }
+  }
+
   async function handleInsertIntoDraft(markdown: string): Promise<void> {
     setQuickActionFeedback(null);
     try {
@@ -563,7 +669,12 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
       setMessages((prev) => [...prev, { role: "assistant", content: reply.text }]);
       setDisplayMessages((prev) => [
         ...prev,
-        { role: "assistant", content: reply.text, sources: reply.sources },
+        {
+          role: "assistant",
+          content: reply.text,
+          sources: reply.sources,
+          listedEmails: reply.listedEmails,
+        },
       ]);
     } catch (error) {
       if (error instanceof BlockedByClassificationError) {
@@ -1153,7 +1264,27 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
                   : undefined
               }
             />
-            {m.role === "assistant" && m.sources && <Citations sources={m.sources} />}
+            {m.role === "assistant" && m.sources && (
+              <Citations sources={m.sources} onOpen={handleOpenEmail} />
+            )}
+            {!composeMode && m.role === "assistant" && m.listedEmails && m.listedEmails.length > 0 && (
+              <EmailList
+                emails={m.listedEmails}
+                disabled={!graphConnected}
+                disabledReason="Requires a connected Graph account"
+                onOpen={handleOpenEmail}
+                onLoadFolders={() => adapter?.listFolders() ?? Promise.resolve([])}
+                onLoadTags={() => adapter?.listLabels() ?? Promise.resolve([])}
+                onMove={handleBulkMove}
+                onApplyTags={handleBulkApplyTags}
+                onDelete={(ids) =>
+                  handleBulkDelete(
+                    ids,
+                    new Map(m.listedEmails!.map((e) => [e.id, e.subject]))
+                  )
+                }
+              />
+            )}
           </React.Fragment>
         ))}
         {toolStatus && <ChatMessage role="assistant" content={toolStatus} isToolStatus />}

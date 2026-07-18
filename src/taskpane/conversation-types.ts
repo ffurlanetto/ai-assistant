@@ -13,4 +13,7 @@ export interface DisplayMessage {
   isToolStatus?: boolean;
   isTyping?: boolean;
   sources?: CitationSource[];
+  /** Emails surfaced by list_emails/search_emails during this turn — renders
+   * as a clickable, multi-selectable EmailList below the message. */
+  listedEmails?: CitationSource[];
 }

@@ -37,6 +37,22 @@ export function openReplyWindow(body: string): void {
   item.displayReplyForm({ htmlBody: `<p>${body.replace(/\n/g, "<br>")}</p>` });
 }
 
+/**
+ * Opens an existing email (by id) in a separate Outlook reading window, so a
+ * subject shown in chat can be clicked open without disturbing the mailbox's
+ * own reading-pane selection (Office.js has no API to drive that selection
+ * from a task pane). `displayMessageForm` requires an EWS-formatted id: the
+ * EWS adapter's ids are already in that format, but Graph/REST ids must be
+ * converted first via `convertToEwsId`.
+ */
+export function openEmailForm(itemId: string, adapterType: MailboxAdapter["type"]): void {
+  const ewsId =
+    adapterType === "graph"
+      ? Office.context.mailbox.convertToEwsId(itemId, Office.MailboxEnums.RestVersion.v2_0)
+      : itemId;
+  Office.context.mailbox.displayMessageForm(ewsId);
+}
+
 export interface EmailSummary {
   id: string;
   subject: string;

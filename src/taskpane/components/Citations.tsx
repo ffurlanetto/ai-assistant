@@ -1,5 +1,5 @@
 import React from "react";
-import { Text, tokens } from "@fluentui/react-components";
+import { Button, Text, tokens } from "@fluentui/react-components";
 
 export interface CitationSource {
   id: string;
@@ -9,6 +9,9 @@ export interface CitationSource {
 
 interface CitationsProps {
   sources: CitationSource[];
+  /** Opens the source email in a reading window when its subject is clicked.
+   * Omitted → subjects render as static text (no behavior change). */
+  onOpen?: (id: string) => void;
 }
 
 /**
@@ -18,7 +21,7 @@ interface CitationsProps {
  * Renders nothing when there are no sources, so turns that didn't read any email
  * don't grow an empty block.
  */
-export function Citations({ sources }: CitationsProps) {
+export function Citations({ sources, onOpen }: CitationsProps) {
   if (sources.length === 0) {
     return null;
   }
@@ -37,11 +40,35 @@ export function Citations({ sources }: CitationsProps) {
       <Text size={100} weight="semibold" style={{ color: tokens.colorNeutralForeground3 }}>
         Sources
       </Text>
-      {sources.map(source => (
-        <Text key={source.id} size={100} style={{ color: tokens.colorNeutralForeground3 }}>
-          {source.from ? `${source.subject} — ${source.from}` : source.subject}
-        </Text>
-      ))}
+      {sources.map(source => {
+        const label = source.from ? `${source.subject} — ${source.from}` : source.subject;
+        if (!onOpen) {
+          return (
+            <Text key={source.id} size={100} style={{ color: tokens.colorNeutralForeground3 }}>
+              {label}
+            </Text>
+          );
+        }
+        return (
+          <Button
+            key={source.id}
+            appearance="transparent"
+            size="small"
+            onClick={() => onOpen(source.id)}
+            style={{
+              height: "auto",
+              minHeight: 0,
+              padding: 0,
+              justifyContent: "flex-start",
+              fontSize: tokens.fontSizeBase100,
+              fontWeight: tokens.fontWeightRegular,
+              color: tokens.colorNeutralForeground3,
+            }}
+          >
+            {label}
+          </Button>
+        );
+      })}
     </div>
   );
 }
