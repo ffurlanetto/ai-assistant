@@ -163,6 +163,25 @@ export interface MailboxAdapter {
    * rather than break the caller.
    */
   getSensitivityLabel(messageId: string): Promise<string | null>;
+  /**
+   * One-way sync of a local follow-up task to Microsoft To Do (dedicated "AI
+   * Assistant" list, created lazily). Graph-only — EWS/unavailable adapters
+   * throw a clear "requires Graph" error so the caller can degrade to
+   * local-only rather than silently doing nothing. Returns the new To Do
+   * task id.
+   */
+  createRemoteTask(title: string, dueDate?: string): Promise<string>;
+  /**
+   * Overwrites title/due date/completion on an already-synced remote task
+   * with the full current local state (always a full write, never a partial
+   * diff) — `dueDate` absent means "clear the due date", not "leave
+   * unchanged", so the caller must always pass the task's current full state.
+   */
+  updateRemoteTask(
+    taskId: string,
+    task: { title: string; dueDate?: string; done: boolean }
+  ): Promise<void>;
+  deleteRemoteTask(taskId: string): Promise<void>;
 }
 
 // Read-only calendar grounding requires Graph (Exchange Online). EWS on-premises
@@ -186,6 +205,10 @@ const MOVE_REQUIRES_GRAPH_MESSAGE = "Moving email requires Graph (Exchange Onlin
 const CREATE_FOLDER_REQUIRES_GRAPH_MESSAGE = "Creating folders requires Graph (Exchange Online).";
 const DELETE_FOLDER_REQUIRES_GRAPH_MESSAGE = "Deleting folders requires Graph (Exchange Online).";
 const DELETE_EMAIL_REQUIRES_GRAPH_MESSAGE = "Deleting email requires Graph (Exchange Online).";
+
+// Microsoft To Do sync is Graph-only in v1 — EWS has no equivalent task API
+// wired up, so degrade with the same clear message pattern as everything else.
+const TASK_SYNC_REQUIRES_GRAPH_MESSAGE = "Task sync requires Graph (Exchange Online).";
 
 // Office.js can only apply categories to the currently open mail item — it has
 // no API to write categories on an arbitrary message by ID.
@@ -552,11 +575,27 @@ export class OfficeJsAdapter implements MailboxAdapter {
   async getSensitivityLabel(): Promise<string | null> {
     return null;
   }
+
+  async createRemoteTask(): Promise<string> {
+    throw new Error(TASK_SYNC_REQUIRES_GRAPH_MESSAGE);
+  }
+
+  async updateRemoteTask(): Promise<void> {
+    throw new Error(TASK_SYNC_REQUIRES_GRAPH_MESSAGE);
+  }
+
+  async deleteRemoteTask(): Promise<void> {
+    throw new Error(TASK_SYNC_REQUIRES_GRAPH_MESSAGE);
+  }
 }
 
 // ─── GraphAdapter ─────────────────────────────────────────────────────────────
 
 const GRAPH_BASE = "https://graph.microsoft.com/v1.0";
+
+// Dedicated Microsoft To Do list name for synced follow-up tasks — never the
+// user's default list, so synced tasks stay clearly attributable to this app.
+const TODO_LIST_NAME = "AI Assistant";
 const GRAPH_FIELDS = "$select=id,subject,from,receivedDateTime,isRead,body,categories";
 
 // getSensitivityLabel is called once per email in a batch (up to
@@ -619,6 +658,10 @@ export class GraphAdapter implements MailboxAdapter {
   // Cache of the mailbox's protected folder ids, resolved lazily once per
   // adapter instance (see getProtectedFolderIds / deleteFolder).
   private protectedFolderIds: Set<string> | null = null;
+
+  // Cache of the dedicated "AI Assistant" To Do list id, resolved lazily once
+  // per adapter instance (see ensureToDoListId) — mirrors protectedFolderIds.
+  private toDoListId: string | null = null;
 
   // `token` is the baseline bearer header (`Bearer <access token>`) used for
   // all read operations. `clientId` is retained so elevated operations can
@@ -1102,6 +1145,96 @@ export class GraphAdapter implements MailboxAdapter {
       return null;
     }
   }
+
+  // ── Microsoft To Do sync (one-way: add-in → To Do) ────────────────────────
+  //
+  // RESEARCH FINDINGS (Microsoft Learn, verified 2026-07):
+  //
+  // • `GET /me/todo/lists` / `POST /me/todo/lists` (`{displayName}`) — every
+  //   Graph operation on a task requires the owning list's id in the path;
+  //   there is no `/me/todo/tasks/{id}` shortcut. The list is resolved once
+  //   per adapter instance and cached (`toDoListId`), same pattern as
+  //   `protectedFolderIds`.
+  // • `POST /me/todo/lists/{listId}/tasks` (`{title, status, dueDateTime}`) to
+  //   create; `PATCH` the same path + `/{taskId}` to update; `DELETE` to
+  //   remove. `status` is `"notStarted"` or `"completed"` (a subset of the
+  //   full enum — this app never sets the others). `dueDateTime` is a
+  //   `{dateTime, timeZone}` pair; passing `null` clears an existing due date
+  //   (omitting the field leaves whatever Graph already has).
+
+  private buildDueDateTime(dueDate: string): { dateTime: string; timeZone: string } {
+    return {
+      dateTime: `${dueDate}T00:00:00`,
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    };
+  }
+
+  private async ensureToDoListId(authHeader: string): Promise<string> {
+    if (this.toDoListId) {
+      return this.toDoListId;
+    }
+    const data = await this.graphGet<{ value: Array<{ id: string; displayName: string }> }>(
+      `${GRAPH_BASE}/me/todo/lists`,
+      authHeader
+    );
+    const existing = data.value.find((l) => l.displayName === TODO_LIST_NAME);
+    const listId = existing
+      ? existing.id
+      : (
+          await this.graphPostJson<{ id: string }>(
+            `${GRAPH_BASE}/me/todo/lists`,
+            { displayName: TODO_LIST_NAME },
+            authHeader
+          )
+        ).id;
+    this.toDoListId = listId;
+    return listId;
+  }
+
+  async createRemoteTask(title: string, dueDate?: string): Promise<string> {
+    const authHeader = await this.elevatedAuthHeader(FEATURE_SCOPES.tasksReadWrite);
+    const listId = await this.ensureToDoListId(authHeader);
+    const body: Record<string, unknown> = { title, status: "notStarted" };
+    if (dueDate) {
+      body.dueDateTime = this.buildDueDateTime(dueDate);
+    }
+    const created = await this.graphPostJson<{ id: string }>(
+      `${GRAPH_BASE}/me/todo/lists/${encodeURIComponent(listId)}/tasks`,
+      body,
+      authHeader
+    );
+    return created.id;
+  }
+
+  async updateRemoteTask(
+    taskId: string,
+    task: { title: string; dueDate?: string; done: boolean }
+  ): Promise<void> {
+    const authHeader = await this.elevatedAuthHeader(FEATURE_SCOPES.tasksReadWrite);
+    const listId = await this.ensureToDoListId(authHeader);
+    const body: Record<string, unknown> = {
+      title: task.title,
+      status: task.done ? "completed" : "notStarted",
+      dueDateTime: task.dueDate ? this.buildDueDateTime(task.dueDate) : null,
+    };
+    await this.graphWrite(
+      `${GRAPH_BASE}/me/todo/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(taskId)}`,
+      "PATCH",
+      body,
+      authHeader
+    );
+  }
+
+  async deleteRemoteTask(taskId: string): Promise<void> {
+    const authHeader = await this.elevatedAuthHeader(FEATURE_SCOPES.tasksReadWrite);
+    const listId = await this.ensureToDoListId(authHeader);
+    await this.graphWrite(
+      `${GRAPH_BASE}/me/todo/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(taskId)}`,
+      "DELETE",
+      undefined,
+      authHeader
+    );
+  }
 }
 
 /**
@@ -1235,6 +1368,18 @@ export class UnavailableMailboxAdapter implements MailboxAdapter {
 
   async getSensitivityLabel(): Promise<string | null> {
     return null;
+  }
+
+  async createRemoteTask(): Promise<string> {
+    throw new Error(CONNECT_ACCOUNT_MESSAGE);
+  }
+
+  async updateRemoteTask(): Promise<void> {
+    throw new Error(CONNECT_ACCOUNT_MESSAGE);
+  }
+
+  async deleteRemoteTask(): Promise<void> {
+    throw new Error(CONNECT_ACCOUNT_MESSAGE);
   }
 }
 

@@ -5,6 +5,7 @@ import {
   isOverdue,
   loadTasks,
   newTaskId,
+  setGraphTaskId,
   TASKS_KEY,
   toggleTaskDone,
   updateTaskDueDate,
@@ -149,5 +150,31 @@ describe("tasks store", () => {
       throw "quota";
     });
     expect(() => createTask({ title: "x", email })).not.toThrow();
+  });
+
+  it("createTask_NewTask_HasNoGraphTaskIdByDefault", () => {
+    const t = createTask({ title: "x", email });
+    expect(t.graphTaskId).toBeUndefined();
+  });
+
+  it("setGraphTaskId_ExistingTask_UpdatesGraphTaskIdAndPersists", () => {
+    const t = createTask({ title: "x", email });
+    const next = setGraphTaskId(t.id, "todo-123");
+    expect(next.find((task) => task.id === t.id)!.graphTaskId).toBe("todo-123");
+    expect(loadTasks().find((task) => task.id === t.id)!.graphTaskId).toBe("todo-123");
+  });
+
+  it("setGraphTaskId_UnknownId_LeavesOtherTasksUnchanged", () => {
+    const a = createTask({ title: "a", email });
+    const before = setGraphTaskId(a.id, "todo-a").find((task) => task.id === a.id)!;
+    const after = setGraphTaskId("unknown-id", "todo-x").find((task) => task.id === a.id)!;
+    expect(after).toEqual(before);
+  });
+
+  it("setGraphTaskId_CalledWithUndefined_ClearsIt", () => {
+    const t = createTask({ title: "x", email });
+    setGraphTaskId(t.id, "todo-123");
+    const next = setGraphTaskId(t.id, undefined);
+    expect(next.find((task) => task.id === t.id)!.graphTaskId).toBeUndefined();
   });
 });

@@ -25,6 +25,7 @@ function props(over = {}) {
     tasks: [] as FollowUpTask[],
     canAddFromEmail: true,
     defaultNewTitle: "Re: Invoice",
+    graphConnected: false,
     onAdd: vi.fn(),
     onToggleDone: vi.fn(),
     onUpdateTitle: vi.fn(),
@@ -91,5 +92,21 @@ describe("TasksPanel", () => {
     wrap(<TasksPanel {...p} />);
     fireEvent.click(screen.getByRole("button", { name: /close tasks/i }));
     expect(p.onClose).toHaveBeenCalled();
+  });
+
+  it("TasksPanel_TaskWithoutGraphTaskId_ShowsNotSyncedBadgeWhenGraphConnected", () => {
+    wrap(<TasksPanel {...props({ tasks: [openTask], graphConnected: true })} />);
+    expect(screen.getByText(/not synced/i)).not.toBeNull();
+  });
+
+  it("TasksPanel_TaskWithoutGraphTaskId_HidesBadgeWhenNotGraphConnected", () => {
+    wrap(<TasksPanel {...props({ tasks: [openTask], graphConnected: false })} />);
+    expect(screen.queryByText(/not synced/i)).toBeNull();
+  });
+
+  it("TasksPanel_TaskWithGraphTaskId_HidesNotSyncedBadgeEvenWhenGraphConnected", () => {
+    const synced = { ...openTask, graphTaskId: "todo-1" };
+    wrap(<TasksPanel {...props({ tasks: [synced], graphConnected: true })} />);
+    expect(screen.queryByText(/not synced/i)).toBeNull();
   });
 });

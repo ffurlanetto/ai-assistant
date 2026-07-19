@@ -46,6 +46,7 @@ import {
   updateTaskTitle,
   updateTaskDueDate,
   deleteTask,
+  setGraphTaskId,
   type FollowUpTask,
 } from "../tasks";
 import { loadDashboard, formatTime, type DashboardData } from "../dashboard";
@@ -520,6 +521,73 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
 
   const [showTasks, setShowTasks] = useState(false);
   const [tasks, setTasks] = useState<FollowUpTask[]>([]);
+  // Pending debounced syncs, one timer per task id — see scheduleTaskSync.
+  // Only title edits (fired on every keystroke by TasksPanel's Input) are
+  // debounced; toggling done / picking a due date / creating / deleting are
+  // discrete actions synced immediately.
+  const taskSyncTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+
+  useEffect(() => {
+    const timers = taskSyncTimersRef.current;
+    return () => {
+      timers.forEach((timer) => clearTimeout(timer));
+      timers.clear();
+    };
+  }, []);
+
+  function cancelScheduledTaskSync(id: string): void {
+    const timer = taskSyncTimersRef.current.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      taskSyncTimersRef.current.delete(id);
+    }
+  }
+
+  /**
+   * Best-effort, one-way sync of a task to Microsoft To Do (see mailbox-adapter
+   * .ts's createRemoteTask/updateRemoteTask). Never blocks or fails the local
+   * write that already happened — a missing scope surfaces the same
+   * re-consent banner already used for other Graph-only actions; any other
+   * failure (network, etc.) is logged and the task simply stays "not synced"
+   * until its next local edit retries.
+   */
+  async function trySyncTask(task: FollowUpTask): Promise<void> {
+    if (!adapter || adapter.type !== "graph") return;
+    try {
+      if (task.graphTaskId) {
+        await adapter.updateRemoteTask(task.graphTaskId, {
+          title: task.title,
+          dueDate: task.dueDate,
+          done: task.done,
+        });
+      } else {
+        const graphTaskId = await adapter.createRemoteTask(task.title, task.dueDate);
+        setTasks(setGraphTaskId(task.id, graphTaskId));
+      }
+    } catch (error) {
+      if (isGraphConsentError(error)) {
+        setNeedsConsent(true);
+        setConsentScopes(getConsentScopes(error));
+      }
+      debugLog("tasks:sync-failed", { error: String(error) });
+    }
+  }
+
+  function scheduleTaskSync(task: FollowUpTask): void {
+    cancelScheduledTaskSync(task.id);
+    const timer = setTimeout(() => {
+      taskSyncTimersRef.current.delete(task.id);
+      void trySyncTask(task);
+    }, 800);
+    taskSyncTimersRef.current.set(task.id, timer);
+  }
+
+  function trySyncDelete(task: FollowUpTask | undefined): void {
+    if (!task?.graphTaskId || !adapter || adapter.type !== "graph") return;
+    adapter.deleteRemoteTask(task.graphTaskId).catch((error) => {
+      debugLog("tasks:sync-delete-failed", { error: String(error) });
+    });
+  }
 
   const openTasks = () => {
     setTasks(loadTasks());
@@ -529,16 +597,24 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   // Build a task from the open email. No-op when no email is open.
   const handleCreateTaskFromEmail = (title: string) => {
     if (!emailContext) return;
-    createTask({ title, email: { subject: emailContext.subject, from: emailContext.from } });
+    const created = createTask({
+      title,
+      email: { subject: emailContext.subject, from: emailContext.from },
+    });
     setTasks(loadTasks());
+    void trySyncTask(created);
   };
 
   // Banner one-click: title seeds from the insight intent, else "Re: <subject>".
   const handleCreateTaskFromBanner = () => {
     if (!emailContext) return;
     const title = emailInsight?.intent?.trim() || `Re: ${emailContext.subject}`;
-    createTask({ title, email: { subject: emailContext.subject, from: emailContext.from } });
+    const created = createTask({
+      title,
+      email: { subject: emailContext.subject, from: emailContext.from },
+    });
     setTasks(loadTasks());
+    void trySyncTask(created);
   };
 
   // Snapshot of whatever Outlook auto-populated in the compose body (chiefly
@@ -955,11 +1031,32 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
         tasks={tasks}
         canAddFromEmail={!!emailContext}
         defaultNewTitle={emailContext ? `Re: ${emailContext.subject}` : ""}
+        graphConnected={graphConnected}
         onAdd={handleCreateTaskFromEmail}
-        onToggleDone={(id) => setTasks(toggleTaskDone(id))}
-        onUpdateTitle={(id, title) => setTasks(updateTaskTitle(id, title))}
-        onUpdateDueDate={(id, dueDate) => setTasks(updateTaskDueDate(id, dueDate))}
-        onDelete={(id) => setTasks(deleteTask(id))}
+        onToggleDone={(id) => {
+          const next = toggleTaskDone(id);
+          setTasks(next);
+          const updated = next.find((t) => t.id === id);
+          if (updated) void trySyncTask(updated);
+        }}
+        onUpdateTitle={(id, title) => {
+          const next = updateTaskTitle(id, title);
+          setTasks(next);
+          const updated = next.find((t) => t.id === id);
+          if (updated) scheduleTaskSync(updated);
+        }}
+        onUpdateDueDate={(id, dueDate) => {
+          const next = updateTaskDueDate(id, dueDate);
+          setTasks(next);
+          const updated = next.find((t) => t.id === id);
+          if (updated) void trySyncTask(updated);
+        }}
+        onDelete={(id) => {
+          const target = tasks.find((t) => t.id === id);
+          cancelScheduledTaskSync(id);
+          setTasks(deleteTask(id));
+          trySyncDelete(target);
+        }}
         onClose={() => setShowTasks(false)}
       />
     );

@@ -1541,3 +1541,125 @@ describe("ChatPanel email list (open + bulk actions)", () => {
     ).not.toBeNull();
   });
 });
+
+describe("ChatPanel task sync (Microsoft To Do)", () => {
+  function makeAdapter(overrides: Record<string, unknown> = {}) {
+    return {
+      type: "graph",
+      createRemoteTask: vi.fn().mockResolvedValue("todo-1"),
+      updateRemoteTask: vi.fn().mockResolvedValue(undefined),
+      deleteRemoteTask: vi.fn().mockResolvedValue(undefined),
+      getSensitivityLabel: vi.fn().mockResolvedValue(null),
+      ...overrides,
+    };
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    vi.mocked(hasActiveMailItem).mockReturnValue(true);
+    vi.mocked(isComposeMode).mockReturnValue(false);
+    vi.mocked(getEmailContext).mockResolvedValue({
+      subject: "Invoice",
+      from: "billing@x.com",
+      body: "Pay soon.",
+    });
+    vi.mocked(loadStyleProfile).mockReturnValue(null);
+    vi.mocked(loadSettings).mockReturnValue({
+      baseUrl: "https://api.openai.com/v1",
+      apiKey: "sk-test",
+      model: "gpt-4o-mini",
+      graphClientId: "",
+    });
+  });
+
+  async function openTasksAndAdd() {
+    wrap(<ChatPanel onSettings={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: /^tasks$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /add task/i }));
+  }
+
+  it("ChatPanel_AddTaskWithGraphConnected_CreatesRemoteTaskAndPersistsGraphTaskId", async () => {
+    const adapter = makeAdapter();
+    vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+    await openTasksAndAdd();
+
+    await waitFor(() =>
+      expect(adapter.createRemoteTask).toHaveBeenCalledWith("Re: Invoice", undefined)
+    );
+    await waitFor(() => expect(screen.queryByText(/not synced/i)).toBeNull());
+  });
+
+  it("ChatPanel_ToggleTaskDoneWithGraphTaskId_CallsUpdateRemoteTaskWithStatus", async () => {
+    const adapter = makeAdapter();
+    vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+    await openTasksAndAdd();
+    await waitFor(() => expect(adapter.createRemoteTask).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole("checkbox"));
+
+    await waitFor(() =>
+      expect(adapter.updateRemoteTask).toHaveBeenCalledWith("todo-1", {
+        title: "Re: Invoice",
+        dueDate: undefined,
+        done: true,
+      })
+    );
+  });
+
+  it("ChatPanel_DeleteTaskWithGraphTaskId_CallsDeleteRemoteTask", async () => {
+    const adapter = makeAdapter();
+    vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+    await openTasksAndAdd();
+    await waitFor(() => expect(adapter.createRemoteTask).toHaveBeenCalled());
+
+    fireEvent.click(await screen.findByRole("button", { name: /delete re: invoice/i }));
+
+    await waitFor(() => expect(adapter.deleteRemoteTask).toHaveBeenCalledWith("todo-1"));
+  });
+
+  it("ChatPanel_AddTaskWithOfficejsAdapter_StaysLocalOnlyNoErrorShown", async () => {
+    vi.mocked(detectAdapter).mockResolvedValue({ type: "officejs" } as never);
+    await openTasksAndAdd();
+
+    expect(await screen.findByRole("checkbox", { name: "Mark Re: Invoice done" })).not.toBeNull();
+    expect(screen.queryByText(/couldn't/i)).toBeNull();
+    expect(screen.queryByText(/not synced/i)).toBeNull();
+  });
+
+  it("ChatPanel_AddTaskWhenScopeNotConsented_ShowsConsentBannerButTaskStillCreatedLocally", async () => {
+    const adapter = makeAdapter({
+      createRemoteTask: vi.fn().mockRejectedValue(new Error("needs consent")),
+    });
+    vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+    vi.mocked(isGraphConsentError).mockReturnValue(true);
+    vi.mocked(getConsentScopes).mockReturnValue(["Tasks.ReadWrite"]);
+    await openTasksAndAdd();
+
+    expect(await screen.findByRole("checkbox", { name: "Mark Re: Invoice done" })).not.toBeNull();
+    await waitFor(() => expect(adapter.createRemoteTask).toHaveBeenCalled());
+
+    // The consent banner lives in the main chat view, not the Tasks panel
+    // (which is a separate full-screen sub-view) — it becomes visible once
+    // the user navigates back, since `needsConsent` state persists across
+    // that toggle.
+    fireEvent.click(screen.getByRole("button", { name: /close tasks/i }));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /grant permission/i })).not.toBeNull()
+    );
+  });
+
+  it("ChatPanel_SyncNetworkFailure_TaskStaysLocalWithoutBlockingUI", async () => {
+    const adapter = makeAdapter({
+      createRemoteTask: vi.fn().mockRejectedValue(new Error("network down")),
+    });
+    vi.mocked(detectAdapter).mockResolvedValue(adapter as never);
+    vi.mocked(isGraphConsentError).mockReturnValue(false);
+    await openTasksAndAdd();
+
+    expect(await screen.findByRole("checkbox", { name: "Mark Re: Invoice done" })).not.toBeNull();
+    await waitFor(() => expect(adapter.createRemoteTask).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: /grant permission/i })).toBeNull();
+    expect(await screen.findByText(/not synced/i)).not.toBeNull();
+  });
+});

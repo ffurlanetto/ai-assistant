@@ -58,6 +58,12 @@ export const FEATURE_SCOPES = {
    * request the read-write scope.
    */
   recordsManagementReadAll: ["RecordsManagement.Read.All"],
+  /**
+   * One-way sync of local follow-up tasks to Microsoft To Do (create/update/
+   * delete a task in the dedicated "AI Assistant" list) — see
+   * `createRemoteTask`/`updateRemoteTask`/`deleteRemoteTask` (mailbox-adapter.ts).
+   */
+  tasksReadWrite: ["Tasks.ReadWrite"],
 } as const satisfies Record<string, string[]>;
 
 // `common` supports work/school and personal accounts. A multi-tenant app

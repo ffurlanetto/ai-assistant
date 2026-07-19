@@ -15,6 +15,10 @@ export interface FollowUpTask {
   done: boolean;
   /** ms epoch — also serves as the "captured on" date. */
   createdAt: number;
+  /** Microsoft To Do task id, once one-way synced (see ChatPanel's trySyncTask).
+   * Absent = never synced (local-only account, no consent yet, or a prior sync
+   * attempt failed) — never treated as an error state, just "not synced". */
+  graphTaskId?: string;
 }
 
 export const TASKS_KEY = "aiAssistant.tasks.v1";
@@ -86,6 +90,13 @@ export function updateTaskTitle(id: string, title: string): FollowUpTask[] {
 
 export function updateTaskDueDate(id: string, dueDate: string | undefined): FollowUpTask[] {
   const next = readAll().map((t) => (t.id === id ? { ...t, dueDate } : t));
+  writeAll(next);
+  return next;
+}
+
+/** Records (or clears) the Microsoft To Do task id after a sync attempt. */
+export function setGraphTaskId(id: string, graphTaskId: string | undefined): FollowUpTask[] {
+  const next = readAll().map((t) => (t.id === id ? { ...t, graphTaskId } : t));
   writeAll(next);
   return next;
 }
