@@ -73,9 +73,38 @@ export interface ToolDefinition {
   };
 }
 
+/** Token accounting for a single chat completion, as reported by the provider's
+ * `usage` block. Most OpenAI-compatible endpoints include this, but it's not
+ * guaranteed — callers must treat it as optional and never assume it's present. */
+export interface TokenUsage {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+}
+
+/** Runtime shape guard for an untrusted `usage` value from a provider response. */
+function isTokenUsage(value: unknown): value is TokenUsage {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const candidate = value as Record<string, unknown>;
+  return (
+    typeof candidate.prompt_tokens === "number" &&
+    typeof candidate.completion_tokens === "number" &&
+    typeof candidate.total_tokens === "number"
+  );
+}
+
+/** Validates and narrows an untrusted `usage` value; `undefined` when absent or malformed. */
+function parseUsage(value: unknown): TokenUsage | undefined {
+  return isTokenUsage(value) ? value : undefined;
+}
+
 export interface ChatResponse {
   content: string | null;
   tool_calls: ToolCallPayload[] | null;
+  /** Token counts for this completion, when the provider reports them. */
+  usage?: TokenUsage;
 }
 
 export class AiError extends Error {
@@ -128,6 +157,7 @@ export async function sendChat(
 
   const data = (await response.json()) as {
     choices?: Array<{ message?: { content: string | null; tool_calls?: unknown } }>;
+    usage?: unknown;
   };
   const message = data.choices?.[0]?.message;
   if (!message) {
@@ -137,6 +167,7 @@ export async function sendChat(
   return {
     content: message.content ?? null,
     tool_calls: parseToolCalls(message.tool_calls),
+    usage: parseUsage(data.usage),
   };
 }
 
@@ -153,6 +184,9 @@ interface StreamChunk {
       tool_calls?: StreamToolCallDelta[];
     };
   }>;
+  /** OpenAI-compatible SSE streams that honor `stream_options.include_usage`
+   * carry this only on the final chunk (often alongside an empty `choices`). */
+  usage?: unknown;
 }
 
 /**
@@ -177,7 +211,16 @@ export async function sendChatStream(
     throw new AiError("API key is not configured", undefined, "NO_API_KEY");
   }
 
-  const body: Record<string, unknown> = { model: settings.model, messages, stream: true };
+  const body: Record<string, unknown> = {
+    model: settings.model,
+    messages,
+    stream: true,
+    // Asks OpenAI-compatible providers to emit a final SSE chunk carrying the
+    // `usage` block (prompt/completion/total tokens) — without this, most
+    // providers omit usage entirely from a streamed response. Providers that
+    // don't recognize the option are expected to ignore it.
+    stream_options: { include_usage: true },
+  };
   if (tools.length > 0) {
     body.tools = tools;
     body.tool_choice = "auto";
@@ -207,6 +250,7 @@ export async function sendChatStream(
   let buffer = "";
   let content = "";
   let hasToolCalls = false;
+  let usage: TokenUsage | undefined;
   const toolCallsByIndex = new Map<
     number,
     { id: string; type: "function"; function: { name: string; arguments: string } }
@@ -228,6 +272,16 @@ export async function sendChatStream(
     } catch {
       // Malformed/partial SSE line — ignore rather than crash the stream.
       return;
+    }
+
+    // The usage-carrying chunk is typically the final one and often has an
+    // empty `choices` array — check it before the delta early-return below,
+    // or it would never be seen.
+    if (chunk.usage !== undefined) {
+      const parsed = parseUsage(chunk.usage);
+      if (parsed) {
+        usage = parsed;
+      }
     }
 
     const delta = chunk.choices?.[0]?.delta;
@@ -285,10 +339,11 @@ export async function sendChatStream(
     return {
       content: content.length > 0 ? content : null,
       tool_calls: Array.from(toolCallsByIndex.values()),
+      usage,
     };
   }
 
-  return { content: content.length > 0 ? content : null, tool_calls: null };
+  return { content: content.length > 0 ? content : null, tool_calls: null, usage };
 }
 
 /**

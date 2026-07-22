@@ -280,6 +280,38 @@ describe("ChatPanel", () => {
     expect(screen.queryByText("Show me today emails")).not.toBeNull();
   });
 
+  it("ChatPanel_OnMount_ShowsZeroTokenCounterBeforeAnySend", async () => {
+    wrap(<ChatPanel onSettings={onSettings} />);
+    expect(await screen.findByText(/~0 tokens this conversation/i)).not.toBeNull();
+  });
+
+  it("ChatPanel_AfterResponseWithUsageData_UpdatesTokenCounter", async () => {
+    localStorage.clear();
+    vi.mocked(runAgentLoop).mockResolvedValue({
+      text: "Here is your answer.",
+      sources: [],
+      usage: { prompt_tokens: 100, completion_tokens: 34, total_tokens: 134 },
+    });
+    wrap(<ChatPanel onSettings={onSettings} />);
+    await waitFor(() => screen.queryByRole("textbox") !== null);
+
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Show me today emails" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    expect(await screen.findByText(/~134 tokens this conversation/i)).not.toBeNull();
+  });
+
+  it("ChatPanel_AfterResponseWithoutUsageData_LeavesTokenCounterAtZero", async () => {
+    wrap(<ChatPanel onSettings={onSettings} />);
+    await waitFor(() => screen.queryByRole("textbox") !== null);
+
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Show me today emails" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    await waitFor(() => expect(screen.queryByText("Here is your answer.")).not.toBeNull());
+    expect(screen.queryByText(/~0 tokens this conversation/i)).not.toBeNull();
+  });
+
   it("ChatPanel_WithImposedOrgPolicy_UsesImposedBaseUrlOverStoredSettingsOnLiveAiCall", async () => {
     // roamingSettings holds a user-stored endpoint...
     vi.mocked(loadSettings).mockReturnValue({

@@ -139,6 +139,39 @@ describe('sendChat', () => {
     global.fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
     await expect(sendChat(MESSAGES as any, [], SETTINGS)).rejects.toThrow('Failed to fetch');
   });
+
+  it('SendChat_WithUsageBlock_ReturnsParsedUsage', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        choices: [{ message: { content: 'Hello!' } }],
+        usage: { prompt_tokens: 12, completion_tokens: 34, total_tokens: 46 },
+      }),
+    });
+    const result = await sendChat(MESSAGES as any, [], SETTINGS);
+    expect(result.usage).toEqual({ prompt_tokens: 12, completion_tokens: 34, total_tokens: 46 });
+  });
+
+  it('SendChat_WithoutUsageBlock_ReturnsUndefinedUsageAndDoesNotThrow', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: 'Hello!' } }] }),
+    });
+    const result = await sendChat(MESSAGES as any, [], SETTINGS);
+    expect(result.usage).toBeUndefined();
+  });
+
+  it('SendChat_WithMalformedUsageBlock_ReturnsUndefinedInsteadOfPassingThroughInvalidPayload', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        choices: [{ message: { content: 'Hello!' } }],
+        usage: { prompt_tokens: '12', total_tokens: 46 },
+      }),
+    });
+    const result = await sendChat(MESSAGES as any, [], SETTINGS);
+    expect(result.usage).toBeUndefined();
+  });
 });
 
 describe('sendChatStream', () => {
@@ -201,6 +234,47 @@ describe('sendChatStream', () => {
     await sendChatStream(MESSAGES as any, [], SETTINGS, vi.fn());
     const body = JSON.parse((global.fetch as any).mock.calls[0][1].body);
     expect(body.stream).toBe(true);
+  });
+
+  it('SendChatStream_SendsStreamOptionsIncludeUsageInRequestBody', async () => {
+    global.fetch = vi.fn().mockResolvedValue(mockSseResponse(['data: [DONE]']));
+    await sendChatStream(MESSAGES as any, [], SETTINGS, vi.fn());
+    const body = JSON.parse((global.fetch as any).mock.calls[0][1].body);
+    expect(body.stream_options).toEqual({ include_usage: true });
+  });
+
+  it('SendChatStream_WithUsageOnFinalChunk_ReturnsParsedUsage', async () => {
+    global.fetch = vi.fn().mockResolvedValue(
+      mockSseResponse([
+        'data: {"choices":[{"delta":{"content":"Hi"}}]}',
+        'data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}',
+        'data: [DONE]',
+      ])
+    );
+    const result = await sendChatStream(MESSAGES as any, [], SETTINGS, vi.fn());
+    expect(result.content).toBe('Hi');
+    expect(result.usage).toEqual({ prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 });
+  });
+
+  it('SendChatStream_WithoutUsageInAnyChunk_ReturnsUndefinedUsageAndDoesNotThrow', async () => {
+    global.fetch = vi.fn().mockResolvedValue(
+      mockSseResponse(['data: {"choices":[{"delta":{"content":"Hi"}}]}', 'data: [DONE]'])
+    );
+    const result = await sendChatStream(MESSAGES as any, [], SETTINGS, vi.fn());
+    expect(result.usage).toBeUndefined();
+  });
+
+  it('SendChatStream_WithUsageAndToolCalls_ReturnsUsageAlongsideToolCalls', async () => {
+    global.fetch = vi.fn().mockResolvedValue(
+      mockSseResponse([
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"list_emails","arguments":"{}"}}]}}]}',
+        'data: {"choices":[],"usage":{"prompt_tokens":20,"completion_tokens":8,"total_tokens":28}}',
+        'data: [DONE]',
+      ])
+    );
+    const result = await sendChatStream(MESSAGES as any, [], SETTINGS, vi.fn());
+    expect(result.tool_calls).not.toBeNull();
+    expect(result.usage).toEqual({ prompt_tokens: 20, completion_tokens: 8, total_tokens: 28 });
   });
 });
 
