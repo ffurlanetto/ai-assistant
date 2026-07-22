@@ -209,10 +209,10 @@ export function SettingsPanel({ onSave, onClose }: SettingsPanelProps) {
         selectedValue={tab}
         onTabSelect={(_: SelectTabEvent, d: SelectTabData) => setTab(d.value as SettingsTab)}
       >
-        <Tab value="ai">Modèle IA</Tab>
-        <Tab value="mailbox">Boîte mail</Tab>
-        <Tab value="style">Style d'écriture</Tab>
-        <Tab value="advanced">Avancé</Tab>
+        <Tab value="ai">AI Model</Tab>
+        <Tab value="mailbox">Mailbox</Tab>
+        <Tab value="style">Writing Style</Tab>
+        <Tab value="advanced">Advanced</Tab>
       </TabList>
 
       {tab === 'ai' && (
