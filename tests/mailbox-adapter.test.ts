@@ -294,6 +294,22 @@ describe("OfficeJsAdapter", () => {
     );
   });
 
+  it("CreateEvent_ThrowsGraphRequiredMessage", async () => {
+    await expect(
+      adapter.createEvent({
+        subject: "Sync",
+        start: "2026-07-21T14:00:00",
+        end: "2026-07-21T14:30:00",
+      })
+    ).rejects.toThrow(/Calendar actions require Graph/i);
+  });
+
+  it("RespondToEvent_ThrowsGraphRequiredMessage", async () => {
+    await expect(adapter.respondToEvent("evt1", "accept")).rejects.toThrow(
+      /Calendar actions require Graph/i
+    );
+  });
+
   it("ListFolders_ThrowsGraphRequiredMessage", async () => {
     await expect(adapter.listFolders()).rejects.toThrow(/requires Graph/i);
   });
@@ -731,6 +747,157 @@ describe("GraphAdapter", () => {
     vi.mocked(ensureGraphToken).mockResolvedValue(null);
     global.fetch = vi.fn();
     await expect(adapter.listCalendarEvents("2026-07-01", "2026-07-08")).rejects.toThrow(
+      /needs additional mailbox permission/i
+    );
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it("CreateEvent_WithMinimalFields_PostsToEventsEndpoint", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ id: "evt-new-1" }),
+    });
+
+    const eventId = await adapter.createEvent({
+      subject: "Team sync",
+      start: "2026-07-21T14:00:00",
+      end: "2026-07-21T14:30:00",
+    });
+
+    expect(eventId).toBe("evt-new-1");
+    const [url, init] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0] as [
+      string,
+      { method: string; body: string },
+    ];
+    expect(url).toBe("https://graph.microsoft.com/v1.0/me/events");
+    expect(init.method).toBe("POST");
+    const body = JSON.parse(init.body);
+    expect(body.subject).toBe("Team sync");
+    expect(body.start).toEqual({
+      dateTime: "2026-07-21T14:00:00",
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    });
+    expect(body.end).toEqual({
+      dateTime: "2026-07-21T14:30:00",
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    });
+    expect(body.attendees).toBeUndefined();
+    expect(body.body).toBeUndefined();
+  });
+
+  it("CreateEvent_WithAttendeesAndBody_IncludesThemInPayload", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ id: "evt-new-2" }),
+    });
+
+    await adapter.createEvent({
+      subject: "Kickoff",
+      start: "2026-07-21T14:00:00",
+      end: "2026-07-21T14:30:00",
+      attendees: ["alice@example.com", "bob@example.com"],
+      body: "Agenda: intros",
+    });
+
+    const [, init] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0] as [
+      string,
+      { body: string },
+    ];
+    const body = JSON.parse(init.body);
+    expect(body.attendees).toEqual([
+      { emailAddress: { address: "alice@example.com" }, type: "required" },
+      { emailAddress: { address: "bob@example.com" }, type: "required" },
+    ]);
+    expect(body.body).toEqual({ contentType: "text", content: "Agenda: intros" });
+  });
+
+  it("CreateEvent_WithTrailingZOnDateTime_StripsOffsetBeforeSending", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ id: "evt-3" }) });
+
+    await adapter.createEvent({
+      subject: "UTC input",
+      start: "2026-07-21T14:00:00Z",
+      end: "2026-07-21T14:30:00+02:00",
+    });
+
+    const [, init] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0] as [
+      string,
+      { body: string },
+    ];
+    const body = JSON.parse(init.body);
+    expect(body.start.dateTime).toBe("2026-07-21T14:00:00");
+    expect(body.end.dateTime).toBe("2026-07-21T14:30:00");
+  });
+
+  it("CreateEvent_RequestsCalendarsReadWriteScopeOnDemand", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ id: "evt-4" }) });
+    await adapter.createEvent({
+      subject: "S",
+      start: "2026-07-21T14:00:00",
+      end: "2026-07-21T14:30:00",
+    });
+    expect(ensureGraphToken).toHaveBeenCalledWith(CLIENT_ID, FEATURE_SCOPES.calendarsReadWrite);
+  });
+
+  it("CreateEvent_WhenGraphReturnsError_ThrowsError", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 400, statusText: "Bad Request" });
+    await expect(
+      adapter.createEvent({ subject: "S", start: "2026-07-21T14:00:00", end: "2026-07-21T14:30:00" })
+    ).rejects.toThrow("Graph API error: Bad Request");
+  });
+
+  it("CreateEvent_WhenScopeNotYetConsented_ThrowsNeedsPermissionError", async () => {
+    vi.mocked(ensureGraphToken).mockResolvedValue(null);
+    global.fetch = vi.fn();
+    await expect(
+      adapter.createEvent({ subject: "S", start: "2026-07-21T14:00:00", end: "2026-07-21T14:30:00" })
+    ).rejects.toThrow(/needs additional mailbox permission/i);
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it("RespondToEvent_Accept_PostsToAcceptEndpoint", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+    await adapter.respondToEvent("evt1", "accept");
+    const [url, init] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0] as [
+      string,
+      { method: string; body?: string },
+    ];
+    expect(url).toBe("https://graph.microsoft.com/v1.0/me/events/evt1/accept");
+    expect(init.method).toBe("POST");
+    expect(init.body).toBeUndefined();
+  });
+
+  it("RespondToEvent_Decline_PostsToDeclineEndpoint", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+    await adapter.respondToEvent("evt1", "decline");
+    const [url] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0] as [string];
+    expect(url).toBe("https://graph.microsoft.com/v1.0/me/events/evt1/decline");
+  });
+
+  it("RespondToEvent_TentativelyAccept_PostsToTentativelyAcceptEndpoint", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+    await adapter.respondToEvent("evt1", "tentativelyAccept");
+    const [url] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0] as [string];
+    expect(url).toBe("https://graph.microsoft.com/v1.0/me/events/evt1/tentativelyAccept");
+  });
+
+  it("RespondToEvent_RequestsCalendarsReadWriteScopeOnDemand", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+    await adapter.respondToEvent("evt1", "accept");
+    expect(ensureGraphToken).toHaveBeenCalledWith(CLIENT_ID, FEATURE_SCOPES.calendarsReadWrite);
+  });
+
+  it("RespondToEvent_WhenGraphReturnsError_ThrowsError", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 404, statusText: "Not Found" });
+    await expect(adapter.respondToEvent("evt1", "accept")).rejects.toThrow(
+      "Graph API error: Not Found"
+    );
+  });
+
+  it("RespondToEvent_WhenScopeNotYetConsented_ThrowsNeedsPermissionError", async () => {
+    vi.mocked(ensureGraphToken).mockResolvedValue(null);
+    global.fetch = vi.fn();
+    await expect(adapter.respondToEvent("evt1", "accept")).rejects.toThrow(
       /needs additional mailbox permission/i
     );
     expect(global.fetch).not.toHaveBeenCalled();
@@ -1307,6 +1474,26 @@ describe("UnavailableMailboxAdapter", () => {
     await expect(adapter.listCalendarEvents("2026-07-01", "2026-07-08")).rejects.toThrow(
       /connect/i
     );
+  });
+
+  it("CreateEvent_WhenAccountNotConnected_ThrowsConnectMessage", async () => {
+    vi.mocked(isNaaSupported).mockReturnValue(true);
+    vi.mocked(getGraphTokenSilent).mockResolvedValue(null);
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: "client-123" });
+    await expect(
+      adapter.createEvent({
+        subject: "Sync",
+        start: "2026-07-21T14:00:00",
+        end: "2026-07-21T14:30:00",
+      })
+    ).rejects.toThrow(/connect/i);
+  });
+
+  it("RespondToEvent_WhenAccountNotConnected_ThrowsConnectMessage", async () => {
+    vi.mocked(isNaaSupported).mockReturnValue(true);
+    vi.mocked(getGraphTokenSilent).mockResolvedValue(null);
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: "client-123" });
+    await expect(adapter.respondToEvent("evt1", "accept")).rejects.toThrow(/connect/i);
   });
 
   it("GetSensitivityLabel_WhenAccountNotConnected_ReturnsNullNeverThrows", async () => {
