@@ -5,6 +5,16 @@ title = "ai-assistant gitleaks config"
 useDefault = true
 
 [allowlist]
-description = "Public Entra multi-tenant app (client) ID — not a secret. See ADR-001 and docs/deployment.md."
+description = "Path- and regex-based exceptions. This gitleaks version only supports a single [allowlist] block (no [[allowlist]] array table — confirmed locally), so unrelated exceptions are combined here; `paths` and `regexes` are matched independently (OR), so each entry below is self-contained regardless of the others."
+# Public Entra multi-tenant app (client) ID — not a secret. See ADR-001 and docs/deployment.md.
 regexes = ['''4d32d9e5-7cec-4606-abf0-6bf660e92fef''']
-paths = ['''src/taskpane/config\.ts''']
+paths = [
+  '''src/taskpane/config\.ts''',
+  # redaction.ts's test file deliberately contains realistic secret-shaped
+  # fixtures (GitHub PAT, JWT, generic API key) to verify the pre-send
+  # redaction filter actually catches them — none are real credentials.
+  # Path-based (not commit-fingerprint-based) so this survives rebases,
+  # squash-merges, and any other history rewrite without needing per-commit
+  # .gitleaksignore updates.
+  '''tests/redaction\.test\.ts''',
+]

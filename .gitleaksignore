@@ -12,20 +12,8 @@
 # published history.
 c58e3090ffdf47ef9246fb2992792596798224a4:tests/data-classification.test.ts:generic-api-key:127
 
-# Fake, deliberately secret-shaped fixtures used to unit-test the redaction
-# feature's ability to recognize and strip GitHub PATs, JWTs, and generic
-# API-key assignments before they ever reach the AI endpoint (see
-# redaction.ts / tests/redaction.test.ts). The whole point of these tests is
-# exercising realistic secret shapes, so they necessarily trip gitleaks' own
-# provider-specific regex rules even though none of them were ever real
-# credentials.
-#
-# NOTE: this commit hash changes every time this branch gets rebased onto an
-# updated main (fingerprints are commit-specific) -- if CI flags the same 4
-# findings in tests/redaction.test.ts again after a rebase, regenerate these
-# entries from the failed run's own "Fingerprint:" log lines rather than
-# guessing; do not just bump the hash blindly.
-d75ad75d421871d99a0b17cfc1d6c305840f9f25:tests/redaction.test.ts:github-pat:81
-d75ad75d421871d99a0b17cfc1d6c305840f9f25:tests/redaction.test.ts:github-pat:83
-d75ad75d421871d99a0b17cfc1d6c305840f9f25:tests/redaction.test.ts:jwt:61
-d75ad75d421871d99a0b17cfc1d6c305840f9f25:tests/redaction.test.ts:generic-api-key:92
+# NOTE: tests/redaction.test.ts's own secret-shaped fixtures used to be
+# ignored via commit-fingerprint entries here, but those broke on every
+# rebase (fingerprints are commit-specific) and would have broken again on
+# squash-merge. Replaced with a path-based [[allowlist]] entry in
+# .gitleaks.toml, which is commit-independent — see that file.
