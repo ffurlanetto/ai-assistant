@@ -1,6 +1,11 @@
 import React from "react";
-import { Button, Text } from "@fluentui/react-components";
-import { AddRegular, DeleteRegular, DismissRegular } from "@fluentui/react-icons";
+import { Badge, Button, Text } from "@fluentui/react-components";
+import {
+  AddRegular,
+  DeleteRegular,
+  DismissRegular,
+  DocumentArrowDownRegular,
+} from "@fluentui/react-icons";
 import type { ConversationRecord } from "../history";
 
 interface HistoryPanelProps {
@@ -10,6 +15,16 @@ interface HistoryPanelProps {
   onDelete: (id: string) => void;
   onNew: () => void;
   onClose: () => void;
+  /** Triggers the local JSON download (archive.ts's exportHistoryAsJson). */
+  onExport: () => void;
+  /**
+   * The open email's Purview sensitivity/retention label, read-only and
+   * purely informational (no enforcement here — that lives in
+   * data-classification.ts). `undefined`/`null` when none is available
+   * (EWS-only connection, no label applied, or no email open) — the badge
+   * is simply omitted in that case.
+   */
+  sensitivityLabel?: string | null;
 }
 
 function relativeDate(ts: number): string {
@@ -23,6 +38,8 @@ export function HistoryPanel({
   onDelete,
   onNew,
   onClose,
+  onExport,
+  sensitivityLabel,
 }: HistoryPanelProps) {
   return (
     <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12, height: "100%" }}>
@@ -33,6 +50,20 @@ export function HistoryPanel({
       <Button appearance="primary" icon={<AddRegular />} onClick={onNew}>
         New conversation
       </Button>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <Button appearance="secondary" icon={<DocumentArrowDownRegular />} onClick={onExport}>
+          Export history
+        </Button>
+        {sensitivityLabel && (
+          <Badge appearance="tint" color="informative" aria-label={`Current email label: ${sensitivityLabel}`}>
+            {sensitivityLabel}
+          </Badge>
+        )}
+      </div>
+      <Text size={100} style={{ opacity: 0.6 }}>
+        Downloads a JSON file of your conversation history stored on this device. No email content
+        is included.
+      </Text>
       {conversations.length === 0 ? (
         <Text size={200} style={{ opacity: 0.7 }}>No conversations yet.</Text>
       ) : (
