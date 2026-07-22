@@ -58,6 +58,7 @@ import {
   type ConversationRecord,
 } from "../history";
 import { exportHistoryAsJson } from "../archive";
+import { getDailyTokens, addDailyTokens } from "../usage-store";
 import {
   getEmailContext,
   hasActiveMailItem,
@@ -221,6 +222,14 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   const [activeConversationId, setActiveConversationId] = useState<string>(() =>
     newConversationId()
   );
+  // Token usage counters (Axis 11 — usage transparency). `conversationTokens` is a
+  // simple running total for the currently-open conversation, kept only in memory;
+  // `dailyTokens` mirrors the cumulative-per-day store in usage-store.ts (same
+  // localStorage pattern as history.ts), seeded from storage so a reload still
+  // shows today's total. Both are token counts only — no cost/pricing logic, since
+  // the endpoint/model is user-configurable and pricing isn't knowable in general.
+  const [conversationTokens, setConversationTokens] = useState(0);
+  const [dailyTokens, setDailyTokens] = useState<number>(() => getDailyTokens());
   const createdAtRef = useRef<number>(Date.now());
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -546,6 +555,11 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
         },
         policy
       );
+      if (reply.usage) {
+        const turnTokens = reply.usage.total_tokens;
+        setConversationTokens((prev) => prev + turnTokens);
+        setDailyTokens(addDailyTokens(turnTokens));
+      }
       setMessages((prev) => [...prev, { role: "assistant", content: reply.text }]);
       setDisplayMessages((prev) => [
         ...prev,
@@ -929,6 +943,21 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
         >
           {appName}
         </Text>
+        {/* Usage transparency (Axis 11): always-visible token counter, never gated
+            behind a sub-panel. The running total is per-conversation (in-memory);
+            the tooltip surfaces the cumulative-per-day total persisted in
+            usage-store.ts. Token counts only — no cost/pricing estimate.
+            relationship="description" (not "label"): the visible text is already
+            a meaningful accessible name, so the tooltip should supplement it via
+            aria-describedby rather than replace it via aria-labelledby. */}
+        <Tooltip
+          content={`Today: ${dailyTokens.toLocaleString()} tokens total`}
+          relationship="description"
+        >
+          <Text size={100} style={{ opacity: 0.6, flexShrink: 0, whiteSpace: "nowrap" }}>
+            ~{conversationTokens.toLocaleString()} tokens this conversation
+          </Text>
+        </Tooltip>
         <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
           <div style={{ display: "flex", alignItems: "center", flexShrink: 0 }}>
             {adapter && adapter.type !== "unavailable" && (

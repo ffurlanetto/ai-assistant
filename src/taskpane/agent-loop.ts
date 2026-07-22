@@ -1,5 +1,5 @@
 import { sendChat, sendChatStream } from "./ai-client";
-import type { Message, ToolDefinition } from "./ai-client";
+import type { Message, ToolDefinition, TokenUsage } from "./ai-client";
 import { stripCodeFence } from "./json-extract";
 import type { MailboxAdapter, ListFilter, SearchOptions, EmailSummary } from "./mailbox-adapter";
 import type { AddinSettings, StyleProfile } from "./settings";
@@ -1142,6 +1142,26 @@ export interface EmailSource {
 export interface AgentLoopResult {
   text: string;
   sources: EmailSource[];
+  /** Token usage summed across every provider call this turn made (the loop
+   * may call the provider several times across tool-calling iterations).
+   * `null` when no call in the turn reported usage. */
+  usage: TokenUsage | null;
+}
+
+/** Adds a completion's token usage into a running total, `null`-safe on both sides
+ * — a call without `usage` (some providers never report it) leaves the total unchanged. */
+function addUsage(total: TokenUsage | null, delta: TokenUsage | undefined): TokenUsage | null {
+  if (!delta) {
+    return total;
+  }
+  if (!total) {
+    return { ...delta };
+  }
+  return {
+    prompt_tokens: total.prompt_tokens + delta.prompt_tokens,
+    completion_tokens: total.completion_tokens + delta.completion_tokens,
+    total_tokens: total.total_tokens + delta.total_tokens,
+  };
 }
 
 /** Tool names whose JSON result is an `EmailSummary[]` we can use to resolve citations. */
@@ -1285,14 +1305,20 @@ export async function runAgentLoop(
 ): Promise<AgentLoopResult> {
   const loopMessages = [...messages];
   const citations = new CitationTracker();
+  let usage: TokenUsage | null = null;
 
   for (let i = 0; i < MAX_ITERATIONS; i++) {
     const response = onDelta
       ? await sendChatStream(loopMessages, EMAIL_TOOLS, settings, onDelta)
       : await sendChat(loopMessages, EMAIL_TOOLS, settings);
+    usage = addUsage(usage, response.usage);
 
     if (!response.tool_calls || response.tool_calls.length === 0) {
-      return { text: response.content ?? "No response received.", sources: citations.sources };
+      return {
+        text: response.content ?? "No response received.",
+        sources: citations.sources,
+        usage,
+      };
     }
 
     loopMessages.push({
@@ -1341,11 +1367,13 @@ export async function runAgentLoop(
   const finalResponse = onDelta
     ? await sendChatStream(loopMessages, [], settings, onDelta)
     : await sendChat(loopMessages, [], settings);
+  usage = addUsage(usage, finalResponse.usage);
 
   return {
     text:
       finalResponse.content ??
       "I wasn't able to complete that request within the allowed steps. Please try a more specific prompt.",
     sources: citations.sources,
+    usage,
   };
 }

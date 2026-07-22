@@ -277,6 +277,47 @@ describe("runAgentLoop", () => {
     expect(sendChat).toHaveBeenCalledTimes(1);
   });
 
+  it("RunAgentLoop_WhenProviderOmitsUsage_ReturnsNullUsageWithoutThrowing", async () => {
+    vi.mocked(sendChat).mockResolvedValue({
+      content: "You have 3 emails today.",
+      tool_calls: null,
+    });
+    const adapter = makeMockAdapter();
+
+    const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+    expect(result.usage).toBeNull();
+  });
+
+  it("RunAgentLoop_WhenLlmCallsToolAcrossTwoTurns_SumsUsageAcrossBothCalls", async () => {
+    vi.mocked(sendChat)
+      .mockResolvedValueOnce({
+        content: null,
+        tool_calls: [
+          {
+            id: "call_1",
+            type: "function",
+            function: { name: "list_emails", arguments: '{"filter":"today"}' },
+          },
+        ],
+        usage: { prompt_tokens: 50, completion_tokens: 10, total_tokens: 60 },
+      })
+      .mockResolvedValueOnce({
+        content: "You have 1 email today: Hello from Alice.",
+        tool_calls: null,
+        usage: { prompt_tokens: 80, completion_tokens: 20, total_tokens: 100 },
+      });
+    const adapter = makeMockAdapter();
+
+    const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+    expect(result.usage).toEqual({
+      prompt_tokens: 130,
+      completion_tokens: 30,
+      total_tokens: 160,
+    });
+  });
+
   it("RunAgentLoop_WhenLlmCallsListEmails_ExecutesToolAndLoopsBack", async () => {
     vi.mocked(sendChat)
       .mockResolvedValueOnce({
