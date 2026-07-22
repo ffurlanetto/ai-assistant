@@ -287,7 +287,7 @@ describe('SettingsPanel appearance (Axis 12: dark mode)', () => {
 
   it('SettingsPanel_AppearanceVisibleRegardlessOfSelectedTab', () => {
     render(<SettingsPanel onSave={onSave} onClose={onClose} />);
-    fireEvent.click(screen.getByRole('tab', { name: /style d'écriture/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /writing style/i }));
     expect(screen.getByText(/appearance/i)).not.toBeNull();
   });
 
