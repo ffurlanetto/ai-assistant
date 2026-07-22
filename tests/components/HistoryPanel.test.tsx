@@ -20,6 +20,7 @@ function props(overrides = {}) {
     onDelete: vi.fn(),
     onNew: vi.fn(),
     onClose: vi.fn(),
+    onExport: vi.fn(),
     ...overrides,
   };
 }
@@ -54,5 +55,22 @@ describe("HistoryPanel", () => {
     wrap(<HistoryPanel {...p} />);
     fireEvent.click(screen.getByRole("button", { name: /new conversation/i }));
     expect(p.onNew).toHaveBeenCalled();
+  });
+
+  it("HistoryPanel_WhenExportClicked_CallsOnExport", () => {
+    const p = props();
+    wrap(<HistoryPanel {...p} />);
+    fireEvent.click(screen.getByRole("button", { name: /export history/i }));
+    expect(p.onExport).toHaveBeenCalled();
+  });
+
+  it("HistoryPanel_WithSensitivityLabel_RendersBadge", () => {
+    wrap(<HistoryPanel {...props({ sensitivityLabel: "Confidential" })} />);
+    expect(screen.getByText("Confidential")).not.toBeNull();
+  });
+
+  it("HistoryPanel_WithoutSensitivityLabel_OmitsBadge", () => {
+    wrap(<HistoryPanel {...props({ sensitivityLabel: null })} />);
+    expect(screen.queryByText("Confidential")).toBeNull();
   });
 });

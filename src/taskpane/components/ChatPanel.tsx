@@ -57,6 +57,7 @@ import {
   deriveTitle,
   type ConversationRecord,
 } from "../history";
+import { exportHistoryAsJson } from "../archive";
 import {
   getEmailContext,
   hasActiveMailItem,
@@ -212,6 +213,11 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   const [daySummary, setDaySummary] = useState<string | null>(null);
   const [daySummaryState, setDaySummaryState] = useState<"idle" | "loading" | "error">("idle");
   const [conversations, setConversations] = useState<ConversationRecord[]>([]);
+  // Read-only, informational only (no enforcement) — the open email's Purview
+  // sensitivity/retention label, surfaced next to the history export button for
+  // context (see data-classification.ts / mailbox-adapter.ts getSensitivityLabel).
+  // null until resolved or when none is available.
+  const [historySensitivityLabel, setHistorySensitivityLabel] = useState<string | null>(null);
   const [activeConversationId, setActiveConversationId] = useState<string>(() =>
     newConversationId()
   );
@@ -846,6 +852,8 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
           setShowHistory(false);
         }}
         onClose={() => setShowHistory(false)}
+        onExport={() => exportHistoryAsJson()}
+        sensitivityLabel={historySensitivityLabel}
       />
     );
   }
@@ -864,6 +872,16 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
       icon: <HistoryRegular />,
       onClick: () => {
         setConversations(listConversations());
+        setHistorySensitivityLabel(null);
+        // Best-effort, read-only lookup for the informational badge — never
+        // blocks opening the panel, and a failure/timeout just leaves the
+        // badge absent (same "unknown → omit" posture as data-classification.ts).
+        if (adapter && emailContext?.id) {
+          void adapter
+            .getSensitivityLabel(emailContext.id)
+            .then(setHistorySensitivityLabel)
+            .catch(() => setHistorySensitivityLabel(null));
+        }
         setShowHistory(true);
       },
     },
