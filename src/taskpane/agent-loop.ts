@@ -114,6 +114,31 @@ function parseIdListArg(value: unknown): string[] {
   return Array.from(new Set(ids));
 }
 
+/** The allowed values for `respond_to_meeting`'s `response` argument. */
+type MeetingResponse = "accept" | "decline" | "tentativelyAccept";
+
+/** Validates the AI-supplied `response` argument is one of the allowed meeting responses. */
+function parseMeetingResponseArg(value: unknown): MeetingResponse {
+  if (value === "accept" || value === "decline" || value === "tentativelyAccept") {
+    return value;
+  }
+  throw new Error(
+    "Invalid or missing required argument: response (must be accept, decline, or tentativelyAccept)"
+  );
+}
+
+/** Human-readable verb for the meeting-response confirmation dialog. */
+function meetingResponseVerb(response: MeetingResponse): string {
+  switch (response) {
+    case "accept":
+      return "Accept";
+    case "decline":
+      return "Decline";
+    case "tentativelyAccept":
+      return "Tentatively accept";
+  }
+}
+
 export const EMAIL_TOOLS: ToolDefinition[] = [
   {
     type: "function",
@@ -227,6 +252,66 @@ export const EMAIL_TOOLS: ToolDefinition[] = [
           },
         },
         required: ["date_from", "date_to"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "create_calendar_event",
+      description:
+        "Create a new event on the signed-in user's calendar. NON-destructive (creating your own " +
+        "event is easily undone) — does not require confirmation and is applied immediately. " +
+        "Requires Graph (Exchange Online) mailbox access.",
+      parameters: {
+        type: "object",
+        properties: {
+          subject: { type: "string", description: "Event title" },
+          start: {
+            type: "string",
+            description:
+              "Start date-time, ISO 8601 local time, no timezone offset (e.g. 2026-07-21T14:00:00). " +
+              "Interpreted in the user's local timezone.",
+          },
+          end: {
+            type: "string",
+            description:
+              "End date-time, ISO 8601 local time, no timezone offset (e.g. 2026-07-21T14:30:00). " +
+              "Interpreted in the user's local timezone.",
+          },
+          attendees: {
+            type: "string",
+            description: "Comma-separated attendee email addresses. Omit for no attendees.",
+          },
+          body: { type: "string", description: "Optional event description/body text." },
+        },
+        required: ["subject", "start", "end"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "respond_to_meeting",
+      description:
+        "Respond to a meeting invite: accept, decline, or tentatively accept. SENSITIVE: this is a " +
+        "one-way signal visible to the meeting organizer, so the user is asked to confirm before it " +
+        "is sent; a declined confirmation returns a cancellation message. Requires Graph (Exchange " +
+        "Online) mailbox access.",
+      parameters: {
+        type: "object",
+        properties: {
+          event_id: {
+            type: "string",
+            description: "Calendar event ID to respond to, from list_calendar_events",
+          },
+          response: {
+            type: "string",
+            enum: ["accept", "decline", "tentativelyAccept"],
+            description: "How to respond to the meeting invite",
+          },
+        },
+        required: ["event_id", "response"],
       },
     },
   },
@@ -566,6 +651,8 @@ const TOOL_STATUS_LABELS: Record<string, string> = {
   draft_new_email: "Opening compose window…",
   reply_to_email: "Opening reply window…",
   list_calendar_events: "Checking calendar…",
+  create_calendar_event: "Creating calendar event…",
+  respond_to_meeting: "Responding to meeting…",
   list_attachments: "Listing attachments…",
   read_attachment: "Reading attachment…",
   list_folders: "Listing folders…",
@@ -692,6 +779,10 @@ export async function buildSystemPrompt(
 Use tools to retrieve information before answering — do not guess or fabricate email content or names.
 When summarizing multiple emails, call get_email_body for each one before summarizing.
 Use list_calendar_events when the user asks about their schedule or availability (requires Graph access).
+Use create_calendar_event to schedule a new event — non-destructive (reversible), applied immediately
+without confirmation. Use respond_to_meeting to accept/decline/tentatively accept a meeting invite by
+event ID; this is SENSITIVE (it notifies the organizer), so the user is asked to confirm before the
+response is sent.
 Use list_attachments and read_attachment when reasoning about files attached to the currently open email —
 call list_attachments first to discover IDs, then read_attachment for text-based attachments.
 When a style profile block is provided below, follow its tone, length, greeting, signature, language,
@@ -774,6 +865,36 @@ async function executeTool(
           args.date_to as string
         );
         return JSON.stringify(events);
+      }
+      case "create_calendar_event": {
+        const subject = requireNonBlankString(args.subject, "subject");
+        const start = requireNonBlankString(args.start, "start");
+        const end = requireNonBlankString(args.end, "end");
+        const attendees = parseIdListArg(args.attendees);
+        const body = typeof args.body === "string" && args.body.trim() ? args.body : undefined;
+        const eventId = await adapter.createEvent({
+          subject,
+          start,
+          end,
+          attendees: attendees.length > 0 ? attendees : undefined,
+          body,
+        });
+        return JSON.stringify({ id: eventId });
+      }
+      case "respond_to_meeting": {
+        const eventId = requireNonBlankString(args.event_id, "event_id");
+        const response = parseMeetingResponseArg(args.response);
+        // SENSITIVE: unlike create_calendar_event, responding to a meeting is
+        // a one-way signal visible to the organizer — require confirmation
+        // before the Graph call fires, same pattern as apply_retention_label.
+        const confirmed = await confirmBatchAction(
+          `${meetingResponseVerb(response)} this meeting invite? The organizer will be notified.`
+        );
+        if (!confirmed) {
+          return "Respond to meeting cancelled: the user did not confirm the dialog.";
+        }
+        await adapter.respondToEvent(eventId, response);
+        return "Meeting response sent successfully.";
       }
       case "list_attachments": {
         const attachments = await listAttachments();

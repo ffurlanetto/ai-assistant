@@ -98,6 +98,29 @@ export interface MailboxAdapter {
   draftNewEmail(to: string, subject: string, body: string): Promise<void>;
   replyToEmail(itemId: string, body: string): Promise<void>;
   listCalendarEvents(fromIso: string, toIso: string): Promise<CalendarEvent[]>;
+  /**
+   * Creates a new event on the signed-in user's calendar. NON-destructive —
+   * creating your own event is easily undone (delete/edit in Outlook), so
+   * `agent-loop.ts` never asks for confirmation before calling this. Returns
+   * the created event's id.
+   */
+  createEvent(event: {
+    subject: string;
+    start: string;
+    end: string;
+    attendees?: string[];
+    body?: string;
+  }): Promise<string>;
+  /**
+   * Responds to a meeting invite (accept / decline / tentatively accept) on
+   * behalf of the signed-in user. Unlike {@link createEvent}, this is a
+   * one-way signal visible to the organizer — `agent-loop.ts` requires the
+   * user to confirm before invoking this.
+   */
+  respondToEvent(
+    eventId: string,
+    response: "accept" | "decline" | "tentativelyAccept"
+  ): Promise<void>;
   listFolders(): Promise<MailFolder[]>;
   moveEmail(itemId: string, folderId: string): Promise<void>;
   applyCategories(itemId: string, categories: string[]): Promise<void>;
@@ -130,6 +153,11 @@ export interface MailboxAdapter {
 // mailboxes have no calendarView-equivalent wired up in v1 — degrade cleanly
 // with a clear, actionable message rather than a confusing protocol error.
 const CALENDAR_REQUIRES_GRAPH_MESSAGE = "Calendar requires Graph (Exchange Online).";
+
+// Calendar writes (create event, respond to meeting) are also Graph-only in
+// v1 — EWS has no equivalent wired up, so degrade with the same clear message
+// pattern as everything else.
+const CALENDAR_WRITE_REQUIRES_GRAPH_MESSAGE = "Calendar actions require Graph (Exchange Online).";
 
 // Listing folders and moving messages between them are Graph-only in v1 (see
 // plan gap-4) — EWS move/folder-listing is not implemented.
@@ -447,6 +475,14 @@ export class OfficeJsAdapter implements MailboxAdapter {
     throw new Error(CALENDAR_REQUIRES_GRAPH_MESSAGE);
   }
 
+  async createEvent(): Promise<string> {
+    throw new Error(CALENDAR_WRITE_REQUIRES_GRAPH_MESSAGE);
+  }
+
+  async respondToEvent(): Promise<void> {
+    throw new Error(CALENDAR_WRITE_REQUIRES_GRAPH_MESSAGE);
+  }
+
   async listFolders(): Promise<MailFolder[]> {
     throw new Error(FOLDERS_REQUIRE_GRAPH_MESSAGE);
   }
@@ -732,6 +768,63 @@ export class GraphAdapter implements MailboxAdapter {
       organizer: event.organizer?.emailAddress?.address ?? "",
       location: event.location?.displayName ?? "",
     };
+  }
+
+  // Builds the {dateTime, timeZone} shape Graph expects on an event's start/end
+  // (and, elsewhere, a To Do task's dueDateTime): dateTime is LOCAL wall-clock
+  // time in `timeZone`, never UTC, so any trailing "Z"/offset on the caller's
+  // ISO string is stripped first — keeping both an offset and an explicit IANA
+  // zone would be a contradiction Graph resolves unpredictably.
+  private toGraphEventDateTime(iso: string): { dateTime: string; timeZone: string } {
+    return {
+      dateTime: iso.replace(/(Z|[+-]\d{2}:\d{2})$/, ""),
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    };
+  }
+
+  // NON-destructive — creates a new event on the signed-in user's calendar.
+  // Never requires confirmation (agent-loop.ts): creating your own event is
+  // easily undone (delete/edit in Outlook).
+  async createEvent(event: {
+    subject: string;
+    start: string;
+    end: string;
+    attendees?: string[];
+    body?: string;
+  }): Promise<string> {
+    const authHeader = await this.elevatedAuthHeader(FEATURE_SCOPES.calendarsReadWrite);
+    const payload: Record<string, unknown> = {
+      subject: event.subject,
+      start: this.toGraphEventDateTime(event.start),
+      end: this.toGraphEventDateTime(event.end),
+    };
+    if (event.attendees && event.attendees.length > 0) {
+      payload.attendees = event.attendees.map((address) => ({
+        emailAddress: { address },
+        type: "required",
+      }));
+    }
+    if (event.body) {
+      payload.body = { contentType: "text", content: event.body };
+    }
+    const created = await this.graphPostJson<{ id: string }>(
+      `${GRAPH_BASE}/me/events`,
+      payload,
+      authHeader
+    );
+    return created.id;
+  }
+
+  // Responds to a meeting invite (accept/decline/tentativelyAccept). Callers
+  // (agent-loop.ts) must confirm before invoking this — unlike createEvent, a
+  // meeting response is a one-way signal visible to the organizer.
+  async respondToEvent(
+    eventId: string,
+    response: "accept" | "decline" | "tentativelyAccept"
+  ): Promise<void> {
+    const authHeader = await this.elevatedAuthHeader(FEATURE_SCOPES.calendarsReadWrite);
+    const url = `${GRAPH_BASE}/me/events/${encodeURIComponent(eventId)}/${response}`;
+    await this.graphWrite(url, "POST", undefined, authHeader);
   }
 
   async listFolders(): Promise<MailFolder[]> {
@@ -1065,6 +1158,14 @@ export class UnavailableMailboxAdapter implements MailboxAdapter {
   }
 
   async listCalendarEvents(): Promise<CalendarEvent[]> {
+    throw new Error(CONNECT_ACCOUNT_MESSAGE);
+  }
+
+  async createEvent(): Promise<string> {
+    throw new Error(CONNECT_ACCOUNT_MESSAGE);
+  }
+
+  async respondToEvent(): Promise<void> {
     throw new Error(CONNECT_ACCOUNT_MESSAGE);
   }
 

@@ -76,6 +76,8 @@ function makeMockAdapter(overrides: Partial<MailboxAdapter> = {}): MailboxAdapte
     draftNewEmail: vi.fn().mockResolvedValue(undefined),
     replyToEmail: vi.fn().mockResolvedValue(undefined),
     listCalendarEvents: vi.fn().mockResolvedValue([]),
+    createEvent: vi.fn().mockResolvedValue("evt-new-1"),
+    respondToEvent: vi.fn().mockResolvedValue(undefined),
     listFolders: vi.fn().mockResolvedValue([{ id: "folder1", displayName: "Finance" }]),
     moveEmail: vi.fn().mockResolvedValue(undefined),
     applyCategories: vi.fn().mockResolvedValue(undefined),
@@ -214,8 +216,8 @@ describe("buildSystemPrompt", () => {
 });
 
 describe("EMAIL_TOOLS", () => {
-  it("EmailTools_ContainsTwentyFourTools", () => {
-    expect(EMAIL_TOOLS).toHaveLength(24);
+  it("EmailTools_ContainsTwentySixTools", () => {
+    expect(EMAIL_TOOLS).toHaveLength(26);
     const names = EMAIL_TOOLS.map((t) => t.function.name);
     expect(names).toContain("list_emails");
     expect(names).toContain("search_emails");
@@ -223,6 +225,8 @@ describe("EMAIL_TOOLS", () => {
     expect(names).toContain("draft_new_email");
     expect(names).toContain("reply_to_email");
     expect(names).toContain("list_calendar_events");
+    expect(names).toContain("create_calendar_event");
+    expect(names).toContain("respond_to_meeting");
     expect(names).toContain("list_attachments");
     expect(names).toContain("read_attachment");
     expect(names).toContain("list_folders");
@@ -782,6 +786,158 @@ describe("runAgentLoop", () => {
       await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
 
       expect(adapter.createFolder).toHaveBeenCalledWith("Sub", "parent-1");
+    });
+
+    it("RunAgentLoop_WhenLlmCallsCreateCalendarEvent_CreatesWithoutConfirmation", async () => {
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_ce1",
+              type: "function",
+              function: {
+                name: "create_calendar_event",
+                arguments: JSON.stringify({
+                  subject: "Team sync",
+                  start: "2026-07-21T14:00:00",
+                  end: "2026-07-21T14:30:00",
+                  attendees: "alice@example.com, bob@example.com",
+                  body: "Agenda: intros",
+                }),
+              },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Created.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      // create_calendar_event is non-destructive (reversible) — no confirmation dialog.
+      expect(confirmBatchAction).not.toHaveBeenCalled();
+      expect(adapter.createEvent).toHaveBeenCalledWith({
+        subject: "Team sync",
+        start: "2026-07-21T14:00:00",
+        end: "2026-07-21T14:30:00",
+        attendees: ["alice@example.com", "bob@example.com"],
+        body: "Agenda: intros",
+      });
+      expect(onToolStatus).toHaveBeenCalledWith("Creating calendar event…");
+    });
+
+    it("RunAgentLoop_WhenLlmCallsCreateCalendarEventWithoutAttendeesOrBody_OmitsThem", async () => {
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_ce2",
+              type: "function",
+              function: {
+                name: "create_calendar_event",
+                arguments: JSON.stringify({
+                  subject: "Team sync",
+                  start: "2026-07-21T14:00:00",
+                  end: "2026-07-21T14:30:00",
+                }),
+              },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Created.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(adapter.createEvent).toHaveBeenCalledWith({
+        subject: "Team sync",
+        start: "2026-07-21T14:00:00",
+        end: "2026-07-21T14:30:00",
+        attendees: undefined,
+        body: undefined,
+      });
+    });
+
+    it("RunAgentLoop_WhenLlmCallsRespondToMeetingAndUserConfirms_SendsResponse", async () => {
+      // GUARDRAIL: a meeting response is a one-way signal visible to the
+      // organizer (unlike create_calendar_event) — requires confirmation.
+      vi.mocked(confirmBatchAction).mockResolvedValue(true);
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_rm1",
+              type: "function",
+              function: {
+                name: "respond_to_meeting",
+                arguments: '{"event_id":"evt1","response":"accept"}',
+              },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Accepted.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(confirmBatchAction).toHaveBeenCalledTimes(1);
+      expect(confirmBatchAction).toHaveBeenCalledWith(expect.stringContaining("Accept"));
+      expect(adapter.respondToEvent).toHaveBeenCalledWith("evt1", "accept");
+    });
+
+    it("RunAgentLoop_WhenLlmCallsRespondToMeetingAndUserDeclinesConfirmation_DoesNotRespond", async () => {
+      vi.mocked(confirmBatchAction).mockResolvedValue(false);
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_rm2",
+              type: "function",
+              function: {
+                name: "respond_to_meeting",
+                arguments: '{"event_id":"evt1","response":"decline"}',
+              },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Cancelled.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(confirmBatchAction).toHaveBeenCalledTimes(1);
+      expect(adapter.respondToEvent).not.toHaveBeenCalled();
+      const secondCallMessages = vi.mocked(sendChat).mock.calls[1][0] as Message[];
+      expect(secondCallMessages.find((m) => m.role === "tool")?.content).toContain("cancelled");
+    });
+
+    it("RunAgentLoop_WhenLlmCallsRespondToMeetingWithInvalidResponse_ReturnsToolErrorWithoutConfirming", async () => {
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_rm3",
+              type: "function",
+              function: {
+                name: "respond_to_meeting",
+                arguments: '{"event_id":"evt1","response":"maybe"}',
+              },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Error handled.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(confirmBatchAction).not.toHaveBeenCalled();
+      expect(adapter.respondToEvent).not.toHaveBeenCalled();
+      const secondCallMessages = vi.mocked(sendChat).mock.calls[1][0] as Message[];
+      expect(secondCallMessages.find((m) => m.role === "tool")?.content).toMatch(/Tool error/i);
     });
 
     it("RunAgentLoop_WhenLlmCallsDeleteFolderAndUserConfirms_DeletesFolder", async () => {

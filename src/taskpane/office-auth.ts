@@ -34,6 +34,14 @@ export const FEATURE_SCOPES = {
   mailReadWrite: ["Mail.ReadWrite"],
   /** Read-only calendar grounding (list events for `[[calendar]]` context). */
   calendarsRead: ["Calendars.Read"],
+  /**
+   * Calendar writes: create a new event, respond to a meeting invite
+   * (accept/decline/tentatively accept). Additive to `calendarsRead` — the
+   * read-only scope keeps covering `listCalendarEvents` grounding; this wider
+   * scope is only requested lazily, at the point a write tool is invoked
+   * (`createEvent`/`respondToEvent`, mailbox-adapter.ts).
+   */
+  calendarsReadWrite: ["Calendars.ReadWrite"],
   /** Outlook categories / masterCategories management — not yet used. */
   mailboxSettingsReadWrite: ["MailboxSettings.ReadWrite"],
   /**
