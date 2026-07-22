@@ -25,7 +25,7 @@ c58e3090ffdf47ef9246fb2992792596798224a4:tests/data-classification.test.ts:gener
 # findings in tests/redaction.test.ts again after a rebase, regenerate these
 # entries from the failed run's own "Fingerprint:" log lines rather than
 # guessing; do not just bump the hash blindly.
-d75ad75470e021d8d029bc99cfaf10c2b78c9c5c:tests/redaction.test.ts:github-pat:81
-d75ad75470e021d8d029bc99cfaf10c2b78c9c5c:tests/redaction.test.ts:github-pat:83
-d75ad75470e021d8d029bc99cfaf10c2b78c9c5c:tests/redaction.test.ts:jwt:61
-d75ad75470e021d8d029bc99cfaf10c2b78c9c5c:tests/redaction.test.ts:generic-api-key:92
+d75ad75d421871d99a0b17cfc1d6c305840f9f25:tests/redaction.test.ts:github-pat:81
+d75ad75d421871d99a0b17cfc1d6c305840f9f25:tests/redaction.test.ts:github-pat:83
+d75ad75d421871d99a0b17cfc1d6c305840f9f25:tests/redaction.test.ts:jwt:61
+d75ad75d421871d99a0b17cfc1d6c305840f9f25:tests/redaction.test.ts:generic-api-key:92
