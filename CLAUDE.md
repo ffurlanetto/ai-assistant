@@ -423,6 +423,10 @@ docker run --rm -p 8080:8080 ai-assistant            # run it locally — http:/
 
 ## B5 · PROJECT ARCHITECTURE
 
+> The original tab-based UI (`TabBar` + one tab per feature) was replaced by a single
+> chat-first `ChatPanel` driving a tool-calling agent loop — see
+> `docs/superpowers/plans/2026-06-30-chat-assistant-redesign.md`.
+
 ```
 ai-assistant/
 ├── CLAUDE.md
@@ -434,42 +438,75 @@ ai-assistant/
 │       └── specs/
 ├── src/
 │   ├── taskpane/
-│   │   ├── taskpane.html          HTML shell (Office.js script tag)
-│   │   ├── taskpane.tsx           Entry point — Office.onReady gate
-│   │   ├── App.tsx                Root — FluentProvider + tab routing + settings toggle
-│   │   ├── office-mail.ts         ALL Office.js mailbox API calls (boundary module)
-│   │   ├── ai-client.ts           OpenAI-compatible fetch wrapper (boundary module)
-│   │   ├── settings.ts            roamingSettings R/W + AddinSettings type
+│   │   ├── taskpane.html            HTML shell (Office.js script tag)
+│   │   ├── index.tsx                Entry point — Office.onReady gate, mounts App
+│   │   ├── App.tsx                  Root — FluentProvider/theme + Settings toggle + org policy load
+│   │   ├── ai-client.ts             OpenAI-compatible fetch wrapper (boundary module) — sendChat/sendChatStream
+│   │   ├── agent-loop.ts            Tool-calling orchestration loop driving the chat (runAgentLoop)
+│   │   ├── mailbox-adapter.ts       MailboxAdapter interface + GraphAdapter/OfficeJsAdapter + detectAdapter (boundary module)
+│   │   ├── office-mail.ts           Office.js calls scoped to the open item — body, attachments, insert reply (boundary module)
+│   │   ├── office-auth.ts           NAA/Graph token acquisition (boundary module)
+│   │   ├── settings.ts              roamingSettings R/W + AddinSettings/StyleProfile types
+│   │   ├── policy.ts                Org policy resolution (imposed/locked/hidden settings fields)
+│   │   ├── config.ts                Build-time defaults (Graph client ID, default AI provider)
+│   │   ├── conversation-types.ts    DisplayMessage type shared by ChatPanel and history.ts
+│   │   ├── history.ts               Persisted conversation list (roamingSettings, `ConversationRecord`)
+│   │   ├── dashboard.ts             Mailbox overview aggregation (unread, needs-reply, meetings, categories)
+│   │   ├── insights.ts              Per-email urgency/suggested-action classification
+│   │   ├── use-email-insight.ts     React hook wrapping insights.ts + the classification gate for the open item
+│   │   ├── data-classification.ts   AI-egress gate (ADR-005) — Purview sensitivity label + content heuristic
+│   │   ├── suggestions.ts           Folder/tag suggestion generation
+│   │   ├── triage-rules.ts          CRUD for user-defined triage rules (roamingSettings)
+│   │   ├── triage.ts                Rule-based email classification + apply (move/categorize)
+│   │   ├── tasks.ts                 Follow-up task list types + helpers
+│   │   ├── json-extract.ts          stripCodeFence — strips a Markdown fence from a raw LLM response
+│   │   ├── debug.ts                 Opt-in console logger gated by a localStorage flag
+│   │   ├── theme.ts                 Fluent UI brand theme (BNP Paribas green)
 │   │   └── components/
-│   │       ├── TabBar.tsx         Tab nav + settings gear
-│   │       ├── SettingsPanel.tsx  API key / base URL / model config form
-│   │       ├── SummarizeTab.tsx   Email summarization feature
-│   │       ├── DraftTab.tsx       AI reply drafting + insert-into-compose
-│   │       ├── SortTab.tsx        Folder suggestion (manual move — v1)
-│   │       └── CategoriesTab.tsx  Category suggestion + apply via Office.js
+│   │       ├── ChatPanel.tsx            Main surface — message list, input, history/dashboard/tasks/rules/settings nav
+│   │       ├── ChatMessage.tsx          One chat bubble — renders Markdown, optional "Insert into email" action
+│   │       ├── Citations.tsx            "Sources" list of emails read by the agent loop for an answer
+│   │       ├── QuickActions.tsx         Icon row (summarize/draft/folder/tag) above the chat input
+│   │       ├── FolderSuggestButton.tsx  Folder-move suggestion menu (Graph-only)
+│   │       ├── TagSuggestButton.tsx     Category suggestion popover + apply (Graph-only)
+│   │       ├── EmailInsightBanner.tsx   Urgency/suggested-action banner for the open email
+│   │       ├── DashboardPanel.tsx       Mailbox overview panel (unread/needs-reply/meetings/categories + AI summary)
+│   │       ├── HistoryPanel.tsx         Past conversations list — resume/delete/new
+│   │       ├── TasksPanel.tsx           Follow-up task list — add/toggle/edit/delete
+│   │       ├── RulesPanel.tsx           Triage rules editor + run-triage trigger
+│   │       ├── StyleProfileEditor.tsx   Writing-style profile form (tone/length/greeting/etc.)
+│   │       └── SettingsPanel.tsx        AI model / mailbox / writing style / advanced settings tabs
 │   └── commands/
-│       └── commands.ts            Ribbon function commands (no task pane)
+│       ├── commands.html            Ribbon command function file host
+│       └── commands.ts              Ribbon function commands (no task pane)
 ├── tests/
-│   ├── vitest.setup.ts            Global Office.js mocks
-│   ├── settings.test.ts
-│   ├── ai-client.test.ts
-│   ├── office-mail.test.ts
+│   ├── vitest.setup.ts              Global Office.js mocks
+│   ├── *.test.ts                    One suite per src/taskpane/*.ts boundary/domain module
 │   └── components/
-│       └── *.test.tsx
-├── manifest.json                  Outlook add-in manifest (unified schema)
-└── webpack.config.js              Dev (hot reload) + Prod (minified)
+│       └── *.test.tsx               One suite per src/taskpane/components/*.tsx component
+├── manifest.json                    Outlook add-in manifest (unified schema)
+└── webpack.config.js                Dev (hot reload) + Prod (minified)
 ```
 
 | Component | Responsibility |
 |-----------|---------------|
-| `office-mail.ts` | All Office.js calls — read email, insert reply, apply categories |
-| `ai-client.ts` | POST to OpenAI-compatible `/chat/completions` — reads config from settings |
-| `settings.ts` | Load/save `AddinSettings` via `roamingSettings` |
-| `SummarizeTab` | Summarize button → AI → display result |
-| `DraftTab` | Optional instruction + Generate → AI → editable draft → Insert |
-| `SortTab` | Suggest folder → display + copy to clipboard |
-| `CategoriesTab` | Suggest categories → checkbox select → apply via `office-mail.ts` |
-| `SettingsPanel` | Base URL + API key + model form; opens automatically when key missing |
+| `ai-client.ts` | POST to OpenAI-compatible `/chat/completions` (streaming + non-streaming) — reads config from settings |
+| `agent-loop.ts` | Multi-turn tool-calling loop: sends chat + tool defs, executes requested tools via the mailbox adapter, repeats until a plain-text reply |
+| `mailbox-adapter.ts` | Mailbox access abstraction — `GraphAdapter` (Microsoft Graph via NAA) or `OfficeJsAdapter` (EWS fallback), selected by `detectAdapter()` |
+| `office-mail.ts` | Office.js calls scoped to the currently open item — read body/attachments, insert reply |
+| `office-auth.ts` | Acquires delegated Graph tokens via Nested App Authentication |
+| `settings.ts` | Load/save `AddinSettings` + `StyleProfile` via `roamingSettings` |
+| `policy.ts` | Resolves org-imposed settings (locked/hidden fields) on top of user + build-time defaults |
+| `data-classification.ts` | Gates AI egress on Purview sensitivity label / content heuristic (ADR-005) |
+| `ChatPanel` | Main chat UI — sends messages through `agent-loop.ts`, hosts navigation to History/Dashboard/Tasks/Rules/Settings |
+| `ChatMessage` | Renders one chat bubble (sanitized Markdown) with an optional insert-into-email action |
+| `QuickActions` | One-tap summarize/draft/folder-suggest/tag-suggest actions above the chat input |
+| `EmailInsightBanner` | Shows urgency + suggested action for the currently open email |
+| `DashboardPanel` | Mailbox overview (unread, needs-reply, meetings, categories) + AI summary |
+| `HistoryPanel` | Browse/resume/delete past conversations |
+| `TasksPanel` | Follow-up task list management |
+| `RulesPanel` | Create/edit triage rules and trigger a triage run |
+| `SettingsPanel` | AI Model / Mailbox / Writing Style / Advanced settings tabs; opens automatically when the API key is missing |
 
 ---
 
