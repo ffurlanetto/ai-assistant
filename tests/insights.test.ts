@@ -32,7 +32,14 @@ describe("classifyEmail", () => {
   it("classifyEmail_ValidJson_ReturnsTypedInsight", async () => {
     reply(JSON.stringify({ urgency: "high", actions: ["reply"], asks: ["pay by Friday"], intent: "Wants payment" }));
     const r = await classifyEmail(ctx, settings);
-    expect(r).toEqual({ urgency: "high", actions: ["reply"], asks: ["pay by Friday"], intent: "Wants payment" });
+    expect(r).toEqual({
+      urgency: "high",
+      actions: ["reply"],
+      asks: ["pay by Friday"],
+      intent: "Wants payment",
+      phishingSuspected: false,
+      phishingSignals: [],
+    });
   });
 
   it("classifyEmail_UnknownUrgency_CoercesToNormal", async () => {
@@ -73,7 +80,14 @@ describe("classifyEmail", () => {
   it("classifyEmail_MissingOrNonArrayFields_CoerceToDefaults", async () => {
     reply(JSON.stringify({ urgency: "low", actions: "reply", asks: 42, intent: 7 }));
     const r = await classifyEmail(ctx, settings);
-    expect(r).toEqual({ urgency: "low", actions: [], asks: [], intent: "" });
+    expect(r).toEqual({
+      urgency: "low",
+      actions: [],
+      asks: [],
+      intent: "",
+      phishingSuspected: false,
+      phishingSignals: [],
+    });
   });
 
   it("classifyEmail_AsksWithNonStringEntries_AreFiltered", async () => {
@@ -126,6 +140,55 @@ describe("classifyEmail", () => {
       const adapter = adapterReturning("Secret");
       await classifyEmail(ctxWithId, settings, adapter);
       expect(adapter.getSensitivityLabel).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("phishing signal (Axis 6)", () => {
+    it("classifyEmail_WithNoPhishingSignals_ReturnsNotSuspected", async () => {
+      reply(JSON.stringify({ urgency: "low", actions: [], asks: [], intent: "x" }));
+      const r = await classifyEmail(ctx, settings);
+      expect(r.phishingSuspected).toBe(false);
+      expect(r.phishingSignals).toEqual([]);
+    });
+
+    it("classifyEmail_WithOnlyOneSignal_ReturnsNotSuspected", async () => {
+      reply(JSON.stringify({ urgency: "low", actions: [], asks: [], intent: "x" }));
+      const oneSignalCtx: EmailContext = {
+        ...ctx,
+        subject: "Urgent action required",
+      };
+      const r = await classifyEmail(oneSignalCtx, settings);
+      expect(r.phishingSuspected).toBe(false);
+      expect(r.phishingSignals).toEqual(["urgency-language"]);
+    });
+
+    it("classifyEmail_WithTwoOrMoreSignals_ReturnsSuspectedAndListsSignals", async () => {
+      reply(JSON.stringify({ urgency: "high", actions: [], asks: [], intent: "x" }));
+      const phishingCtx: EmailContext = {
+        subject: "Your account will be suspended",
+        from: "billing@paypal-verify.ru",
+        fromDisplayName: "billing@paypal.com",
+        body: "Verify your account immediately or it will be locked.",
+      };
+      const r = await classifyEmail(phishingCtx, settings);
+      expect(r.phishingSuspected).toBe(true);
+      expect(r.phishingSignals).toEqual(
+        expect.arrayContaining(["sender-domain-mismatch", "urgency-language"])
+      );
+    });
+
+    it("classifyEmail_PhishingDetection_NeverCallsSendChatForSignals", async () => {
+      // The phishing heuristic is deterministic/local — it must not add a
+      // second AI call on top of the one used for urgency/action classification.
+      reply(JSON.stringify({ urgency: "high", actions: [], asks: [], intent: "x" }));
+      const phishingCtx: EmailContext = {
+        subject: "Urgent action required",
+        from: "billing@paypal-verify.ru",
+        fromDisplayName: "billing@paypal.com",
+        body: "Verify your account immediately.",
+      };
+      await classifyEmail(phishingCtx, settings);
+      expect(sendChat).toHaveBeenCalledTimes(1);
     });
   });
 });

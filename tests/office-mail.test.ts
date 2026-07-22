@@ -78,6 +78,31 @@ describe('readCurrentEmail', () => {
     expect(result.body).toBe('Email body text here');
     expect(result.subject).toBe('Meeting tomorrow');
     expect(result.from).toBe('sender@example.com');
+    expect(result.fromDisplayName).toBe('Sender');
+    });
+
+  it('ReadCurrentEmail_WhenFromHasNoDisplayName_ReturnsEmptyString', async () => {
+    vi.mocked(Office.context.mailbox.item.body.getAsync).mockImplementation((_: unknown, cb: (r: { status: string; value: string }) => void) => {
+      cb({ status: 'succeeded', value: 'body' });
+      });
+    vi.mocked(Office.context.mailbox.item.subject.getAsync).mockImplementation((cb: (r: { status: string; value: string }) => void) => {
+      cb({ status: 'succeeded', value: 'subject' });
+      });
+    const originalFrom = Office.context.mailbox.item.from;
+    const originalSender = Office.context.mailbox.item.sender;
+    // @ts-expect-error simulating both from and sender with no displayName —
+    // readCurrentEmail falls back from `from` to `sender`, so both must be
+    // cleared to exercise the "no display name at all" case.
+    Office.context.mailbox.item.from = { emailAddress: 'sender@example.com' };
+    // @ts-expect-error same as above
+    Office.context.mailbox.item.sender = { emailAddress: 'sender@example.com' };
+    try {
+      const result = await readCurrentEmail();
+      expect(result.fromDisplayName).toBe('');
+    } finally {
+      Office.context.mailbox.item.from = originalFrom;
+      Office.context.mailbox.item.sender = originalSender;
+    }
     });
 
   it('ReadCurrentEmail_WhenBodyFails_ThrowsError', async () => {

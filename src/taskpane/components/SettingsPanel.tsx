@@ -386,6 +386,15 @@ export function SettingsPanel({ onSave, onClose }: SettingsPanelProps) {
               />
             </Field>
           )}
+          <Field
+            label="Redact sensitive content before sending to AI"
+            hint="Strips likely email addresses, phone numbers, SSNs, card numbers, and API keys/tokens from outgoing messages before they reach the AI endpoint. Deterministic, local pattern matching only — no AI involved. Off restores the previous, unredacted behavior."
+          >
+            <Switch
+              checked={settings.redactionEnabled}
+              onChange={(_, d) => setSettings((s) => ({ ...s, redactionEnabled: d.checked }))}
+            />
+          </Field>
         </div>
       )}
 

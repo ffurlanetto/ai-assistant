@@ -1,5 +1,6 @@
 import { isLoopbackBaseUrl, type AddinSettings } from "./settings";
 import { debugLog } from "./debug";
+import { redactSensitiveContent } from "./redaction";
 
 /** A single tool invocation requested by the model. Shared by `Message` (what we
  * send back) and `ChatResponse` (what a provider returns) — the one boundary
@@ -107,6 +108,27 @@ export interface ChatResponse {
   usage?: TokenUsage;
 }
 
+/**
+ * Applies the deterministic pre-send redaction filter (redaction.ts) to every
+ * outgoing message's content, when `settings.redactionEnabled` is on
+ * (default true). This is the actual pre-send path — the single chokepoint
+ * every caller (agent-loop.ts, insights.ts, triage.ts) already funnels
+ * through via `sendChat`/`sendChatStream` — so redaction applies uniformly
+ * regardless of which feature built the prompt, without each call site
+ * having to remember to call it individually. A no-op (returns `messages`
+ * unchanged, same array reference) when the toggle is off, matching the
+ * ADR-005 gate's "off means byte-for-byte unchanged" contract.
+ */
+function applyRedaction(messages: Message[], settings: AddinSettings): Message[] {
+  if (!settings.redactionEnabled) {
+    return messages;
+  }
+  return messages.map((message) => ({
+    ...message,
+    content: redactSensitiveContent(message.content),
+  }));
+}
+
 export class AiError extends Error {
   readonly errorCode?: string;
   constructor(
@@ -134,7 +156,10 @@ export async function sendChat(
     throw new AiError("API key is not configured", undefined, "NO_API_KEY");
   }
 
-  const body: Record<string, unknown> = { model: settings.model, messages };
+  const body: Record<string, unknown> = {
+    model: settings.model,
+    messages: applyRedaction(messages, settings),
+  };
   if (tools.length > 0) {
     body.tools = tools;
     body.tool_choice = "auto";
@@ -213,7 +238,7 @@ export async function sendChatStream(
 
   const body: Record<string, unknown> = {
     model: settings.model,
-    messages,
+    messages: applyRedaction(messages, settings),
     stream: true,
     // Asks OpenAI-compatible providers to emit a final SSE chunk carrying the
     // `usage` block (prompt/completion/total tokens) — without this, most

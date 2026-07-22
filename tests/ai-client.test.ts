@@ -174,6 +174,64 @@ describe('sendChat', () => {
   });
 });
 
+describe('sendChat redaction (Axis 6)', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const sensitiveMessages = [
+    { role: 'user' as const, content: 'Email me at jane@example.com about the invoice.' },
+  ];
+
+  it('SendChat_WithRedactionEnabled_RedactsMessageContentBeforeSending', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ choices: [{ message: { content: 'ok' } }] }) });
+    await sendChat(sensitiveMessages as any, [], { ...SETTINGS, redactionEnabled: true } as any);
+    const body = JSON.parse((global.fetch as any).mock.calls[0][1].body);
+    expect(body.messages[0].content).toBe('Email me at [REDACTED:EMAIL] about the invoice.');
+  });
+
+  it('SendChat_WithRedactionDisabled_SendsOriginalContentUnchanged', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ choices: [{ message: { content: 'ok' } }] }) });
+    await sendChat(sensitiveMessages as any, [], { ...SETTINGS, redactionEnabled: false } as any);
+    const body = JSON.parse((global.fetch as any).mock.calls[0][1].body);
+    expect(body.messages[0].content).toBe('Email me at jane@example.com about the invoice.');
+  });
+
+  it('SendChat_WithRedactionFlagOmitted_DefaultsToNoRedaction', async () => {
+    // `settings.redactionEnabled` undefined (e.g. an older/partial settings
+    // object) must never redact by surprise — only an explicit `true` does.
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ choices: [{ message: { content: 'ok' } }] }) });
+    await sendChat(sensitiveMessages as any, [], SETTINGS as any);
+    const body = JSON.parse((global.fetch as any).mock.calls[0][1].body);
+    expect(body.messages[0].content).toBe('Email me at jane@example.com about the invoice.');
+  });
+
+  it('SendChat_WithRedactionEnabled_DoesNotMutateTheCallersMessagesArray', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ choices: [{ message: { content: 'ok' } }] }) });
+    const original = [{ role: 'user' as const, content: 'Contact jane@example.com' }];
+    await sendChat(original as any, [], { ...SETTINGS, redactionEnabled: true } as any);
+    expect(original[0].content).toBe('Contact jane@example.com');
+  });
+});
+
+describe('sendChatStream redaction (Axis 6)', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('SendChatStream_WithRedactionEnabled_RedactsMessageContentBeforeSending', async () => {
+    global.fetch = vi.fn().mockResolvedValue(mockSseResponse(['data: [DONE]']));
+    const sensitiveMessages = [{ role: 'user' as const, content: 'Call 415-555-0182 to confirm.' }];
+    await sendChatStream(sensitiveMessages as any, [], { ...SETTINGS, redactionEnabled: true } as any, vi.fn());
+    const body = JSON.parse((global.fetch as any).mock.calls[0][1].body);
+    expect(body.messages[0].content).toBe('Call [REDACTED:PHONE] to confirm.');
+  });
+
+  it('SendChatStream_WithRedactionDisabled_SendsOriginalContentUnchanged', async () => {
+    global.fetch = vi.fn().mockResolvedValue(mockSseResponse(['data: [DONE]']));
+    const sensitiveMessages = [{ role: 'user' as const, content: 'Call 415-555-0182 to confirm.' }];
+    await sendChatStream(sensitiveMessages as any, [], { ...SETTINGS, redactionEnabled: false } as any, vi.fn());
+    const body = JSON.parse((global.fetch as any).mock.calls[0][1].body);
+    expect(body.messages[0].content).toBe('Call 415-555-0182 to confirm.');
+  });
+});
+
 describe('sendChatStream', () => {
   beforeEach(() => vi.clearAllMocks());
 

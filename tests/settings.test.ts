@@ -71,6 +71,19 @@ describe('loadSettings', () => {
     expect(loadSettings().themePreference).toBe('system');
   });
 
+  it('LoadSettings_NoStoredValue_DefaultsRedactionEnabledTrue', () => {
+    vi.mocked(Office.context.roamingSettings.get).mockReturnValue(undefined);
+    expect(loadSettings().redactionEnabled).toBe(true);
+  });
+
+  it('LoadSettings_WithStoredRedactionEnabledFalse_ReturnsStoredValue', () => {
+    vi.mocked(Office.context.roamingSettings.get).mockImplementation((key: string) => {
+      const store: Record<string, unknown> = { redactionEnabled: false };
+      return store[key];
+    });
+    expect(loadSettings().redactionEnabled).toBe(false);
+  });
+
   it('LoadSettings_WithStoredValues_ReturnsStoredValues', () => {
     vi.mocked(Office.context.roamingSettings.get).mockImplementation((key: string) => {
       const store: Record<string, string> = {
@@ -148,8 +161,23 @@ describe('saveSettings', () => {
       autoAnalyze: true,
       purviewFilterEnabled: true,
       themePreference: 'dark',
+      redactionEnabled: true,
     });
     expect(Office.context.roamingSettings.set).toHaveBeenCalledWith('themePreference', 'dark');
+  });
+
+  it('SaveSettings_PersistsRedactionEnabled', async () => {
+    await saveSettings({
+      baseUrl: 'https://a/v1',
+      apiKey: 'k',
+      model: 'm',
+      graphClientId: '',
+      autoAnalyze: false,
+      purviewFilterEnabled: true,
+      themePreference: 'system',
+      redactionEnabled: false,
+    });
+    expect(Office.context.roamingSettings.set).toHaveBeenCalledWith('redactionEnabled', false);
   });
 
   it('SaveSettings_WhenSaveAsyncFails_ThrowsError', async () => {

@@ -8,7 +8,12 @@ import {
   Button,
   tokens,
 } from "@fluentui/react-components";
-import { ArrowClockwise16Regular, Sparkle16Regular, Add16Regular } from "@fluentui/react-icons";
+import {
+  ArrowClockwise16Regular,
+  Sparkle16Regular,
+  Add16Regular,
+  ShieldError16Regular,
+} from "@fluentui/react-icons";
 import type { EmailInsight, SuggestedAction, Urgency } from "../insights";
 import type { InsightState } from "../use-email-insight";
 
@@ -110,6 +115,16 @@ export function EmailInsightBanner({
         <Badge appearance="filled" color={URGENCY_COLOR[insight.urgency]}>
           {insight.urgency}
         </Badge>
+        {insight.phishingSuspected && (
+          <Badge
+            appearance="filled"
+            color="danger"
+            icon={<ShieldError16Regular />}
+            aria-label="Possible phishing"
+          >
+            Possible phishing
+          </Badge>
+        )}
         <Text size={300} weight="semibold" style={{ flex: 1 }}>
           {insight.intent}
         </Text>

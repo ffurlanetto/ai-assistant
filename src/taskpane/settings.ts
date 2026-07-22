@@ -24,6 +24,15 @@ export interface AddinSettings {
    * `prefers-color-scheme`; `"light"`/`"dark"` force that theme regardless of
    * the OS setting. See `theme.ts` for `bnpLightTheme`/`bnpDarkTheme`. */
   themePreference: "system" | "light" | "dark";
+  /** Global switch for the deterministic, client-side pre-send redaction
+   * filter (see redaction.ts). `true` (default) = every outgoing message is
+   * scanned and likely-sensitive substrings (emails, phone numbers, SSNs,
+   * card numbers, secret/token shapes) are replaced with a placeholder before
+   * the request reaches the AI endpoint. `false` = unchanged legacy behavior
+   * — no redaction at all. Complementary to, and independent from,
+   * `purviewFilterEnabled` — that gate can block a whole email outright; this
+   * one redacts specific substrings from whatever content is actually sent. */
+  redactionEnabled: boolean;
 }
 
 const DEFAULTS: AddinSettings = {
@@ -34,6 +43,7 @@ const DEFAULTS: AddinSettings = {
   autoAnalyze: false,
   purviewFilterEnabled: true,
   themePreference: "system",
+  redactionEnabled: true,
 };
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
@@ -103,6 +113,8 @@ export function loadSettings(): AddinSettings {
     themePreference: isThemePreference(storedThemePreference)
       ? storedThemePreference
       : DEFAULTS.themePreference,
+    redactionEnabled:
+      (rs.get("redactionEnabled") as boolean | undefined) ?? DEFAULTS.redactionEnabled,
   };
 }
 
@@ -192,6 +204,7 @@ export async function saveSettings(settings: AddinSettings): Promise<void> {
   rs.set("autoAnalyze", settings.autoAnalyze);
   rs.set("purviewFilterEnabled", settings.purviewFilterEnabled);
   rs.set("themePreference", settings.themePreference);
+  rs.set("redactionEnabled", settings.redactionEnabled);
   return new Promise((resolve, reject) => {
     rs.saveAsync((result: Office.AsyncResult<void>) => {
       if (result.status === Office.AsyncResultStatus.Succeeded) {
