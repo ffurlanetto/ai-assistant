@@ -1,10 +1,38 @@
-import React, { useEffect, useState } from "react";
-import { FluentProvider } from "@fluentui/react-components";
+import React, { useEffect, useMemo, useState } from "react";
+import { FluentProvider, type Theme } from "@fluentui/react-components";
 import { ChatPanel } from "./components/ChatPanel";
 import { SettingsPanel } from "./components/SettingsPanel";
-import { bnpLightTheme } from "./theme";
+import { bnpDarkTheme, bnpLightTheme } from "./theme";
 import { loadPolicy, type OrgPolicy } from "./policy";
 import { DEFAULT_APP_NAME } from "./config";
+import { loadSettings, type AddinSettings } from "./settings";
+
+const DARK_MODE_MEDIA_QUERY = "(prefers-color-scheme: dark)";
+
+/**
+ * Resolves the active Fluent UI theme (Axis 12: dark mode) from the user's
+ * stored preference and the current OS-level dark-mode signal. Kept as a
+ * pure function — separate from the `matchMedia`/DOM wiring in `App` — so
+ * the preference→theme mapping is unit testable without mocking the DOM.
+ */
+export function resolveTheme(
+  preference: AddinSettings["themePreference"],
+  systemPrefersDark: boolean
+): Theme {
+  if (preference === "dark") {
+    return bnpDarkTheme;
+  }
+  if (preference === "light") {
+    return bnpLightTheme;
+  }
+  return systemPrefersDark ? bnpDarkTheme : bnpLightTheme;
+}
+
+function getSystemPrefersDark(): boolean {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function"
+    ? window.matchMedia(DARK_MODE_MEDIA_QUERY).matches
+    : false;
+}
 
 export function App() {
   const [showSettings, setShowSettings] = useState(false);
@@ -14,6 +42,10 @@ export function App() {
   // imposed/locked org value must win over a stored user override
   // regardless of whether Settings was ever opened. See CLAUDE.md B6/B7.
   const [policy, setPolicy] = useState<OrgPolicy>({});
+  const [themePreference, setThemePreference] = useState<AddinSettings["themePreference"]>(
+    () => loadSettings().themePreference
+  );
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(getSystemPrefersDark);
 
   useEffect(() => {
     void loadPolicy().then(orgPolicy => {
@@ -24,11 +56,33 @@ export function App() {
     });
   }, []);
 
+  // Keep the "system" theme preference in sync with a live OS-level
+  // dark/light toggle while the task pane stays open (no reload required).
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    const mql = window.matchMedia(DARK_MODE_MEDIA_QUERY);
+    const handleChange = (event: MediaQueryListEvent) => setSystemPrefersDark(event.matches);
+    mql.addEventListener("change", handleChange);
+    return () => mql.removeEventListener("change", handleChange);
+  }, []);
+
+  const theme = useMemo(
+    () => resolveTheme(themePreference, systemPrefersDark),
+    [themePreference, systemPrefersDark]
+  );
+
   return (
-    <FluentProvider theme={bnpLightTheme}>
+    <FluentProvider theme={theme}>
       {showSettings ? (
         <SettingsPanel
-          onSave={() => setShowSettings(false)}
+          onSave={() => {
+            // Settings may have changed the theme preference — re-read it so
+            // the new theme takes effect immediately without a full reload.
+            setThemePreference(loadSettings().themePreference);
+            setShowSettings(false);
+          }}
           onClose={() => setShowSettings(false)}
         />
       ) : (

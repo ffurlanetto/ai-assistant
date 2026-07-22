@@ -258,6 +258,58 @@ describe('SettingsPanel', () => {
   });
 });
 
+describe('SettingsPanel appearance (Axis 12: dark mode)', () => {
+  const onSave = vi.fn();
+  const onClose = vi.fn();
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(loadSettings).mockReturnValue({
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: '',
+      model: 'gpt-4o-mini',
+      graphClientId: '',
+      autoAnalyze: false,
+      purviewFilterEnabled: true,
+      themePreference: 'system',
+    });
+    vi.mocked(loadPolicy).mockResolvedValue({});
+    vi.mocked(listModels).mockResolvedValue([]);
+  });
+
+  it('SettingsPanel_WhenRendered_ShowsAppearanceSectionWithSystemSelected', () => {
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    expect(screen.getByText(/appearance/i)).not.toBeNull();
+    expect(screen.getByRole('radio', { name: /^system$/i })).toBeChecked();
+    expect(screen.getByRole('radio', { name: /^light$/i })).not.toBeChecked();
+    expect(screen.getByRole('radio', { name: /^dark$/i })).not.toBeChecked();
+  });
+
+  it('SettingsPanel_AppearanceVisibleRegardlessOfSelectedTab', () => {
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('tab', { name: /style d'écriture/i }));
+    expect(screen.getByText(/appearance/i)).not.toBeNull();
+  });
+
+  it('SettingsPanel_WhenDarkSelected_SavesThemePreferenceDark', async () => {
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('radio', { name: /^dark$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() =>
+      expect(saveSettings).toHaveBeenCalledWith(expect.objectContaining({ themePreference: 'dark' }))
+    );
+  });
+
+  it('SettingsPanel_WhenLightSelected_SavesThemePreferenceLight', async () => {
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('radio', { name: /^light$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() =>
+      expect(saveSettings).toHaveBeenCalledWith(expect.objectContaining({ themePreference: 'light' }))
+    );
+  });
+});
+
 describe('SettingsPanel mailbox access', () => {
   const onSave = vi.fn();
   const onClose = vi.fn();

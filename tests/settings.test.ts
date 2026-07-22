@@ -50,6 +50,27 @@ describe('loadSettings', () => {
     expect(loadSettings().autoAnalyze).toBe(false);
   });
 
+  it('LoadSettings_NoStoredValue_DefaultsThemePreferenceToSystem', () => {
+    vi.mocked(Office.context.roamingSettings.get).mockReturnValue(undefined);
+    expect(loadSettings().themePreference).toBe('system');
+  });
+
+  it('LoadSettings_WithStoredThemePreference_ReturnsStoredValue', () => {
+    vi.mocked(Office.context.roamingSettings.get).mockImplementation((key: string) => {
+      const store: Record<string, string> = { themePreference: 'dark' };
+      return store[key];
+    });
+    expect(loadSettings().themePreference).toBe('dark');
+  });
+
+  it('LoadSettings_WithCorruptStoredThemePreference_FallsBackToSystem', () => {
+    vi.mocked(Office.context.roamingSettings.get).mockImplementation((key: string) => {
+      const store: Record<string, string> = { themePreference: 'purple' };
+      return store[key];
+    });
+    expect(loadSettings().themePreference).toBe('system');
+  });
+
   it('LoadSettings_WithStoredValues_ReturnsStoredValues', () => {
     vi.mocked(Office.context.roamingSettings.get).mockImplementation((key: string) => {
       const store: Record<string, string> = {
@@ -116,6 +137,19 @@ describe('saveSettings', () => {
   it('SaveSettings_PersistsAutoAnalyze', async () => {
     await saveSettings({ baseUrl: 'https://a/v1', apiKey: 'k', model: 'm', graphClientId: '', autoAnalyze: true });
     expect(Office.context.roamingSettings.set).toHaveBeenCalledWith('autoAnalyze', true);
+  });
+
+  it('SaveSettings_PersistsThemePreference', async () => {
+    await saveSettings({
+      baseUrl: 'https://a/v1',
+      apiKey: 'k',
+      model: 'm',
+      graphClientId: '',
+      autoAnalyze: true,
+      purviewFilterEnabled: true,
+      themePreference: 'dark',
+    });
+    expect(Office.context.roamingSettings.set).toHaveBeenCalledWith('themePreference', 'dark');
   });
 
   it('SaveSettings_WhenSaveAsyncFails_ThrowsError', async () => {

@@ -7,6 +7,9 @@ import {
   MessageBar,
   MessageBarBody,
   Option,
+  Radio,
+  RadioGroup,
+  RadioGroupOnChangeData,
   SelectTabData,
   SelectTabEvent,
   Spinner,
@@ -14,6 +17,7 @@ import {
   Tab,
   TabList,
   Text,
+  tokens,
 } from '@fluentui/react-components';
 import {
   AddinSettings,
@@ -214,6 +218,28 @@ export function SettingsPanel({ onSave, onClose }: SettingsPanelProps) {
         <Tab value="style">Writing Style</Tab>
         <Tab value="advanced">Advanced</Tab>
       </TabList>
+
+      {/* Appearance (Axis 12: dark mode) — deliberately kept outside the tab
+          content below and not gated by `tab`, so it stays visible no matter
+          which settings tab is selected. */}
+      <div style={{ marginTop: '12px', paddingTop: '12px', borderTop: `1px solid ${tokens.colorNeutralStroke2}` }}>
+        <Field label="Appearance" hint="Choose the task pane's color theme.">
+          <RadioGroup
+            layout="horizontal"
+            value={settings.themePreference}
+            onChange={(_, data: RadioGroupOnChangeData) =>
+              setSettings((s) => ({
+                ...s,
+                themePreference: data.value as AddinSettings['themePreference'],
+              }))
+            }
+          >
+            <Radio value="system" label="System" />
+            <Radio value="light" label="Light" />
+            <Radio value="dark" label="Dark" />
+          </RadioGroup>
+        </Field>
+      </div>
 
       {tab === 'ai' && (
         <div style={{ marginTop: '12px' }}>

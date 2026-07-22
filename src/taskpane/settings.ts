@@ -20,6 +20,10 @@ export interface AddinSettings {
    * every email is checked before being sent to the AI endpoint. Org-lockable
    * via config.json (see policy.ts). */
   purviewFilterEnabled: boolean;
+  /** Task pane color theme preference (Axis 12). `"system"` (default) follows
+   * `prefers-color-scheme`; `"light"`/`"dark"` force that theme regardless of
+   * the OS setting. See `theme.ts` for `bnpLightTheme`/`bnpDarkTheme`. */
+  themePreference: "system" | "light" | "dark";
 }
 
 const DEFAULTS: AddinSettings = {
@@ -29,6 +33,7 @@ const DEFAULTS: AddinSettings = {
   graphClientId: "",
   autoAnalyze: false,
   purviewFilterEnabled: true,
+  themePreference: "system",
 };
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
@@ -70,8 +75,23 @@ export function isValidBaseUrl(url: string): boolean {
   return false;
 }
 
+const THEME_PREFERENCES: ReadonlyArray<AddinSettings["themePreference"]> = [
+  "system",
+  "light",
+  "dark",
+];
+
+/** Narrows an arbitrary stored value to a valid theme preference, falling
+ * back to the default for anything unrecognized (e.g. a corrupt or
+ * pre-migration `roamingSettings` entry) rather than letting a bad value
+ * propagate into theme selection. */
+function isThemePreference(value: unknown): value is AddinSettings["themePreference"] {
+  return typeof value === "string" && (THEME_PREFERENCES as readonly string[]).includes(value);
+}
+
 export function loadSettings(): AddinSettings {
   const rs = Office.context.roamingSettings;
+  const storedThemePreference = rs.get("themePreference") as unknown;
   return {
     baseUrl: (rs.get("baseUrl") as string | undefined) ?? DEFAULTS.baseUrl,
     apiKey: (rs.get("apiKey") as string | undefined) ?? DEFAULTS.apiKey,
@@ -80,6 +100,9 @@ export function loadSettings(): AddinSettings {
     autoAnalyze: (rs.get("autoAnalyze") as boolean | undefined) ?? DEFAULTS.autoAnalyze,
     purviewFilterEnabled:
       (rs.get("purviewFilterEnabled") as boolean | undefined) ?? DEFAULTS.purviewFilterEnabled,
+    themePreference: isThemePreference(storedThemePreference)
+      ? storedThemePreference
+      : DEFAULTS.themePreference,
   };
 }
 
@@ -168,6 +191,7 @@ export async function saveSettings(settings: AddinSettings): Promise<void> {
   rs.set("graphClientId", settings.graphClientId);
   rs.set("autoAnalyze", settings.autoAnalyze);
   rs.set("purviewFilterEnabled", settings.purviewFilterEnabled);
+  rs.set("themePreference", settings.themePreference);
   return new Promise((resolve, reject) => {
     rs.saveAsync((result: Office.AsyncResult<void>) => {
       if (result.status === Office.AsyncResultStatus.Succeeded) {
