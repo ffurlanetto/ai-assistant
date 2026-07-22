@@ -11,3 +11,15 @@
 # PR) keeps re-flagging it — hence this ignore entry rather than rewriting
 # published history.
 c58e3090ffdf47ef9246fb2992792596798224a4:tests/data-classification.test.ts:generic-api-key:127
+
+# Introduced in commit e318521: fake, deliberately secret-shaped fixtures
+# used to unit-test the redaction feature's ability to recognize and strip
+# GitHub PATs, JWTs, and generic API-key assignments before they ever reach
+# the AI endpoint (see redaction.ts / tests/redaction.test.ts). The whole
+# point of these tests is exercising realistic secret shapes, so they
+# necessarily trip gitleaks' own provider-specific regex rules even though
+# none of them were ever real credentials.
+e318521e2547d124211be5442201048c0174e7c8:tests/redaction.test.ts:github-pat:81
+e318521e2547d124211be5442201048c0174e7c8:tests/redaction.test.ts:github-pat:83
+e318521e2547d124211be5442201048c0174e7c8:tests/redaction.test.ts:jwt:61
+e318521e2547d124211be5442201048c0174e7c8:tests/redaction.test.ts:generic-api-key:92
