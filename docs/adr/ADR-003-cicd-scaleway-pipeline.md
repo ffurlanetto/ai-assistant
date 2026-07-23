@@ -1,10 +1,42 @@
 # ADR-003: GitHub Actions CI/CD to Scaleway (Container Registry + Serverless Containers)
 
 **Date:** 2026-07-07
-**Status:** Accepted
+**Status:** Accepted (amended 2026-07-22)
 **Deciders:** ffurlanetto
-**Component(s):** `.github/workflows/quality-gate.yml`, `docker-publish.yml`,
+**Component(s):** `.github/workflows/quality-gate.yml`, `docker.yml`,
 `deploy-scaleway.yml`, `release.yml`, `docs/deployment-scaleway.md`
+
+---
+
+## Amendment (2026-07-22)
+
+Two points of the original Decision/Rationale below were deliberately reversed, to align this
+project's CI/CD structure with the sibling `ffurlanetto/hydra` project's already-established
+pattern:
+
+- **Registry**: `docker-publish.yml` (renamed `docker.yml`) now builds **once, multi-arch
+  (linux/amd64 + linux/arm64), to GHCR** instead of building directly into Scaleway Container
+  Registry. `deploy-scaleway.yml` retags/re-pushes that already-built GHCR image into Scaleway —
+  no second build. This also removes the Scaleway-credentials-not-configured graceful-skip logic
+  from the build workflow entirely, since GHCR push only needs the built-in `GITHUB_TOKEN`.
+- **Deploy trigger**: `deploy-scaleway.yml` now triggers via **`workflow_run`** (watching
+  `docker.yml`'s completion) instead of being invoked directly via `workflow_call`. This is an
+  explicit, deliberate reversal of this ADR's original Rationale (below), which argued
+  `workflow_call` avoids "the ambiguity of parsing `workflow_run.head_branch`." That ambiguity is
+  real but manageable — `head_branch` reliably reports the tag name for a tag-triggered run — and
+  matching `hydra`'s pattern was judged more valuable than avoiding it.
+- Deploy is still gated to version tags only (`startsWith(head_branch, 'v')` in the `if:`
+  condition) — the "deploy only on tags, not every `main` push" principle from the original
+  Rationale is **unchanged**, unlike `hydra`'s own `deploy-scaleway.yml`, which deploys on every
+  successful `main` build. That's a deliberate divergence *from* hydra, kept to preserve this
+  project's existing manual-release-gesture semantics (see `production` environment, below).
+- The "Risks & known gaps" bullet about the unverified `scw container container update|deploy`
+  commands is resolved: `deploy-scaleway.yml` now uses a single `update` call (confirmed via
+  `hydra`'s own working deploy workflow to trigger a redeploy on its own, no separate `deploy`
+  call), plus a readiness poll and a job-summary URL report that didn't exist before.
+
+The rest of this ADR's Decision/Rationale/Alternatives reflects the original 2026-07-07 design and
+is left as-is for historical accuracy.
 
 ---
 

@@ -82,8 +82,8 @@ docker run --rm -p 8080:8080 ai-assistant
 ```
 
 See [`docs/deployment-scaleway.md`](docs/deployment-scaleway.md) for the
-Docker → Scaleway Container Registry → Scaleway Serverless Containers
-pipeline (`.github/workflows/docker-publish.yml` /
+Docker → GHCR → Scaleway Container Registry → Scaleway Serverless
+Containers pipeline (`.github/workflows/docker.yml` /
 `deploy-scaleway.yml`), or [`docs/deployment.md`](docs/deployment.md) for
 any generic HTTPS static host.
 

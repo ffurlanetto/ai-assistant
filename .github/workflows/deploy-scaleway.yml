@@ -1,53 +1,151 @@
-name: Deploy to Scaleway
+name: Deploy — Scaleway
 
+# Chain: this workflow runs automatically after "Docker" succeeds on a
+# version tag (v*). The image is already on GHCR — we just re-tag it into
+# the Scaleway registry (no rebuild) then tell the Serverless Container to
+# switch to the new image.
+#
+# Deliberately gated to tags only (not every push to main) — this project's
+# deploy step is a manual release gesture (see the `production` environment
+# below), not continuous deployment.
 on:
-  # Called by docker-publish.yml right after a tagged image is pushed.
-  workflow_call:
-    inputs:
-      image_tag:
-        required: true
-        type: string
-  # Manual re-deploy of an already-published tag (e.g. to retry a failed
-  # rollout) without rebuilding the image.
+  workflow_run:
+    workflows: ["Docker"]
+    types: [completed]
+  # Manual trigger: redeploy an image already published to GHCR (e.g. to
+  # retry a failed rollout, or roll back to a previous tag) without
+  # rebuilding. Leave image_tag empty to use the tag matching the ref this
+  # workflow is run from.
   workflow_dispatch:
     inputs:
       image_tag:
-        description: 'Image tag already present in the registry (e.g. v1.2.3)'
-        required: true
-        type: string
+        description: 'GHCR tag to deploy (e.g. v1.2.3, sha-abc1234). Leave empty to use the current ref name.'
+        required: false
+        default: ''
 
-permissions:
-  contents: read
+env:
+  GHCR_IMAGE: ghcr.io/${{ github.repository }}
 
 jobs:
-  deploy:
-    name: Update Scaleway Serverless Container
+  retag-and-deploy:
+    name: Retag GHCR → Scaleway → Deploy
     runs-on: ubuntu-latest
     # Configure this environment in Settings > Environments with required
     # reviewers if you want a manual approval gate before production rollout.
     environment: production
+    permissions:
+      packages: read # pull from GHCR
+
+    # Only deploy on a genuine release: manual dispatch, or a successful
+    # Docker run whose source was a version tag (v*) — NOT every push to
+    # main. `head_branch` reports the tag name itself for a tag-triggered
+    # run.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       startsWith(github.event.workflow_run.head_branch, 'v'))
 
     steps:
-      - name: Install Scaleway CLI
-        uses: scaleway/action-scw@v0
+      # ── 1. Resolve the source image tag on GHCR ───────────────────────────
+      - name: Resolve source image tag
+        id: src
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ inputs.image_tag }}"
+            if [[ -z "$TAG" ]]; then
+              TAG="${{ github.ref_name }}"
+            fi
+          else
+            TAG="${{ github.event.workflow_run.head_branch }}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "ghcr_ref=${GHCR_IMAGE}:${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Source image: ${GHCR_IMAGE}:${TAG}"
+
+      # ── 2. Log in to both registries ──────────────────────────────────────
+      - name: Login to GHCR (source)
+        uses: docker/login-action@v3
         with:
-          version: v2.34.0
-          save-config: true
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Login to Scaleway Container Registry (destination)
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ secrets.SCW_CONTAINER_REGISTRY_ENDPOINT }}
+          username: nologin
+          password: ${{ secrets.SCW_SECRET_KEY }}
+
+      # ── 3. Pull from GHCR, re-tag, push to Scaleway — no rebuild ─────────
+      - name: Retag and push to Scaleway Container Registry
+        id: push
+        run: |
+          SRC="${{ steps.src.outputs.ghcr_ref }}"
+          DEST="${{ secrets.SCW_CONTAINER_REGISTRY_ENDPOINT }}/ai-assistant:${{ steps.src.outputs.tag }}"
+
+          docker pull "${SRC}"
+          docker tag  "${SRC}" "${DEST}"
+          docker push "${DEST}"
+
+          echo "scw_ref=${DEST}" >> "$GITHUB_OUTPUT"
+          echo "Pushed: ${DEST}"
+
+      # ── 4. Update Serverless Container and deploy ─────────────────────────
+      - name: Install Scaleway CLI
+        run: |
+          curl -fsSL \
+            https://raw.githubusercontent.com/scaleway/scaleway-cli/master/scripts/get.sh | sh
+
+      - name: Deploy to Scaleway Serverless Containers
         env:
           SCW_ACCESS_KEY: ${{ secrets.SCW_ACCESS_KEY }}
           SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
           SCW_DEFAULT_PROJECT_ID: ${{ secrets.SCW_DEFAULT_PROJECT_ID }}
           SCW_DEFAULT_REGION: ${{ secrets.SCW_DEFAULT_REGION }}
-
-      - name: Point the container at the new image and redeploy
-        env:
-          SCW_CONTAINER_ID: ${{ secrets.SCW_CONTAINER_ID }}
-          IMAGE: ${{ secrets.SCW_CONTAINER_REGISTRY_ENDPOINT }}/ai-assistant:${{ inputs.image_tag }}
-        # NOTE: verify these two `scw container container` subcommands
-        # (update / deploy) against `scw container container --help` for the
-        # CLI version pinned above before the first real run — Scaleway's
-        # CLI surface for Serverless Containers has changed across
-        # versions and this was authored without live access to it.
         run: |
-          scw container container update "$SCW_CONTAINER_ID" registry-image="$IMAGE"
-          scw container container deploy "$SCW_CONTAINER_ID"
+          IMAGE_REF="${{ steps.push.outputs.scw_ref }}"
+
+          # Update triggers an automatic redeploy — no separate `deploy`
+          # call needed.
+          scw container container update \
+            "${{ secrets.SCW_CONTAINER_ID }}" \
+            region="${SCW_DEFAULT_REGION}" \
+            image="${IMAGE_REF}"
+
+          # Poll until ready (update puts container in 'updating' state).
+          echo "Waiting for container to reach 'ready' status..."
+          for i in $(seq 1 30); do
+            STATUS=$(scw container container get \
+              "${{ secrets.SCW_CONTAINER_ID }}" \
+              region="${SCW_DEFAULT_REGION}" \
+              -o json | python3 -c "import sys,json; print(json.load(sys.stdin)['status'])")
+            echo "  attempt ${i}/30 — status: ${STATUS}"
+            if [[ "$STATUS" == "ready" ]]; then break; fi
+            if [[ "$STATUS" == "error" ]]; then echo "Container entered error state"; exit 1; fi
+            sleep 10
+          done
+
+      # ── 5. Report the live URL in the job summary ─────────────────────────
+      - name: Print live URL
+        if: success()
+        env:
+          SCW_ACCESS_KEY: ${{ secrets.SCW_ACCESS_KEY }}
+          SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
+          SCW_DEFAULT_PROJECT_ID: ${{ secrets.SCW_DEFAULT_PROJECT_ID }}
+          SCW_DEFAULT_REGION: ${{ secrets.SCW_DEFAULT_REGION }}
+        run: |
+          URL=$(scw container container get \
+            "${{ secrets.SCW_CONTAINER_ID }}" \
+            region="${SCW_DEFAULT_REGION}" \
+            | grep -E "^PublicEndpoint" | awk '{print $NF}')
+          DOMAIN="${URL#https://}"
+
+          echo "### Deployed to Scaleway" >> "$GITHUB_STEP_SUMMARY"
+          echo "| | |"                                             >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|"                                          >> "$GITHUB_STEP_SUMMARY"
+          echo "| **Source** | \`${{ steps.src.outputs.ghcr_ref }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| **Deployed** | \`${{ steps.push.outputs.scw_ref }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| **URL** | https://${DOMAIN} |"                   >> "$GITHUB_STEP_SUMMARY"
+          echo ""
+          echo "Live at: https://${DOMAIN}"

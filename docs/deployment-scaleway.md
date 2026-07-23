@@ -1,10 +1,15 @@
 # Deploying via Docker to Scaleway Serverless Containers
 
 This complements [`docs/deployment.md`](deployment.md) (generic HTTPS static
-hosting) with the Docker/Scaleway-specific path: `Dockerfile` → Scaleway
-Container Registry → Scaleway Serverless Containers, wired through
-`.github/workflows/docker-publish.yml`, `deploy-scaleway.yml`, and
-`release.yml`.
+hosting) with the Docker/Scaleway-specific path: `Dockerfile` → GitHub
+Container Registry (GHCR) → retagged into Scaleway Container Registry →
+Scaleway Serverless Containers, wired through `.github/workflows/docker.yml`,
+`deploy-scaleway.yml`, and `release.yml`.
+
+The image is built **once**, to GHCR, on every push to `main` and every
+`vX.Y.Z` tag; the Scaleway path only re-tags and re-pushes that already-built
+image (no second build) when an actual release tag lands. This mirrors the
+same pattern used by the sibling `hydra` project.
 
 > The add-in is a static SPA (no backend). The container is `nginx` serving
 > the webpack `dist/` output — see the `Dockerfile` and
@@ -35,49 +40,60 @@ Settings → Secrets and variables → Actions → New repository secret:
 | Secret | Example value | Used by |
 |---|---|---|
 | `SCW_ACCESS_KEY` | `SCWXXXXXXXXXXXXXXXXX` | `deploy-scaleway.yml` |
-| `SCW_SECRET_KEY` | (UUID) | `docker-publish.yml` (registry login), `deploy-scaleway.yml` |
+| `SCW_SECRET_KEY` | (UUID) | `deploy-scaleway.yml` (registry login + CLI auth) |
 | `SCW_DEFAULT_PROJECT_ID` | (UUID) | `deploy-scaleway.yml` |
 | `SCW_DEFAULT_REGION` | `fr-par` | `deploy-scaleway.yml` |
-| `SCW_CONTAINER_REGISTRY_ENDPOINT` | `rg.fr-par.scw.cloud/ai-assistant` | `docker-publish.yml`, `deploy-scaleway.yml` |
+| `SCW_CONTAINER_REGISTRY_ENDPOINT` | `rg.fr-par.scw.cloud/ai-assistant` | `deploy-scaleway.yml` |
 | `SCW_CONTAINER_ID` | (UUID) | `deploy-scaleway.yml` |
 
 None of these are read by application code or baked into the image — they
 exist only in the GitHub Actions runner environment for the duration of a
-workflow run.
-
-**Before these secrets are provisioned**, `docker-publish.yml`'s login/build/push
-steps skip cleanly (with a `::warning::` annotation pointing back here)
-instead of failing — a bare `docker/login-action` with an empty `registry`
-input would otherwise silently fall back to Docker Hub and fail with a
-confusing "docker.io unauthorized" error. Once all of the secrets above are
-set, the workflow builds and pushes normally with no further changes needed.
+workflow run. `docker.yml` needs none of them — it only pushes to GHCR,
+authenticated with the built-in `GITHUB_TOKEN` (make sure the repository's
+Settings → Actions → General → Workflow permissions allows packages to be
+written, or explicitly grant `packages: write`, which this workflow already
+requests). The Scaleway secrets above are only exercised once
+`deploy-scaleway.yml` actually runs — i.e. once a `vX.Y.Z` tag is pushed, or
+the workflow is dispatched manually.
 
 ## What each workflow does
 
-- **`docker-publish.yml`** — on every push to `main` (tag `edge`) and on
-  every `vX.Y.Z` tag: builds the image from `Dockerfile` and pushes it to
-  the Scaleway Container Registry. On a tag push, it then calls
-  `deploy-scaleway.yml` with the new tag.
-- **`deploy-scaleway.yml`** — reusable workflow; points the existing
-  Scaleway Serverless Container at the new image and redeploys it. Gated by
-  the `production` GitHub Environment — add required reviewers there
-  (Settings → Environments → production) if you want a manual approval
-  step before every production rollout. Can also be run manually
-  (`workflow_dispatch`) to redeploy an already-published tag.
+- **`docker.yml`** — on every push to `main`, every `vX.Y.Z` tag, or a
+  manual dispatch: builds the image from `Dockerfile` for `linux/amd64` and
+  `linux/arm64`, and pushes it to **GHCR** (`ghcr.io/ffurlanetto/ai-assistant`)
+  tagged by branch name, semver, and short SHA. Never touches Scaleway.
+- **`deploy-scaleway.yml`** — triggered by `workflow_run` once `docker.yml`
+  finishes, but only actually deploys when the triggering run's source was a
+  version tag (`v*`) — a plain push to `main` builds and publishes to GHCR
+  but does **not** trigger a Scaleway rollout. Pulls the matching image from
+  GHCR, retags and pushes it into the Scaleway Container Registry (no
+  rebuild), then points the Serverless Container at it and polls until it
+  reports `ready`. Gated by the `production` GitHub Environment — add
+  required reviewers there (Settings → Environments → production) if you
+  want a manual approval step before every production rollout. Can also be
+  run manually (`workflow_dispatch`) to redeploy an already-published GHCR
+  tag without rebuilding.
 - **`release.yml`** — on every `vX.Y.Z` tag: runs the test suite, builds
   `dist/`, packages it as a tarball, and publishes a GitHub Release with
   that artifact attached (for anyone who wants the static bundle without
   Docker).
 
-## First real run — verify the Scaleway CLI commands
+This structure mirrors the sibling `hydra` project's CI/CD (build once to
+GHCR, retag into Scaleway, `workflow_run`-triggered deploy) — see that
+repo's `.github/workflows/docker.yml` / `deploy-scaleway.yml` for reference
+if either workflow here needs further changes.
 
-`deploy-scaleway.yml` calls `scw container container update` and
-`scw container container deploy`. These were authored from documented
-Scaleway CLI conventions without live access to verify the exact flags
-against the pinned CLI version — **before relying on this workflow**, run
-`scw container container --help` (matching the `version:` pinned in the
-workflow) once and confirm the subcommand names and flags still match; adjust
-the `run:` step if the CLI has changed.
+## First real run
+
+`deploy-scaleway.yml`'s `scw container container update ... image=...`
+command (Scaleway CLI, installed via the official `get.sh` script) is a
+single call — `update` alone triggers a redeploy, no separate `deploy` call
+needed. This matches a confirmed-working pattern from the `hydra` project's
+own deploy workflow, unlike an earlier version of this file which called an
+unverified second command. Still worth a first live test end-to-end
+(`gh workflow run deploy-scaleway.yml -f image_tag=<a-real-ghcr-tag>`) before
+relying on it for an actual release, since it hasn't been exercised against
+a real Scaleway container from this repo yet.
 
 ## Local Docker testing
 
