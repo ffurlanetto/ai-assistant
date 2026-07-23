@@ -11,3 +11,9 @@
 # PR) keeps re-flagging it — hence this ignore entry rather than rewriting
 # published history.
 c58e3090ffdf47ef9246fb2992792596798224a4:tests/data-classification.test.ts:generic-api-key:127
+
+# NOTE: tests/redaction.test.ts's own secret-shaped fixtures used to be
+# ignored via commit-fingerprint entries here, but those broke on every
+# rebase (fingerprints are commit-specific) and would have broken again on
+# squash-merge. Replaced with a path-based [[allowlist]] entry in
+# .gitleaks.toml, which is commit-independent — see that file.

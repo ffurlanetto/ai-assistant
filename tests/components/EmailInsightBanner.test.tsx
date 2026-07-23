@@ -13,6 +13,8 @@ const insight: EmailInsight = {
   actions: ["reply", "delegate"],
   asks: ["pay by Friday"],
   intent: "Wants payment",
+  phishingSuspected: false,
+  phishingSignals: [],
 };
 
 function props(over = {}) {
@@ -38,7 +40,16 @@ describe("EmailInsightBanner", () => {
   it("EmailInsightBanner_EmptyActionsAndAsks_RendersNeither", () => {
     wrap(
       <EmailInsightBanner
-        {...props({ insight: { urgency: "low", actions: [], asks: [], intent: "fyi" } })}
+        {...props({
+          insight: {
+            urgency: "low",
+            actions: [],
+            asks: [],
+            intent: "fyi",
+            phishingSuspected: false,
+            phishingSignals: [],
+          },
+        })}
       />
     );
     expect(screen.getByText("fyi")).not.toBeNull();
@@ -109,5 +120,19 @@ describe("EmailInsightBanner", () => {
     // Retrying won't change the classification — no misleading button.
     wrap(<EmailInsightBanner {...props({ state: "blocked", blockedMessage: "Blocked." })} />);
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("EmailInsightBanner_WithPhishingSuspected_ShowsPhishingBadge", () => {
+    wrap(
+      <EmailInsightBanner
+        {...props({ insight: { ...insight, phishingSuspected: true, phishingSignals: ["urgency-language", "sender-domain-mismatch"] } })}
+      />
+    );
+    expect(screen.getByText(/possible phishing/i)).not.toBeNull();
+  });
+
+  it("EmailInsightBanner_WithoutPhishingSuspected_HidesPhishingBadge", () => {
+    wrap(<EmailInsightBanner {...props({ insight })} />);
+    expect(screen.queryByText(/possible phishing/i)).toBeNull();
   });
 });

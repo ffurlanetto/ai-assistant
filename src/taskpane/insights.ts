@@ -5,6 +5,7 @@ import type { AddinSettings } from "./settings";
 import type { MailboxAdapter } from "./mailbox-adapter";
 import type { OrgPolicy } from "./policy";
 import { assertSafeToSendToAI } from "./data-classification";
+import { detectPhishingSignals, isPhishingSuspected, type PhishingSignalId } from "./phishing";
 
 export type Urgency = "high" | "normal" | "low";
 
@@ -16,6 +17,13 @@ export interface EmailInsight {
   actions: SuggestedAction[];
   asks: string[];
   intent: string;
+  /** True when 2+ independent phishing signals are present (phishing.ts) —
+   * conservative by design, to avoid false-positive fatigue. Computed
+   * locally/deterministically, never by the AI model. */
+  phishingSuspected: boolean;
+  /** Which signals fired, for diagnostics/testing — never shown verbatim to
+   * the user (the UI surfaces only the boolean via a badge). */
+  phishingSignals: PhishingSignalId[];
 }
 
 export const MAX_ASKS = 5;
@@ -52,7 +60,12 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function coerceInsight(parsed: Record<string, unknown>): EmailInsight {
+/** The subset of `EmailInsight` actually derived from the model's response —
+ * `phishingSuspected`/`phishingSignals` are computed separately, locally and
+ * deterministically (see {@link classifyEmail}), never by the model. */
+type ModelDerivedInsight = Omit<EmailInsight, "phishingSuspected" | "phishingSignals">;
+
+function coerceInsight(parsed: Record<string, unknown>): ModelDerivedInsight {
   const urgency = URGENCIES.includes(parsed.urgency as Urgency)
     ? (parsed.urgency as Urgency)
     : "normal";
@@ -113,5 +126,16 @@ export async function classifyEmail(
   if (!isObject(parsed)) {
     throw new Error("Could not analyze this email.");
   }
-  return coerceInsight(parsed);
+  const modelInsight = coerceInsight(parsed);
+
+  // Deterministic, local phishing heuristic (phishing.ts) — never sent to or
+  // derived from the model. Reuses this same classification pipeline/result
+  // object rather than a parallel one, per the Axis 6 design.
+  const phishingSignals = detectPhishingSignals(context);
+
+  return {
+    ...modelInsight,
+    phishingSignals,
+    phishingSuspected: isPhishingSuspected(phishingSignals),
+  };
 }

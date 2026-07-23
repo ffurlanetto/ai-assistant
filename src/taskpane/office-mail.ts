@@ -9,6 +9,12 @@ export interface EmailContext {
    * item has no itemId yet, or REST-id conversion fails — treated as "no
    * label readable" by the classification gate, never a thrown error. */
   id?: string;
+  /** Sender's display name (e.g. "PayPal Security"), as distinct from `from`
+   * (the actual address). Read from the same `item.from`/`item.sender`
+   * object already used for `from` — no extra mailbox round-trip. Used by
+   * the phishing-signal heuristic (phishing.ts) to detect a display name
+   * that doesn't match the sending domain. "" when unavailable. */
+  fromDisplayName?: string;
 }
 
 export interface AttachmentMeta {
@@ -76,6 +82,11 @@ export async function readCurrentEmail(): Promise<EmailContext> {
     (item.sender as { emailAddress?: string } | undefined)?.emailAddress ??
     "";
 
+  const fromDisplayName: string =
+    (item.from as { displayName?: string } | undefined)?.displayName ??
+    (item.sender as { displayName?: string } | undefined)?.displayName ??
+    "";
+
   // itemId is the EWS-formatted id; convert to a REST v2.0 id, which Graph's
   // v1.0 endpoints accept directly. Never let a conversion failure (e.g. an
   // unsaved/malformed id) break reading the email itself.
@@ -92,7 +103,7 @@ export async function readCurrentEmail(): Promise<EmailContext> {
     id = undefined;
   }
 
-  return { subject, body, from, id };
+  return { subject, body, from, id, fromDisplayName };
 }
 
 /**

@@ -95,6 +95,25 @@ describe('SettingsPanel', () => {
     expect(saveSettings).toHaveBeenCalledWith(expect.objectContaining({ purviewFilterEnabled: false }));
   });
 
+  it('SettingsPanel_ToggleRedactionEnabled_UpdatesAndSaves', async () => {
+    vi.mocked(loadSettings).mockReturnValue({
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: '',
+      model: 'gpt-4o-mini',
+      graphClientId: '',
+      autoAnalyze: false,
+      purviewFilterEnabled: true,
+      themePreference: 'system',
+      redactionEnabled: true,
+    });
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('tab', { name: /advanced/i }));
+    fireEvent.click(screen.getByRole('switch', { name: /redact sensitive content/i }));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(saveSettings).toHaveBeenCalled());
+    expect(saveSettings).toHaveBeenCalledWith(expect.objectContaining({ redactionEnabled: false }));
+  });
+
   it('SettingsPanel_PurviewFilterFieldLockedByPolicy_SwitchIsDisabled', async () => {
     vi.mocked(loadPolicy).mockResolvedValue({ purviewFilterEnabled: true, locked: ['purviewFilterEnabled'] });
     render(<SettingsPanel onSave={onSave} onClose={onClose} />);
