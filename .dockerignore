@@ -9,7 +9,6 @@ coverage
 .claude
 .dockerignore
 Dockerfile
-docker
 .env
 .env.*
 *.log
