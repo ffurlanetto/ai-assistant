@@ -30,9 +30,14 @@ jobs:
     name: Tests · Lint · Build
     runs-on: ubuntu-latest
 
-    # Minimal permissions — principle of least privilege
+    # Minimal permissions — principle of least privilege.
+    # pull-requests: read is required by gitleaks/gitleaks-action@v2 on
+    # pull_request events — it calls GET /pulls/{n}/commits to compute the
+    # diff range to scan; contents:read alone gets a 403 "Resource not
+    # accessible by integration" from that call.
     permissions:
       contents: read
+      pull-requests: read
 
     steps:
       - uses: actions/checkout@v4
