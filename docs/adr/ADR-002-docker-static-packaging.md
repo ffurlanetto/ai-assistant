@@ -65,4 +65,4 @@ build stage was validated outside a container — identical `npm ci --ignore-scr
 build` — and the nginx template was validated with a real `nginx` binary: `envsubst` substitution,
 `nginx -t`, and live requests to `/`, `/taskpane.html`, `/health/live`, `/health/ready`, and a 404
 case all passed). The full containerized build is exercised for real on every push by
-`docker-publish.yml` (ADR-003), which runs on GitHub-hosted runners with normal registry access.
+`docker.yml` (ADR-003), which runs on GitHub-hosted runners with normal registry access.

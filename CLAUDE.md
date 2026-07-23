@@ -211,9 +211,11 @@ Infra     : Static HTTPS hosting required (Office add-ins must be served over HT
             (Dockerfile → nginx serving dist/) for containerized hosting on Scaleway Serverless
             Containers, or any generic static HTTPS host (docs/deployment.md)
 CI/CD     : GitHub Actions — quality-gate.yml (tests/lint/build/audit/secret-scan on every PR),
-            docker-publish.yml (build + push image to Scaleway Container Registry on main/tag),
-            deploy-scaleway.yml (redeploy the Scaleway Serverless Container on tag), release.yml
-            (GitHub Release with the dist/ artifact on tag)
+            docker.yml (multi-arch build + push to GHCR on every push to main/tag), deploy-scaleway.yml
+            (workflow_run-triggered: retags the GHCR image into Scaleway Container Registry and
+            redeploys the Serverless Container, gated to vX.Y.Z tags only), release.yml (GitHub
+            Release with the dist/ artifact on tag). Mirrors the sibling `hydra` project's
+            GHCR-then-retag CI/CD structure — see docs/deployment-scaleway.md.
 ```
 
 ---
@@ -528,7 +530,8 @@ ai-assistant/
 |--------|------|----------|-------|
 | OpenAI-compatible API | AI inference | HTTPS REST (`/chat/completions`) | Base URL + API key configurable by user; default `https://api.openai.com/v1` |
 | Office.js CDN | Outlook JS API | Script tag | Served from `https://appsforoffice.microsoft.com/lib/1/hosted/office.js` |
-| Scaleway Container Registry | Docker image storage | Docker registry API | `docker-publish.yml`; endpoint in the `SCW_CONTAINER_REGISTRY_ENDPOINT` GitHub secret (docs/deployment-scaleway.md) |
+| GitHub Container Registry (GHCR) | Primary Docker image build target | Docker registry API | `docker.yml`; authenticated via the built-in `GITHUB_TOKEN`, no external secret |
+| Scaleway Container Registry | Retagged copy of the GHCR image (no rebuild) | Docker registry API | `deploy-scaleway.yml`; endpoint in the `SCW_CONTAINER_REGISTRY_ENDPOINT` GitHub secret (docs/deployment-scaleway.md) |
 | Scaleway Serverless Containers | Container hosting | Scaleway API (via `scw` CLI) | `deploy-scaleway.yml`; gated by the `production` GitHub Environment |
 
 ---
@@ -541,10 +544,11 @@ Merge strategy   : PR with review
 Environments     : local dev (sideloaded) → production (Docker on Scaleway Serverless Containers,
                    or any generic HTTPS static host)
 Code review      : required before merge to main
-Deploy gate      : CI/CD — docker-publish.yml builds/pushes the image on every push to main (tag
-                   `edge`) and on `vX.Y.Z` tags; a tag push additionally triggers
-                   deploy-scaleway.yml, gated by the `production` GitHub Environment (configure
-                   required reviewers there for a manual approval step). For a non-Docker static
-                   host, the deploy gate stays manual: copy dist/ to the HTTPS host, update
-                   manifest SourceLocation URLs (docs/deployment.md).
+Deploy gate      : CI/CD — docker.yml builds/pushes the image to GHCR (multi-arch) on every push
+                   to main and on `vX.Y.Z` tags; a tag push additionally triggers
+                   deploy-scaleway.yml (via workflow_run), which retags the image into Scaleway
+                   Container Registry and redeploys, gated by the `production` GitHub Environment
+                   (configure required reviewers there for a manual approval step). For a
+                   non-Docker static host, the deploy gate stays manual: copy dist/ to the HTTPS
+                   host, update manifest SourceLocation URLs (docs/deployment.md).
 ```
