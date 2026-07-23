@@ -31,6 +31,7 @@ import {
 import { ChatMessage, extractEmailBodyForInsert } from "./ChatMessage";
 import { Citations } from "./Citations";
 import type { CitationSource } from "./Citations";
+import { EmailList } from "./EmailList";
 import { QuickActions } from "./QuickActions";
 import { RulesPanel } from "./RulesPanel";
 import { HistoryPanel } from "./HistoryPanel";
@@ -45,6 +46,7 @@ import {
   updateTaskTitle,
   updateTaskDueDate,
   deleteTask,
+  setGraphTaskId,
   type FollowUpTask,
 } from "../tasks";
 import { loadDashboard, formatTime, type DashboardData } from "../dashboard";
@@ -77,8 +79,9 @@ import {
   getConnectedAccountName,
   isGraphConsentError,
   getConsentScopes,
+  openEmailForm,
 } from "../mailbox-adapter";
-import { runAgentLoop, buildSystemPrompt } from "../agent-loop";
+import { runAgentLoop, buildSystemPrompt, LARGE_DELETION_WARNING_THRESHOLD } from "../agent-loop";
 import { resolveSettings, isLoopbackBaseUrl, loadStyleProfile } from "../settings";
 import { AiError, sendChat } from "../ai-client";
 import {
@@ -88,6 +91,7 @@ import {
 } from "../data-classification";
 import { DEFAULT_APP_NAME } from "../config";
 import { debugLog } from "../debug";
+import { confirmBatchAction } from "../triage";
 import {
   suggestFolders,
   suggestTags,
@@ -395,6 +399,109 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
     }
   }
 
+  function handleOpenEmail(id: string): void {
+    try {
+      openEmailForm(id, adapter?.type ?? "unavailable");
+    } catch (error) {
+      debugLog("email-list:open-failed", { error: String(error) });
+    }
+  }
+
+  async function handleBulkMove(ids: string[], folderName: string): Promise<void> {
+    if (!adapter || ids.length === 0) {
+      setQuickActionFeedback({
+        intent: "error",
+        text: "Couldn't move the emails. Please try again.",
+      });
+      return;
+    }
+    setQuickActionFeedback(null);
+    try {
+      const existing = await adapter.listFolders();
+      const folderId = await ensureFolderId(adapter, folderName, existing);
+      for (const id of ids) {
+        await adapter.moveEmail(id, folderId);
+      }
+      setQuickActionFeedback({
+        intent: "success",
+        text: `Moved ${ids.length} email${ids.length === 1 ? "" : "s"} to "${folderName}".`,
+      });
+    } catch (error) {
+      debugLog("email-list:bulk-move-failed", { error: String(error) });
+      const detail = error instanceof Error ? error.message : undefined;
+      setQuickActionFeedback({
+        intent: "error",
+        text: detail
+          ? `Couldn't move all emails: ${detail}. Some may not have been moved.`
+          : "Couldn't move all emails. Some may not have been moved.",
+      });
+    }
+  }
+
+  async function handleBulkApplyTags(ids: string[], tagNames: string[]): Promise<void> {
+    if (!adapter || ids.length === 0 || tagNames.length === 0) {
+      setQuickActionFeedback({ intent: "error", text: "Couldn't apply tags. Please try again." });
+      return;
+    }
+    setQuickActionFeedback(null);
+    try {
+      const existing = await adapter.listLabels();
+      await ensureTagsExist(adapter, tagNames, existing);
+      for (const id of ids) {
+        await adapter.applyLabel(id, tagNames);
+      }
+      setQuickActionFeedback({
+        intent: "success",
+        text: `Applied ${tagNames.length} tag${tagNames.length === 1 ? "" : "s"} to ${ids.length} email${ids.length === 1 ? "" : "s"}.`,
+      });
+    } catch (error) {
+      debugLog("email-list:bulk-apply-tags-failed", { error: String(error) });
+      const detail = error instanceof Error ? error.message : undefined;
+      setQuickActionFeedback({
+        intent: "error",
+        text: detail
+          ? `Couldn't apply tags to all emails: ${detail}. Some may not have been tagged.`
+          : "Couldn't apply tags to all emails. Some may not have been tagged.",
+      });
+    }
+  }
+
+  async function handleBulkDelete(ids: string[], subjectsById: Map<string, string>): Promise<void> {
+    if (!adapter || ids.length === 0) {
+      return;
+    }
+    const warning =
+      ids.length >= LARGE_DELETION_WARNING_THRESHOLD
+        ? `⚠️ This will move ${ids.length} items to Deleted Items — please review carefully.\n\n`
+        : "";
+    const list = ids.map((id) => `• ${subjectsById.get(id) ?? id}`).join("\n");
+    const confirmed = await confirmBatchAction(
+      `${warning}Delete ${ids.length} email${ids.length === 1 ? "" : "s"}? They will be moved to Deleted Items (recoverable).\n\n${list}`
+    );
+    if (!confirmed) {
+      return;
+    }
+    setQuickActionFeedback(null);
+    try {
+      for (const id of ids) {
+        await adapter.deleteEmail(id);
+      }
+      setQuickActionFeedback({
+        intent: "success",
+        text: `Deleted ${ids.length} email${ids.length === 1 ? "" : "s"}.`,
+      });
+    } catch (error) {
+      debugLog("email-list:bulk-delete-failed", { error: String(error) });
+      const detail = error instanceof Error ? error.message : undefined;
+      setQuickActionFeedback({
+        intent: "error",
+        text: detail
+          ? `Couldn't delete all emails: ${detail}. Some may not have been deleted.`
+          : "Couldn't delete all emails. Some may not have been deleted.",
+      });
+    }
+  }
+
   async function handleInsertIntoDraft(markdown: string): Promise<void> {
     setQuickActionFeedback(null);
     try {
@@ -414,6 +521,73 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
 
   const [showTasks, setShowTasks] = useState(false);
   const [tasks, setTasks] = useState<FollowUpTask[]>([]);
+  // Pending debounced syncs, one timer per task id — see scheduleTaskSync.
+  // Only title edits (fired on every keystroke by TasksPanel's Input) are
+  // debounced; toggling done / picking a due date / creating / deleting are
+  // discrete actions synced immediately.
+  const taskSyncTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+
+  useEffect(() => {
+    const timers = taskSyncTimersRef.current;
+    return () => {
+      timers.forEach((timer) => clearTimeout(timer));
+      timers.clear();
+    };
+  }, []);
+
+  function cancelScheduledTaskSync(id: string): void {
+    const timer = taskSyncTimersRef.current.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      taskSyncTimersRef.current.delete(id);
+    }
+  }
+
+  /**
+   * Best-effort, one-way sync of a task to Microsoft To Do (see mailbox-adapter
+   * .ts's createRemoteTask/updateRemoteTask). Never blocks or fails the local
+   * write that already happened — a missing scope surfaces the same
+   * re-consent banner already used for other Graph-only actions; any other
+   * failure (network, etc.) is logged and the task simply stays "not synced"
+   * until its next local edit retries.
+   */
+  async function trySyncTask(task: FollowUpTask): Promise<void> {
+    if (!adapter || adapter.type !== "graph") return;
+    try {
+      if (task.graphTaskId) {
+        await adapter.updateRemoteTask(task.graphTaskId, {
+          title: task.title,
+          dueDate: task.dueDate,
+          done: task.done,
+        });
+      } else {
+        const graphTaskId = await adapter.createRemoteTask(task.title, task.dueDate);
+        setTasks(setGraphTaskId(task.id, graphTaskId));
+      }
+    } catch (error) {
+      if (isGraphConsentError(error)) {
+        setNeedsConsent(true);
+        setConsentScopes(getConsentScopes(error));
+      }
+      debugLog("tasks:sync-failed", { error: String(error) });
+    }
+  }
+
+  function scheduleTaskSync(task: FollowUpTask): void {
+    cancelScheduledTaskSync(task.id);
+    const timer = setTimeout(() => {
+      taskSyncTimersRef.current.delete(task.id);
+      void trySyncTask(task);
+    }, 800);
+    taskSyncTimersRef.current.set(task.id, timer);
+  }
+
+  function trySyncDelete(task: FollowUpTask | undefined): void {
+    if (!task?.graphTaskId || !adapter || adapter.type !== "graph") return;
+    adapter.deleteRemoteTask(task.graphTaskId).catch((error) => {
+      debugLog("tasks:sync-delete-failed", { error: String(error) });
+    });
+  }
 
   const openTasks = () => {
     setTasks(loadTasks());
@@ -423,16 +597,24 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
   // Build a task from the open email. No-op when no email is open.
   const handleCreateTaskFromEmail = (title: string) => {
     if (!emailContext) return;
-    createTask({ title, email: { subject: emailContext.subject, from: emailContext.from } });
+    const created = createTask({
+      title,
+      email: { subject: emailContext.subject, from: emailContext.from },
+    });
     setTasks(loadTasks());
+    void trySyncTask(created);
   };
 
   // Banner one-click: title seeds from the insight intent, else "Re: <subject>".
   const handleCreateTaskFromBanner = () => {
     if (!emailContext) return;
     const title = emailInsight?.intent?.trim() || `Re: ${emailContext.subject}`;
-    createTask({ title, email: { subject: emailContext.subject, from: emailContext.from } });
+    const created = createTask({
+      title,
+      email: { subject: emailContext.subject, from: emailContext.from },
+    });
     setTasks(loadTasks());
+    void trySyncTask(created);
   };
 
   // Snapshot of whatever Outlook auto-populated in the compose body (chiefly
@@ -563,7 +745,12 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
       setMessages((prev) => [...prev, { role: "assistant", content: reply.text }]);
       setDisplayMessages((prev) => [
         ...prev,
-        { role: "assistant", content: reply.text, sources: reply.sources },
+        {
+          role: "assistant",
+          content: reply.text,
+          sources: reply.sources,
+          listedEmails: reply.listedEmails,
+        },
       ]);
     } catch (error) {
       if (error instanceof BlockedByClassificationError) {
@@ -844,11 +1031,32 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
         tasks={tasks}
         canAddFromEmail={!!emailContext}
         defaultNewTitle={emailContext ? `Re: ${emailContext.subject}` : ""}
+        graphConnected={graphConnected}
         onAdd={handleCreateTaskFromEmail}
-        onToggleDone={(id) => setTasks(toggleTaskDone(id))}
-        onUpdateTitle={(id, title) => setTasks(updateTaskTitle(id, title))}
-        onUpdateDueDate={(id, dueDate) => setTasks(updateTaskDueDate(id, dueDate))}
-        onDelete={(id) => setTasks(deleteTask(id))}
+        onToggleDone={(id) => {
+          const next = toggleTaskDone(id);
+          setTasks(next);
+          const updated = next.find((t) => t.id === id);
+          if (updated) void trySyncTask(updated);
+        }}
+        onUpdateTitle={(id, title) => {
+          const next = updateTaskTitle(id, title);
+          setTasks(next);
+          const updated = next.find((t) => t.id === id);
+          if (updated) scheduleTaskSync(updated);
+        }}
+        onUpdateDueDate={(id, dueDate) => {
+          const next = updateTaskDueDate(id, dueDate);
+          setTasks(next);
+          const updated = next.find((t) => t.id === id);
+          if (updated) void trySyncTask(updated);
+        }}
+        onDelete={(id) => {
+          const target = tasks.find((t) => t.id === id);
+          cancelScheduledTaskSync(id);
+          setTasks(deleteTask(id));
+          trySyncDelete(target);
+        }}
         onClose={() => setShowTasks(false)}
       />
     );
@@ -1153,7 +1361,27 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
                   : undefined
               }
             />
-            {m.role === "assistant" && m.sources && <Citations sources={m.sources} />}
+            {m.role === "assistant" && m.sources && (
+              <Citations sources={m.sources} onOpen={handleOpenEmail} />
+            )}
+            {!composeMode && m.role === "assistant" && m.listedEmails && m.listedEmails.length > 0 && (
+              <EmailList
+                emails={m.listedEmails}
+                disabled={!graphConnected}
+                disabledReason="Requires a connected Graph account"
+                onOpen={handleOpenEmail}
+                onLoadFolders={() => adapter?.listFolders() ?? Promise.resolve([])}
+                onLoadTags={() => adapter?.listLabels() ?? Promise.resolve([])}
+                onMove={handleBulkMove}
+                onApplyTags={handleBulkApplyTags}
+                onDelete={(ids) =>
+                  handleBulkDelete(
+                    ids,
+                    new Map(m.listedEmails!.map((e) => [e.id, e.subject]))
+                  )
+                }
+              />
+            )}
           </React.Fragment>
         ))}
         {toolStatus && <ChatMessage role="assistant" content={toolStatus} isToolStatus />}

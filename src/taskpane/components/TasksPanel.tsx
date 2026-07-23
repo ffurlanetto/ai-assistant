@@ -7,6 +7,10 @@ interface TasksPanelProps {
   tasks: FollowUpTask[];
   canAddFromEmail: boolean;
   defaultNewTitle: string;
+  /** Whether a Graph-connected account is active — gates the "Not synced"
+   * badge, since local-only (EWS/unavailable) accounts have nothing to sync
+   * against and shouldn't be nudged about it. */
+  graphConnected: boolean;
   onAdd: (title: string) => void;
   onToggleDone: (id: string) => void;
   onUpdateTitle: (id: string, title: string) => void;
@@ -27,6 +31,7 @@ export function TasksPanel({
   tasks,
   canAddFromEmail,
   defaultNewTitle,
+  graphConnected,
   onAdd,
   onToggleDone,
   onUpdateTitle,
@@ -104,6 +109,11 @@ export function TasksPanel({
                   {isOverdue(t) && (
                     <Badge color="danger" appearance="tint" size="small">
                       Overdue
+                    </Badge>
+                  )}
+                  {graphConnected && !t.graphTaskId && (
+                    <Badge color="informative" appearance="tint" size="small">
+                      Not synced
                     </Badge>
                   )}
                 </div>

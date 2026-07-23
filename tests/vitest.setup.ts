@@ -61,6 +61,8 @@ vi.stubGlobal("Office", {
       // REST id still get a defined `EmailContext.id`. Tests exercising the
       // conversion itself override this per-case.
       convertToRestId: vi.fn((id: string) => `rest-${id}`),
+      convertToEwsId: vi.fn((id: string) => `ews-${id}`),
+      displayMessageForm: vi.fn(),
     },
     roamingSettings: {
       get: vi.fn(),

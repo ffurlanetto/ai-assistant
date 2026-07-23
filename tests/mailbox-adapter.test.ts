@@ -11,6 +11,7 @@ import {
   getConsentScopes,
   openComposeWindow,
   openReplyWindow,
+  openEmailForm,
 } from "../src/taskpane/mailbox-adapter";
 import { GraphConsentRequiredError } from "../src/taskpane/office-auth";
 import {
@@ -153,6 +154,18 @@ describe("shared compose/reply helpers", () => {
     } finally {
       Office.context.mailbox.item = originalItem;
     }
+  });
+
+  it("OpenEmailForm_WithOfficejsAdapterType_CallsDisplayMessageFormWithIdUnchanged", () => {
+    openEmailForm("AAMk-ews-id", "officejs");
+    expect(Office.context.mailbox.convertToEwsId).not.toHaveBeenCalled();
+    expect(Office.context.mailbox.displayMessageForm).toHaveBeenCalledWith("AAMk-ews-id");
+  });
+
+  it("OpenEmailForm_WithGraphAdapterType_ConvertsToEwsIdBeforeDisplayMessageForm", () => {
+    openEmailForm("AAMk-rest-id", "graph");
+    expect(Office.context.mailbox.convertToEwsId).toHaveBeenCalledWith("AAMk-rest-id", "v2.0");
+    expect(Office.context.mailbox.displayMessageForm).toHaveBeenCalledWith("ews-AAMk-rest-id");
   });
 });
 
@@ -363,6 +376,20 @@ describe("OfficeJsAdapter", () => {
 
   it("ApplyRetentionLabel_ThrowsGraphRequiredMessage", async () => {
     await expect(adapter.applyRetentionLabel("msg1", "ret1")).rejects.toThrow(/requires Graph/i);
+  });
+
+  it("CreateRemoteTask_ThrowsGraphRequiredMessage", async () => {
+    await expect(adapter.createRemoteTask("x")).rejects.toThrow(/requires Graph/i);
+  });
+
+  it("UpdateRemoteTask_ThrowsGraphRequiredMessage", async () => {
+    await expect(
+      adapter.updateRemoteTask("task-1", { title: "x", done: false })
+    ).rejects.toThrow(/requires Graph/i);
+  });
+
+  it("DeleteRemoteTask_ThrowsGraphRequiredMessage", async () => {
+    await expect(adapter.deleteRemoteTask("task-1")).rejects.toThrow(/requires Graph/i);
   });
 
   it("GetSensitivityLabel_ReturnsNullNeverThrows", async () => {
@@ -1449,6 +1476,173 @@ describe("GraphAdapter", () => {
       vi.useRealTimers();
     }
   });
+
+  describe("Microsoft To Do sync", () => {
+    it("CreateRemoteTask_WhenListDoesNotExist_CreatesListThenTask", async () => {
+      global.fetch = vi
+        .fn()
+        .mockResolvedValueOnce({ ok: true, json: async () => ({ value: [] }) })
+        .mockResolvedValueOnce({ ok: true, json: async () => ({ id: "list-1" }) })
+        .mockResolvedValueOnce({ ok: true, json: async () => ({ id: "task-1" }) });
+
+      const id = await adapter.createRemoteTask("Follow up", "2026-07-10");
+
+      expect(id).toBe("task-1");
+      const calls = (global.fetch as ReturnType<typeof vi.fn>).mock.calls;
+      expect(calls[0][0]).toContain("/me/todo/lists");
+      expect((calls[1][1] as { method: string }).method).toBe("POST");
+      expect(JSON.parse((calls[1][1] as { body: string }).body)).toEqual({
+        displayName: "AI Assistant",
+      });
+      expect(calls[2][0]).toContain("/me/todo/lists/list-1/tasks");
+      const taskBody = JSON.parse((calls[2][1] as { body: string }).body);
+      expect(taskBody.title).toBe("Follow up");
+      expect(taskBody.status).toBe("notStarted");
+      expect(taskBody.dueDateTime.dateTime).toBe("2026-07-10T00:00:00");
+    });
+
+    it("CreateRemoteTask_WhenListAlreadyExists_ReusesItWithoutCreating", async () => {
+      global.fetch = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ value: [{ id: "list-1", displayName: "AI Assistant" }] }),
+        })
+        .mockResolvedValueOnce({ ok: true, json: async () => ({ id: "task-1" }) });
+
+      await adapter.createRemoteTask("Follow up");
+
+      const calls = (global.fetch as ReturnType<typeof vi.fn>).mock.calls;
+      expect(calls).toHaveLength(2);
+      expect(calls[1][0]).toContain("/me/todo/lists/list-1/tasks");
+    });
+
+    it("CreateRemoteTask_CalledTwice_ResolvesListOnlyOnce", async () => {
+      global.fetch = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ value: [{ id: "list-1", displayName: "AI Assistant" }] }),
+        })
+        .mockResolvedValue({ ok: true, json: async () => ({ id: "task-1" }) });
+
+      await adapter.createRemoteTask("First");
+      await adapter.createRemoteTask("Second");
+
+      const listCalls = (global.fetch as ReturnType<typeof vi.fn>).mock.calls.filter((c) =>
+        (c[0] as string).endsWith("/me/todo/lists")
+      );
+      expect(listCalls).toHaveLength(1);
+    });
+
+    it("CreateRemoteTask_WithoutDueDate_OmitsDueDateTime", async () => {
+      global.fetch = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ value: [{ id: "list-1", displayName: "AI Assistant" }] }),
+        })
+        .mockResolvedValueOnce({ ok: true, json: async () => ({ id: "task-1" }) });
+
+      await adapter.createRemoteTask("No due date");
+
+      const calls = (global.fetch as ReturnType<typeof vi.fn>).mock.calls;
+      const taskBody = JSON.parse((calls[1][1] as { body: string }).body);
+      expect(taskBody.dueDateTime).toBeUndefined();
+    });
+
+    it("UpdateRemoteTask_SendsStatusCompletedWhenDoneTrue", async () => {
+      global.fetch = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ value: [{ id: "list-1", displayName: "AI Assistant" }] }),
+        })
+        .mockResolvedValueOnce({ ok: true, json: async () => ({}) });
+
+      await adapter.updateRemoteTask("task-1", { title: "x", done: true });
+
+      const calls = (global.fetch as ReturnType<typeof vi.fn>).mock.calls;
+      expect(calls[1][0]).toContain("/me/todo/lists/list-1/tasks/task-1");
+      expect((calls[1][1] as { method: string }).method).toBe("PATCH");
+      const body = JSON.parse((calls[1][1] as { body: string }).body);
+      expect(body.status).toBe("completed");
+    });
+
+    it("UpdateRemoteTask_SendsStatusNotStartedWhenDoneFalse", async () => {
+      global.fetch = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ value: [{ id: "list-1", displayName: "AI Assistant" }] }),
+        })
+        .mockResolvedValueOnce({ ok: true, json: async () => ({}) });
+
+      await adapter.updateRemoteTask("task-1", { title: "x", done: false });
+
+      const body = JSON.parse(
+        ((global.fetch as ReturnType<typeof vi.fn>).mock.calls[1][1] as { body: string }).body
+      );
+      expect(body.status).toBe("notStarted");
+    });
+
+    it("UpdateRemoteTask_WithDueDateCleared_SendsExplicitNull", async () => {
+      global.fetch = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ value: [{ id: "list-1", displayName: "AI Assistant" }] }),
+        })
+        .mockResolvedValueOnce({ ok: true, json: async () => ({}) });
+
+      await adapter.updateRemoteTask("task-1", { title: "x", done: false });
+
+      const body = JSON.parse(
+        ((global.fetch as ReturnType<typeof vi.fn>).mock.calls[1][1] as { body: string }).body
+      );
+      expect(body.dueDateTime).toBeNull();
+    });
+
+    it("DeleteRemoteTask_CallsDeleteOnCorrectPath", async () => {
+      global.fetch = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ value: [{ id: "list-1", displayName: "AI Assistant" }] }),
+        })
+        .mockResolvedValueOnce({ ok: true, json: async () => ({}) });
+
+      await adapter.deleteRemoteTask("task-1");
+
+      const calls = (global.fetch as ReturnType<typeof vi.fn>).mock.calls;
+      expect(calls[1][0]).toContain("/me/todo/lists/list-1/tasks/task-1");
+      expect((calls[1][1] as { method: string }).method).toBe("DELETE");
+    });
+
+    it("CreateRemoteTask_RequestsTasksReadWriteScope", async () => {
+      global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ value: [] }) });
+      global.fetch = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ value: [{ id: "list-1", displayName: "AI Assistant" }] }),
+        })
+        .mockResolvedValueOnce({ ok: true, json: async () => ({ id: "task-1" }) });
+
+      await adapter.createRemoteTask("x");
+
+      expect(ensureGraphToken).toHaveBeenCalledWith(CLIENT_ID, FEATURE_SCOPES.tasksReadWrite);
+    });
+
+    it("CreateRemoteTask_WhenScopeNotYetConsented_ThrowsGraphConsentRequiredError", async () => {
+      vi.mocked(ensureGraphToken).mockResolvedValue(null);
+      global.fetch = vi.fn();
+      await expect(adapter.createRemoteTask("x")).rejects.toBeInstanceOf(
+        GraphConsentRequiredError
+      );
+      expect(global.fetch).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe("UnavailableMailboxAdapter", () => {
@@ -1568,6 +1762,29 @@ describe("UnavailableMailboxAdapter", () => {
     vi.mocked(getGraphTokenSilent).mockResolvedValue(null);
     const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: "client-123" });
     await expect(adapter.applyRetentionLabel("msg1", "ret1")).rejects.toThrow(/connect/i);
+  });
+
+  it("CreateRemoteTask_WhenAccountNotConnected_ThrowsConnectMessage", async () => {
+    vi.mocked(isNaaSupported).mockReturnValue(true);
+    vi.mocked(getGraphTokenSilent).mockResolvedValue(null);
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: "client-123" });
+    await expect(adapter.createRemoteTask("x")).rejects.toThrow(/connect/i);
+  });
+
+  it("UpdateRemoteTask_WhenAccountNotConnected_ThrowsConnectMessage", async () => {
+    vi.mocked(isNaaSupported).mockReturnValue(true);
+    vi.mocked(getGraphTokenSilent).mockResolvedValue(null);
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: "client-123" });
+    await expect(
+      adapter.updateRemoteTask("task-1", { title: "x", done: false })
+    ).rejects.toThrow(/connect/i);
+  });
+
+  it("DeleteRemoteTask_WhenAccountNotConnected_ThrowsConnectMessage", async () => {
+    vi.mocked(isNaaSupported).mockReturnValue(true);
+    vi.mocked(getGraphTokenSilent).mockResolvedValue(null);
+    const adapter = await detectAdapter({ ...BASE_SETTINGS, graphClientId: "client-123" });
+    await expect(adapter.deleteRemoteTask("task-1")).rejects.toThrow(/connect/i);
   });
 });
 

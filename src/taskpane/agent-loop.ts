@@ -1146,6 +1146,11 @@ export interface AgentLoopResult {
    * may call the provider several times across tool-calling iterations).
    * `null` when no call in the turn reported usage. */
   usage: TokenUsage | null;
+  /** Every email surfaced by `list_emails`/`search_emails` during the run,
+   * deduplicated by id in first-seen order — a superset of `sources` (which is
+   * only the subset actually read via `get_email_body`). Powers the clickable,
+   * selectable `EmailList` shown under an assistant message that listed mail. */
+  listedEmails: EmailSource[];
 }
 
 /** Adds a completion's token usage into a running total, `null`-safe on both sides
@@ -1177,6 +1182,7 @@ class CitationTracker {
   private readonly knownEmails = new Map<string, { subject: string; from: string }>();
   private readonly citedIds = new Set<string>();
   readonly sources: EmailSource[] = [];
+  readonly listedEmails: EmailSource[] = [];
 
   observeToolResult(toolName: string, result: string): void {
     if (!EMAIL_LISTING_TOOLS.has(toolName)) {
@@ -1188,8 +1194,10 @@ class CitationTracker {
         return;
       }
       for (const item of items) {
-        if (item && typeof item.id === "string") {
-          this.knownEmails.set(item.id, { subject: item.subject ?? "", from: item.from ?? "" });
+        if (item && typeof item.id === "string" && !this.knownEmails.has(item.id)) {
+          const known = { subject: item.subject ?? "", from: item.from ?? "" };
+          this.knownEmails.set(item.id, known);
+          this.listedEmails.push({ id: item.id, subject: known.subject, from: known.from });
         }
       }
     } catch {
@@ -1224,9 +1232,11 @@ const DESTRUCTIVE_TOOLS = new Set(["delete_email", "delete_emails", "delete_fold
 
 /**
  * At or above this many items in a single batched deletion, the confirmation
- * dialog gets a prominent "blast radius" warning (G6).
+ * dialog gets a prominent "blast radius" warning (G6). Exported so the same
+ * threshold governs the confirmation copy for bulk deletes triggered from the
+ * chat's `EmailList` selection (ChatPanel), not just agent tool calls.
  */
-const LARGE_DELETION_WARNING_THRESHOLD = 10;
+export const LARGE_DELETION_WARNING_THRESHOLD = 10;
 
 /**
  * Confirms every destructive deletion requested in a single turn with ONE
@@ -1318,6 +1328,7 @@ export async function runAgentLoop(
         text: response.content ?? "No response received.",
         sources: citations.sources,
         usage,
+        listedEmails: citations.listedEmails,
       };
     }
 
@@ -1375,5 +1386,6 @@ export async function runAgentLoop(
       "I wasn't able to complete that request within the allowed steps. Please try a more specific prompt.",
     sources: citations.sources,
     usage,
+    listedEmails: citations.listedEmails,
   };
 }
