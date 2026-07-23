@@ -1,5 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+vi.mock('../src/taskpane/telemetry', () => ({
+  startLlmCallSpan: vi.fn(() => 'FAKE_LLM_SPAN'),
+  endLlmCallSpan: vi.fn(),
+}));
+
 import { sendChat, sendChatStream, listModels, AiError } from '../src/taskpane/ai-client';
+import { startLlmCallSpan, endLlmCallSpan } from '../src/taskpane/telemetry';
 
 const SETTINGS = {
   baseUrl: 'https://api.openai.com/v1',
@@ -386,5 +393,76 @@ describe('listModels', () => {
   it('ListModels_WhenNetworkFails_ThrowsError', async () => {
     global.fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
     await expect(listModels(SETTINGS)).rejects.toThrow('Failed to fetch');
+  });
+});
+
+describe('sendChat/sendChatStream telemetry integration (ADR-006)', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('SendChat_OnSuccess_StartsAndEndsLlmSpanWithUsage', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        choices: [{ message: { content: 'Hello!' } }],
+        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+      }),
+    });
+    await sendChat(MESSAGES as any, [], SETTINGS);
+    expect(startLlmCallSpan).toHaveBeenCalledWith(null, { model: SETTINGS.model, streaming: false });
+    expect(endLlmCallSpan).toHaveBeenCalledWith('FAKE_LLM_SPAN', {
+      success: true,
+      inputTokens: 10,
+      outputTokens: 5,
+    });
+  });
+
+  it('SendChat_WithParentSpan_ThreadsItThrough', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: 'Hi' } }] }),
+    });
+    await sendChat(MESSAGES as any, [], SETTINGS, 'PARENT_SPAN' as any);
+    expect(startLlmCallSpan).toHaveBeenCalledWith('PARENT_SPAN', expect.any(Object));
+  });
+
+  it('SendChat_OnProviderError_EndsLlmSpanWithFailureAndRethrows', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 500, statusText: 'Server Error' });
+    await expect(sendChat(MESSAGES as any, [], SETTINGS)).rejects.toThrow(AiError);
+    expect(endLlmCallSpan).toHaveBeenCalledWith('FAKE_LLM_SPAN', {
+      success: false,
+      errorClass: 'AiError',
+    });
+  });
+
+  it('SendChat_WithMissingApiKey_EndsLlmSpanWithNoApiKeyErrorClass', async () => {
+    await expect(
+      sendChat(MESSAGES as any, [], { baseUrl: 'https://api.openai.com/v1', apiKey: '', model: 'm' })
+    ).rejects.toThrow(AiError);
+    expect(endLlmCallSpan).toHaveBeenCalledWith('FAKE_LLM_SPAN', {
+      success: false,
+      errorClass: 'NO_API_KEY',
+    });
+  });
+
+  it('SendChatStream_OnSuccess_StartsSpanWithStreamingTrue', async () => {
+    global.fetch = vi.fn().mockResolvedValue(
+      mockSseResponse(['data: {"choices":[{"delta":{"content":"Hi"}}]}', 'data: [DONE]'])
+    );
+    await sendChatStream(MESSAGES as any, [], SETTINGS, vi.fn());
+    expect(startLlmCallSpan).toHaveBeenCalledWith(null, { model: SETTINGS.model, streaming: true });
+    expect(endLlmCallSpan).toHaveBeenCalledWith('FAKE_LLM_SPAN', {
+      success: true,
+      inputTokens: undefined,
+      outputTokens: undefined,
+    });
+  });
+
+  it('SendChatStream_OnProviderError_EndsLlmSpanWithFailure', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 500, statusText: 'Server Error' });
+    await expect(sendChatStream(MESSAGES as any, [], SETTINGS, vi.fn())).rejects.toThrow(AiError);
+    expect(endLlmCallSpan).toHaveBeenCalledWith('FAKE_LLM_SPAN', {
+      success: false,
+      errorClass: 'AiError',
+    });
   });
 });

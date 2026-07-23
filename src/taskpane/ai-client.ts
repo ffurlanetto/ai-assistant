@@ -1,6 +1,7 @@
 import { isLoopbackBaseUrl, type AddinSettings } from "./settings";
 import { debugLog } from "./debug";
 import { redactSensitiveContent } from "./redaction";
+import { startLlmCallSpan, endLlmCallSpan, type TelemetrySpan } from "./telemetry";
 
 /** A single tool invocation requested by the model. Shared by `Message` (what we
  * send back) and `ChatResponse` (what a provider returns) — the one boundary
@@ -146,54 +147,77 @@ export class AiError extends Error {
   }
 }
 
+/** Error class label for a telemetry span — `AiError`'s `errorCode` when
+ * present (e.g. `"NO_API_KEY"`), otherwise the JS error name. Never the
+ * error message, which could echo request/response content. */
+function errorClassOf(e: unknown): string {
+  if (e instanceof AiError) {
+    return e.errorCode ?? "AiError";
+  }
+  return e instanceof Error ? e.name : "UnknownError";
+}
+
 export async function sendChat(
   messages: Message[],
   tools: ToolDefinition[],
-  settings: AddinSettings
+  settings: AddinSettings,
+  parentSpan: TelemetrySpan = null
 ): Promise<ChatResponse> {
-  // Loopback endpoints (e.g. a local Ollama) accept requests without an API key.
-  if (!settings.apiKey && !isLoopbackBaseUrl(settings.baseUrl)) {
-    throw new AiError("API key is not configured", undefined, "NO_API_KEY");
+  const span = startLlmCallSpan(parentSpan, { model: settings.model, streaming: false });
+  try {
+    // Loopback endpoints (e.g. a local Ollama) accept requests without an API key.
+    if (!settings.apiKey && !isLoopbackBaseUrl(settings.baseUrl)) {
+      throw new AiError("API key is not configured", undefined, "NO_API_KEY");
+    }
+
+    const body: Record<string, unknown> = {
+      model: settings.model,
+      messages: applyRedaction(messages, settings),
+    };
+    if (tools.length > 0) {
+      body.tools = tools;
+      body.tool_choice = "auto";
+    }
+
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (settings.apiKey) {
+      headers.Authorization = `Bearer ${settings.apiKey}`;
+    }
+
+    const response = await fetch(`${settings.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+    });
+
+    if (!response.ok) {
+      throw new AiError(`AI provider error: ${response.statusText}`, response.status);
+    }
+
+    const data = (await response.json()) as {
+      choices?: Array<{ message?: { content: string | null; tool_calls?: unknown } }>;
+      usage?: unknown;
+    };
+    const message = data.choices?.[0]?.message;
+    if (!message) {
+      throw new AiError("AI provider returned an empty response");
+    }
+
+    const usage = parseUsage(data.usage);
+    endLlmCallSpan(span, {
+      success: true,
+      inputTokens: usage?.prompt_tokens,
+      outputTokens: usage?.completion_tokens,
+    });
+    return {
+      content: message.content ?? null,
+      tool_calls: parseToolCalls(message.tool_calls),
+      usage,
+    };
+  } catch (e) {
+    endLlmCallSpan(span, { success: false, errorClass: errorClassOf(e) });
+    throw e;
   }
-
-  const body: Record<string, unknown> = {
-    model: settings.model,
-    messages: applyRedaction(messages, settings),
-  };
-  if (tools.length > 0) {
-    body.tools = tools;
-    body.tool_choice = "auto";
-  }
-
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (settings.apiKey) {
-    headers.Authorization = `Bearer ${settings.apiKey}`;
-  }
-
-  const response = await fetch(`${settings.baseUrl}/chat/completions`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(body),
-  });
-
-  if (!response.ok) {
-    throw new AiError(`AI provider error: ${response.statusText}`, response.status);
-  }
-
-  const data = (await response.json()) as {
-    choices?: Array<{ message?: { content: string | null; tool_calls?: unknown } }>;
-    usage?: unknown;
-  };
-  const message = data.choices?.[0]?.message;
-  if (!message) {
-    throw new AiError("AI provider returned an empty response");
-  }
-
-  return {
-    content: message.content ?? null,
-    tool_calls: parseToolCalls(message.tool_calls),
-    usage: parseUsage(data.usage),
-  };
 }
 
 interface StreamToolCallDelta {
@@ -230,7 +254,24 @@ export async function sendChatStream(
   messages: Message[],
   tools: ToolDefinition[],
   settings: AddinSettings,
-  onDelta: (chunk: string) => void
+  onDelta: (chunk: string) => void,
+  parentSpan: TelemetrySpan = null
+): Promise<ChatResponse> {
+  const span = startLlmCallSpan(parentSpan, { model: settings.model, streaming: true });
+  try {
+    return await sendChatStreamInner(messages, tools, settings, onDelta, span);
+  } catch (e) {
+    endLlmCallSpan(span, { success: false, errorClass: errorClassOf(e) });
+    throw e;
+  }
+}
+
+async function sendChatStreamInner(
+  messages: Message[],
+  tools: ToolDefinition[],
+  settings: AddinSettings,
+  onDelta: (chunk: string) => void,
+  span: TelemetrySpan
 ): Promise<ChatResponse> {
   if (!settings.apiKey && !isLoopbackBaseUrl(settings.baseUrl)) {
     throw new AiError("API key is not configured", undefined, "NO_API_KEY");
@@ -359,6 +400,12 @@ export async function sendChatStream(
   if (buffer.length > 0) {
     processLine(buffer);
   }
+
+  endLlmCallSpan(span, {
+    success: true,
+    inputTokens: usage?.prompt_tokens,
+    outputTokens: usage?.completion_tokens,
+  });
 
   if (hasToolCalls) {
     return {

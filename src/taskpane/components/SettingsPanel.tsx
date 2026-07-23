@@ -395,6 +395,44 @@ export function SettingsPanel({ onSave, onClose }: SettingsPanelProps) {
               onChange={(_, d) => setSettings((s) => ({ ...s, redactionEnabled: d.checked }))}
             />
           </Field>
+          <h3>Telemetry</h3>
+          {!isHidden('telemetryEnabled') && (
+            <Field
+              label="Send operational telemetry"
+              hint="Off by default — no data is collected or sent unless you turn this on. When enabled, structural details only (tool calls, LLM call duration, token counts, model name) are exported to the endpoint below — never email content, prompts, or completions."
+            >
+              <Switch
+                checked={settings.telemetryEnabled}
+                disabled={isLocked('telemetryEnabled')}
+                onChange={(_, d) => setSettings((s) => ({ ...s, telemetryEnabled: d.checked }))}
+              />
+            </Field>
+          )}
+          {!isHidden('telemetryEndpoint') && (
+            <Field
+              label="Telemetry endpoint (OTLP/HTTP)"
+              hint="Any OTLP-compatible backend — e.g. a self-hosted Langfuse instance's OTLP route. No vendor is built in."
+            >
+              <Input
+                value={settings.telemetryEndpoint}
+                disabled={isLocked('telemetryEndpoint')}
+                onChange={(_, d) => setSettings((s) => ({ ...s, telemetryEndpoint: d.value }))}
+              />
+            </Field>
+          )}
+          {!isHidden('telemetryToken') && (
+            <Field
+              label="Telemetry token"
+              hint="Sent verbatim as the Authorization header — e.g. 'Basic <base64(publicKey:secretKey)>' for Langfuse, or 'Bearer <token>' for another OTLP-compatible backend."
+            >
+              <Input
+                type="password"
+                value={settings.telemetryToken}
+                disabled={isLocked('telemetryToken')}
+                onChange={(_, d) => setSettings((s) => ({ ...s, telemetryToken: d.value }))}
+              />
+            </Field>
+          )}
         </div>
       )}
 

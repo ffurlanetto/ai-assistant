@@ -4,5 +4,8 @@
   "baseUrl": "https://api.your-org.com/v1",
   "model": "gpt-4o-mini",
   "locked": ["baseUrl", "model"],
-  "hidden": ["apiKey"]
+  "hidden": ["apiKey"],
+  "_telemetryComment": "OTLP telemetry (ADR-006) is off by default (data-control/opt-in requirement) — set telemetryEnabled: true here only if the org wants it on for everyone. telemetryEndpoint is any OTLP-compatible backend (self-hosted Langfuse's OTLP route by default; no vendor is hardcoded). telemetryToken is sent verbatim as the Authorization header (e.g. 'Basic <base64(publicKey:secretKey)>' for Langfuse, or 'Bearer <token>' elsewhere) — imposing it here exposes it to anyone who can load the task pane, the same caveat that already applies to apiKey above. Prefer leaving telemetryToken unset here and letting each user paste their own in Settings, unless the org accepts that trade-off.",
+  "telemetryEnabled": false,
+  "telemetryEndpoint": "https://langfuse.your-org.internal/api/public/otel/v1/traces"
 }

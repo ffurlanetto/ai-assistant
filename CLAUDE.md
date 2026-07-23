@@ -150,6 +150,14 @@ Location: `docs/adr/ADR-NNN-short-title.md` — create via `/adr [decision]`
 
 **Rules**: no trace-id in public API responses · error spans include message + type, not full stack trace · no PII in metric labels
 
+> **Accepted exception (2026-07-23):** this project has no backend (B2), so there is no HTTP entry
+> point to instrument and no `/metrics` pull surface to expose — Prometheus-format metrics are not
+> produced and none are planned. Observability is OTLP-only (see ADR-006): the OTel Web SDK pushes
+> trace spans (agent-loop turns, tool calls, LLM calls) directly from the browser to a **user/org-
+> configured, self-hosted-by-default** OTLP-compatible endpoint (e.g. Langfuse), opt-in and off by
+> default (`telemetryEnabled`). Latency, error-rate, and volume are derived from that trace data by
+> whatever backend the org points at, not from a separate metrics pipeline.
+
 ---
 
 ## A9 · AI-ASSISTED DEVELOPMENT
@@ -176,6 +184,14 @@ Location: `docs/adr/ADR-NNN-short-title.md` — create via `/adr [decision]`
 > Office add-ins load from an HTTPS host (not a cold mobile network), so the load-time impact is
 > acceptable for v1. Revisit via lazy-loading/code-splitting the Markdown stack if the bundle grows
 > materially further.
+
+> **Accepted exception (2026-07-23):** the OTel Web SDK (ADR-006, opt-in telemetry) adds ~50 KiB to
+> `taskpane.js`. It was written as a dynamic `import()` (`App.tsx`) so it would code-split into its
+> own chunk, deferred off the initial render path — but this project's current webpack config does
+> not emit an async chunk for it, so today it only defers *execution* (init runs after mount, not
+> blocking the ≤500ms load target), not *download size*. Left as `import()` rather than a static
+> import so splitting starts working automatically once the webpack config gains async chunk
+> support (tracked as tech debt), with no code change needed at that point.
 
 Performance anti-patterns checklist: see `/review` grid.
 
@@ -463,6 +479,7 @@ ai-assistant/
 │   │   ├── tasks.ts                 Follow-up task list types + helpers
 │   │   ├── json-extract.ts          stripCodeFence — strips a Markdown fence from a raw LLM response
 │   │   ├── debug.ts                 Opt-in console logger gated by a localStorage flag
+│   │   ├── telemetry.ts             Opt-in OTLP tracing (boundary module, ADR-006) — typed span helpers only
 │   │   ├── theme.ts                 Fluent UI brand theme (BNP Paribas green)
 │   │   └── components/
 │   │       ├── ChatPanel.tsx            Main surface — message list, input, history/dashboard/tasks/rules/settings nav
@@ -500,6 +517,7 @@ ai-assistant/
 | `settings.ts` | Load/save `AddinSettings` + `StyleProfile` via `roamingSettings` |
 | `policy.ts` | Resolves org-imposed settings (locked/hidden fields) on top of user + build-time defaults |
 | `data-classification.ts` | Gates AI egress on Purview sensitivity label / content heuristic (ADR-005) |
+| `telemetry.ts` | Opt-in OTLP trace export (ADR-006) — span helpers accept only structural fields, never email/AI content |
 | `ChatPanel` | Main chat UI — sends messages through `agent-loop.ts`, hosts navigation to History/Dashboard/Tasks/Rules/Settings |
 | `ChatMessage` | Renders one chat bubble (sanitized Markdown) with an optional insert-into-email action |
 | `QuickActions` | One-tap summarize/draft/folder-suggest/tag-suggest actions above the chat input |
@@ -521,6 +539,10 @@ ai-assistant/
 - Tested surfaces: Outlook on the web (Edge/Chrome), Outlook for Windows (M365), Outlook for Mac
 - Minimum Outlook requirement set: 1.5 (covers `categories.addAsync` and `body.setAsync`)
 - AI responses are user-facing — if the AI returns invalid JSON (CategoriesTab), surface a clear error rather than crashing
+- Telemetry (ADR-006) is opt-in and off by default — no automatic collection. The OTLP endpoint and
+  auth token are always user/org-configured (`settings.ts`/`config.json`, same mechanism as the AI
+  provider fields), never a built-in default vendor. Exported spans carry only structural fields
+  (tool name, duration, token counts, model name, error class) — never email/AI content
 
 ---
 
@@ -533,6 +555,7 @@ ai-assistant/
 | GitHub Container Registry (GHCR) | Primary Docker image build target | Docker registry API | `docker.yml`; authenticated via the built-in `GITHUB_TOKEN`, no external secret |
 | Scaleway Container Registry | Retagged copy of the GHCR image (no rebuild) | Docker registry API | `deploy-scaleway.yml`; endpoint in the `SCW_CONTAINER_REGISTRY_ENDPOINT` GitHub secret (docs/deployment-scaleway.md) |
 | Scaleway Serverless Containers | Container hosting | Scaleway API (via `scw` CLI) | `deploy-scaleway.yml`; gated by the `production` GitHub Environment |
+| OTLP-compatible telemetry endpoint | Operational tracing (opt-in) | OTLP/HTTP (`traces`) | `telemetry.ts` (ADR-006); endpoint + token configurable per user or via `config.json`; default self-hosted Langfuse, never auto-enabled, no vendor hardcoded |
 
 ---
 

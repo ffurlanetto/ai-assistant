@@ -16,7 +16,14 @@ import { AddinSettings } from "./settings";
 import { DEFAULT_APP_NAME } from "./config";
 import type { SensitivityLevel } from "./data-classification";
 
-export type PolicyField = "baseUrl" | "apiKey" | "model" | "purviewFilterEnabled";
+export type PolicyField =
+  | "baseUrl"
+  | "apiKey"
+  | "model"
+  | "purviewFilterEnabled"
+  | "telemetryEnabled"
+  | "telemetryEndpoint"
+  | "telemetryToken";
 
 export interface OrgPolicy {
   baseUrl?: string;
@@ -28,6 +35,14 @@ export interface OrgPolicy {
   appName?: string;
   /** Imposes the global Purview filter switch (see settings.ts, data-classification.ts). */
   purviewFilterEnabled?: boolean;
+  /** Imposes the OTLP telemetry opt-in switch (see settings.ts, telemetry.ts, ADR-006). */
+  telemetryEnabled?: boolean;
+  /** Imposes the OTLP/HTTP traces endpoint URL telemetry is pushed to. */
+  telemetryEndpoint?: string;
+  /** Imposes the `Authorization` header value sent with every telemetry export.
+   * Security note: same caveat as `apiKey` — a value imposed here is visible to
+   * anyone who can load the task pane, not a protected secret. */
+  telemetryToken?: string;
   /** Minimum sensitivity level that triggers a block. Defaults to "secret" (see
    * data-classification.ts DEFAULT_BLOCK_THRESHOLD) when unset. */
   blockThreshold?: SensitivityLevel;
@@ -67,6 +82,11 @@ export function applyPolicy(settings: AddinSettings, policy: OrgPolicy): AddinSe
     ...(policy.purviewFilterEnabled !== undefined
       ? { purviewFilterEnabled: policy.purviewFilterEnabled }
       : {}),
+    ...(policy.telemetryEnabled !== undefined ? { telemetryEnabled: policy.telemetryEnabled } : {}),
+    ...(policy.telemetryEndpoint !== undefined
+      ? { telemetryEndpoint: policy.telemetryEndpoint }
+      : {}),
+    ...(policy.telemetryToken !== undefined ? { telemetryToken: policy.telemetryToken } : {}),
   };
 }
 
@@ -101,6 +121,9 @@ export function isPolicyActive(policy: OrgPolicy): boolean {
     policy.apiKey !== undefined ||
     policy.model !== undefined ||
     policy.purviewFilterEnabled !== undefined ||
+    policy.telemetryEnabled !== undefined ||
+    policy.telemetryEndpoint !== undefined ||
+    policy.telemetryToken !== undefined ||
     (policy.locked?.length ?? 0) > 0 ||
     (policy.hidden?.length ?? 0) > 0
   );

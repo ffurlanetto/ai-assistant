@@ -43,10 +43,23 @@ vi.mock("../src/taskpane/triage", () => ({
   confirmBatchAction: vi.fn(),
 }));
 
+vi.mock("../src/taskpane/telemetry", () => ({
+  startAgentTurnSpan: vi.fn(() => "FAKE_TURN_SPAN"),
+  endAgentTurnSpan: vi.fn(),
+  startToolCallSpan: vi.fn(() => "FAKE_TOOL_SPAN"),
+  endToolCallSpan: vi.fn(),
+}));
+
 import { sendChat, sendChatStream } from "../src/taskpane/ai-client";
 import { listAttachments, readAttachmentText } from "../src/taskpane/office-mail";
 import { loadRules, upsertRule, deleteRule } from "../src/taskpane/triage-rules";
 import { confirmBatchAction } from "../src/taskpane/triage";
+import {
+  startAgentTurnSpan,
+  endAgentTurnSpan,
+  startToolCallSpan,
+  endToolCallSpan,
+} from "../src/taskpane/telemetry";
 
 const SETTINGS: AddinSettings = {
   baseUrl: "https://api.openai.com/v1",
@@ -671,7 +684,12 @@ describe("runAgentLoop", () => {
     expect(result.text).toBe("Here's the best answer I can give.");
     // 25 tool-calling turns (MAX_ITERATIONS) + 1 forced tool-free final turn.
     expect(sendChat).toHaveBeenCalledTimes(26);
-    expect(sendChat).toHaveBeenLastCalledWith(expect.anything(), [], SETTINGS);
+    expect(sendChat).toHaveBeenLastCalledWith(
+      expect.anything(),
+      [],
+      SETTINGS,
+      "FAKE_TURN_SPAN"
+    );
   });
 
   it("RunAgentLoop_WhenFinalToolFreeAnswerEmpty_ReturnsTimeoutMessage", async () => {
@@ -1690,7 +1708,8 @@ describe("runAgentLoop", () => {
         expect.anything(),
         expect.anything(),
         SETTINGS,
-        onDelta
+        onDelta,
+        "FAKE_TURN_SPAN"
       );
       expect(sendChat).not.toHaveBeenCalled();
     });
@@ -1950,6 +1969,110 @@ describe("runAgentLoop", () => {
       const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
 
       expect(result.listedEmails).toEqual([]);
+    });
+  });
+
+  describe("telemetry integration (ADR-006)", () => {
+    it("RunAgentLoop_TextOnlyTurn_StartsAndEndsAgentTurnSpanWithZeroToolCalls", async () => {
+      vi.mocked(sendChat).mockResolvedValue({ content: "Hi there.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(startAgentTurnSpan).toHaveBeenCalledTimes(1);
+      expect(endAgentTurnSpan).toHaveBeenCalledWith("FAKE_TURN_SPAN", {
+        toolCallCount: 0,
+        success: true,
+      });
+      expect(result.text).toBe("Hi there.");
+    });
+
+    it("RunAgentLoop_PassesTurnSpanAsParentToSendChat", async () => {
+      vi.mocked(sendChat).mockResolvedValue({ content: "Hi there.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(sendChat).toHaveBeenCalledWith(
+        expect.any(Array),
+        expect.any(Array),
+        SETTINGS,
+        "FAKE_TURN_SPAN"
+      );
+    });
+
+    it("RunAgentLoop_WithOneToolCall_StartsAndEndsOneToolCallSpanUnderTurnSpan", async () => {
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_1",
+              type: "function",
+              function: { name: "list_emails", arguments: '{"filter":"today"}' },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Done.", tool_calls: null });
+      const adapter = makeMockAdapter();
+
+      const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(startToolCallSpan).toHaveBeenCalledWith("FAKE_TURN_SPAN", "list_emails");
+      expect(endToolCallSpan).toHaveBeenCalledWith("FAKE_TOOL_SPAN", { success: true });
+      expect(endAgentTurnSpan).toHaveBeenCalledWith("FAKE_TURN_SPAN", {
+        toolCallCount: 1,
+        success: true,
+      });
+      expect(result.text).toBe("Done.");
+    });
+
+    it("RunAgentLoop_WhenToolExecutionFailsInternally_MarksToolSpanFailedButLoopContinues", async () => {
+      // executeTool() swallows a generic adapter failure into a "Tool error:
+      // ..." result string rather than throwing (see executeTool's catch
+      // block) — the span must still report failure even though the loop
+      // itself completes normally.
+      vi.mocked(sendChat)
+        .mockResolvedValueOnce({
+          content: null,
+          tool_calls: [
+            {
+              id: "call_1",
+              type: "function",
+              function: { name: "list_emails", arguments: '{"filter":"today"}' },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ content: "Something went wrong.", tool_calls: null });
+      const adapter = makeMockAdapter();
+      vi.mocked(adapter.listEmails).mockRejectedValue(new Error("mailbox unavailable"));
+
+      const result = await runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus);
+
+      expect(result.text).toBe("Something went wrong.");
+      expect(endToolCallSpan).toHaveBeenCalledWith("FAKE_TOOL_SPAN", {
+        success: false,
+        errorClass: "ToolError",
+      });
+      expect(endAgentTurnSpan).toHaveBeenCalledWith("FAKE_TURN_SPAN", {
+        toolCallCount: 1,
+        success: true,
+      });
+    });
+
+    it("RunAgentLoop_WhenSendChatThrows_EndsTurnSpanWithFailureAndRethrows", async () => {
+      vi.mocked(sendChat).mockRejectedValue(new Error("provider unreachable"));
+      const adapter = makeMockAdapter();
+
+      await expect(runAgentLoop(MESSAGES, adapter, SETTINGS, onToolStatus)).rejects.toThrow(
+        "provider unreachable"
+      );
+
+      expect(endAgentTurnSpan).toHaveBeenCalledWith("FAKE_TURN_SPAN", {
+        toolCallCount: 0,
+        success: false,
+        errorClass: "Error",
+      });
     });
   });
 });
