@@ -28,3 +28,12 @@ export const DEFAULT_MODEL = "gpt-oss:120b-cloud";
 // deployments that want a permanent rename (it also updates manifest.json,
 // which has no runtime configuration channel — see gap-5).
 export const DEFAULT_APP_NAME = "AI Assistant";
+
+// Default OTLP telemetry endpoint (build-time, overridable per-user via Settings
+// or per-org via config.json — see ADR-006). Empty by default: telemetry has no
+// built-in vendor or destination — an organization pastes its own self-hosted
+// OTLP-compatible endpoint (e.g. a self-hosted Langfuse instance's OTLP route)
+// here or in config.json to give every user a working default without per-user
+// setup. Telemetry stays off (see settings.ts DEFAULTS.telemetryEnabled) even
+// when an endpoint is configured — opt-in is a separate switch.
+export const DEFAULT_TELEMETRY_ENDPOINT = "";

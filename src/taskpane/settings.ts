@@ -1,4 +1,9 @@
-import { DEFAULT_BASE_URL, DEFAULT_API_KEY, DEFAULT_MODEL } from "./config";
+import {
+  DEFAULT_BASE_URL,
+  DEFAULT_API_KEY,
+  DEFAULT_MODEL,
+  DEFAULT_TELEMETRY_ENDPOINT,
+} from "./config";
 import { OrgPolicy, applyPolicy } from "./policy";
 
 export interface AddinSettings {
@@ -33,6 +38,21 @@ export interface AddinSettings {
    * `purviewFilterEnabled` — that gate can block a whole email outright; this
    * one redacts specific substrings from whatever content is actually sent. */
   redactionEnabled: boolean;
+  /** Global switch for OTLP telemetry export (see telemetry.ts, ADR-006). `false`
+   * (default) = no data ever leaves the client for observability purposes — a
+   * true opt-in, not an opt-out. `true` = agent-loop turns, tool calls, and LLM
+   * call spans (structural fields only — no email/AI content) are exported to
+   * `telemetryEndpoint`. Org-lockable via config.json (see policy.ts). */
+  telemetryEnabled: boolean;
+  /** OTLP/HTTP traces endpoint URL telemetry is pushed to. No vendor hardcoded —
+   * any OTLP-compatible backend that authenticates via a single `Authorization`
+   * header works (e.g. a self-hosted Langfuse instance's OTLP route). Empty =
+   * telemetry cannot start even if `telemetryEnabled` is true. */
+  telemetryEndpoint: string;
+  /** Raw value sent as the `Authorization` header on every export request (e.g.
+   * `Basic <base64(publicKey:secretKey)>` for Langfuse, or `Bearer <token>` for
+   * another OTLP-compatible backend). Never logged — see debug.ts callers. */
+  telemetryToken: string;
 }
 
 const DEFAULTS: AddinSettings = {
@@ -44,6 +64,9 @@ const DEFAULTS: AddinSettings = {
   purviewFilterEnabled: true,
   themePreference: "system",
   redactionEnabled: true,
+  telemetryEnabled: false,
+  telemetryEndpoint: DEFAULT_TELEMETRY_ENDPOINT,
+  telemetryToken: "",
 };
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
@@ -115,6 +138,11 @@ export function loadSettings(): AddinSettings {
       : DEFAULTS.themePreference,
     redactionEnabled:
       (rs.get("redactionEnabled") as boolean | undefined) ?? DEFAULTS.redactionEnabled,
+    telemetryEnabled:
+      (rs.get("telemetryEnabled") as boolean | undefined) ?? DEFAULTS.telemetryEnabled,
+    telemetryEndpoint:
+      (rs.get("telemetryEndpoint") as string | undefined) ?? DEFAULTS.telemetryEndpoint,
+    telemetryToken: (rs.get("telemetryToken") as string | undefined) ?? DEFAULTS.telemetryToken,
   };
 }
 
@@ -205,6 +233,9 @@ export async function saveSettings(settings: AddinSettings): Promise<void> {
   rs.set("purviewFilterEnabled", settings.purviewFilterEnabled);
   rs.set("themePreference", settings.themePreference);
   rs.set("redactionEnabled", settings.redactionEnabled);
+  rs.set("telemetryEnabled", settings.telemetryEnabled);
+  rs.set("telemetryEndpoint", settings.telemetryEndpoint);
+  rs.set("telemetryToken", settings.telemetryToken);
   return new Promise((resolve, reject) => {
     rs.saveAsync((result: Office.AsyncResult<void>) => {
       if (result.status === Office.AsyncResultStatus.Succeeded) {

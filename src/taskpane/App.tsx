@@ -5,7 +5,7 @@ import { SettingsPanel } from "./components/SettingsPanel";
 import { bnpDarkTheme, bnpLightTheme } from "./theme";
 import { loadPolicy, type OrgPolicy } from "./policy";
 import { DEFAULT_APP_NAME } from "./config";
-import { loadSettings, type AddinSettings } from "./settings";
+import { loadSettings, resolveSettings, type AddinSettings } from "./settings";
 
 const DARK_MODE_MEDIA_QUERY = "(prefers-color-scheme: dark)";
 
@@ -53,6 +53,22 @@ export function App() {
       const name = orgPolicy.appName ?? DEFAULT_APP_NAME;
       setAppName(name);
       document.title = name;
+
+      // Deferred: telemetry (ADR-006) is opt-in and non-critical, so init runs
+      // after mount/first paint rather than blocking it, protecting the
+      // ≤500ms task-pane load target (CLAUDE.md B3). No-ops internally when
+      // telemetry is disabled or unconfigured.
+      //
+      // Written as a dynamic import() so the OTel SDK is code-split IF the
+      // build pipeline supports it — this project's current webpack config
+      // does not emit an async chunk for it (verified: the SDK still ships
+      // inside taskpane.js, ~50 KiB larger), so this only defers *execution*
+      // today, not *download size*. Left as import() rather than a static
+      // import so splitting starts working automatically if the webpack
+      // config is later updated to support it, with no code change here.
+      void import("./telemetry").then(({ initTelemetry }) => {
+        initTelemetry(resolveSettings(orgPolicy));
+      });
     });
   }, []);
 

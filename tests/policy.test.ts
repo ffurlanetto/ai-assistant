@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { loadPolicy, applyPolicy, loadAppName } from '../src/taskpane/policy';
+import { loadPolicy, applyPolicy, loadAppName, getLockedFields, getHiddenFields, isPolicyActive } from '../src/taskpane/policy';
 import { AddinSettings } from '../src/taskpane/settings';
 import { DEFAULT_APP_NAME } from '../src/taskpane/config';
 
@@ -95,5 +95,56 @@ describe('applyPolicy', () => {
   it('ApplyPolicy_PreservesGraphClientId_NotAPolicyField', () => {
     const result = applyPolicy(BASE_SETTINGS, { baseUrl: 'https://org.example.com/v1' });
     expect(result.graphClientId).toBe('');
+  });
+
+  it('ApplyPolicy_WithImposedTelemetryFields_OverridesUserSettings', () => {
+    const result = applyPolicy(BASE_SETTINGS, {
+      telemetryEnabled: true,
+      telemetryEndpoint: 'https://langfuse.internal/api/public/otel/v1/traces',
+      telemetryToken: 'Basic abc123',
+    });
+    expect(result.telemetryEnabled).toBe(true);
+    expect(result.telemetryEndpoint).toBe('https://langfuse.internal/api/public/otel/v1/traces');
+    expect(result.telemetryToken).toBe('Basic abc123');
+  });
+
+  it('ApplyPolicy_WithoutTelemetryFieldsImposed_KeepsUserSettings', () => {
+    const result = applyPolicy(BASE_SETTINGS, { baseUrl: 'https://org.example.com/v1' });
+    expect(result.telemetryEnabled).toBe(BASE_SETTINGS.telemetryEnabled);
+    expect(result.telemetryEndpoint).toBe(BASE_SETTINGS.telemetryEndpoint);
+  });
+});
+
+describe('getLockedFields / getHiddenFields', () => {
+  it('GetLockedFields_WithTelemetryTokenLocked_ReturnsIt', () => {
+    expect(getLockedFields({ locked: ['telemetryToken'] })).toEqual(['telemetryToken']);
+  });
+
+  it('GetLockedFields_WithTelemetryTokenHidden_ImpliesLocked', () => {
+    expect(getLockedFields({ hidden: ['telemetryToken'] })).toEqual(['telemetryToken']);
+  });
+
+  it('GetHiddenFields_WithTelemetryTokenHidden_ReturnsIt', () => {
+    expect(getHiddenFields({ hidden: ['telemetryToken'] })).toEqual(['telemetryToken']);
+  });
+});
+
+describe('isPolicyActive', () => {
+  it('IsPolicyActive_WithTelemetryEnabledImposed_ReturnsTrue', () => {
+    expect(isPolicyActive({ telemetryEnabled: true })).toBe(true);
+  });
+
+  it('IsPolicyActive_WithTelemetryEndpointImposed_ReturnsTrue', () => {
+    expect(isPolicyActive({ telemetryEndpoint: 'https://langfuse.internal/api/public/otel' })).toBe(
+      true
+    );
+  });
+
+  it('IsPolicyActive_WithTelemetryTokenImposed_ReturnsTrue', () => {
+    expect(isPolicyActive({ telemetryToken: 'Basic abc123' })).toBe(true);
+  });
+
+  it('IsPolicyActive_WithEmptyPolicy_ReturnsFalse', () => {
+    expect(isPolicyActive({})).toBe(false);
   });
 });

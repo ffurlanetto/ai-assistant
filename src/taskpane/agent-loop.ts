@@ -13,6 +13,12 @@ import { GraphConsentRequiredError } from "./office-auth";
 import { debugLog } from "./debug";
 import type { OrgPolicy } from "./policy";
 import {
+  startAgentTurnSpan,
+  endAgentTurnSpan,
+  startToolCallSpan,
+  endToolCallSpan,
+} from "./telemetry";
+import {
   assertSafeToSendToAI,
   scanForSensitiveContent,
   redactSensitiveSummaries,
@@ -1316,76 +1322,111 @@ export async function runAgentLoop(
   const loopMessages = [...messages];
   const citations = new CitationTracker();
   let usage: TokenUsage | null = null;
+  const turnSpan = startAgentTurnSpan();
+  let toolCallCount = 0;
 
-  for (let i = 0; i < MAX_ITERATIONS; i++) {
-    const response = onDelta
-      ? await sendChatStream(loopMessages, EMAIL_TOOLS, settings, onDelta)
-      : await sendChat(loopMessages, EMAIL_TOOLS, settings);
-    usage = addUsage(usage, response.usage);
+  try {
+    for (let i = 0; i < MAX_ITERATIONS; i++) {
+      const response = onDelta
+        ? await sendChatStream(loopMessages, EMAIL_TOOLS, settings, onDelta, turnSpan)
+        : await sendChat(loopMessages, EMAIL_TOOLS, settings, turnSpan);
+      usage = addUsage(usage, response.usage);
 
-    if (!response.tool_calls || response.tool_calls.length === 0) {
-      return {
-        text: response.content ?? "No response received.",
-        sources: citations.sources,
-        usage,
-        listedEmails: citations.listedEmails,
-      };
-    }
-
-    loopMessages.push({
-      role: "assistant",
-      content: response.content ?? "",
-      tool_calls: response.tool_calls,
-    });
-
-    // Batch confirmation: every DESTRUCTIVE deletion the model requested in THIS
-    // turn is confirmed with a single dialog listing all targets, instead of one
-    // dialog per object. Decline → all those deletions are cancelled; the rest of
-    // the turn's (non-destructive) tool calls still run.
-    const declinedToolCallIds = await confirmPendingDeletions(response.tool_calls, adapter);
-
-    for (const toolCall of response.tool_calls) {
-      const toolName = toolCall.function.name;
-      onToolStatus(TOOL_STATUS_LABELS[toolName] ?? `Running ${toolName}…`);
-
-      const args = JSON.parse(toolCall.function.arguments) as Record<string, unknown>;
-      const result = declinedToolCallIds.has(toolCall.id)
-        ? toolName === "delete_folder"
-          ? "Delete folder cancelled: the user did not confirm the dialog."
-          : "Delete email cancelled: the user did not confirm the dialog."
-        : await executeTool(toolName, args, adapter, settings, policy);
-
-      citations.observeToolResult(toolName, result);
-      if (toolName === "get_email_body") {
-        citations.recordRead(args.item_id as string | undefined);
+      if (!response.tool_calls || response.tool_calls.length === 0) {
+        endAgentTurnSpan(turnSpan, { toolCallCount, success: true });
+        return {
+          text: response.content ?? "No response received.",
+          sources: citations.sources,
+          usage,
+          listedEmails: citations.listedEmails,
+        };
       }
 
       loopMessages.push({
-        role: "tool",
-        content: result,
-        tool_call_id: toolCall.id,
-        name: toolName,
+        role: "assistant",
+        content: response.content ?? "",
+        tool_calls: response.tool_calls,
       });
+
+      // Batch confirmation: every DESTRUCTIVE deletion the model requested in THIS
+      // turn is confirmed with a single dialog listing all targets, instead of one
+      // dialog per object. Decline → all those deletions are cancelled; the rest of
+      // the turn's (non-destructive) tool calls still run.
+      const declinedToolCallIds = await confirmPendingDeletions(response.tool_calls, adapter);
+
+      for (const toolCall of response.tool_calls) {
+        const toolName = toolCall.function.name;
+        onToolStatus(TOOL_STATUS_LABELS[toolName] ?? `Running ${toolName}…`);
+
+        const args = JSON.parse(toolCall.function.arguments) as Record<string, unknown>;
+        const declined = declinedToolCallIds.has(toolCall.id);
+        const toolSpan = startToolCallSpan(turnSpan, toolName);
+        toolCallCount += 1;
+        let result: string;
+        try {
+          result = declined
+            ? toolName === "delete_folder"
+              ? "Delete folder cancelled: the user did not confirm the dialog."
+              : "Delete email cancelled: the user did not confirm the dialog."
+            : await executeTool(toolName, args, adapter, settings, policy);
+          // executeTool() swallows most failures into a "Tool error: ..."
+          // result string rather than throwing (so the model can see and
+          // narrate the failure) — only GraphConsentRequiredError and
+          // BlockedByClassificationError propagate as real exceptions. Check
+          // the string convention here too, or every swallowed tool failure
+          // would be misreported as a successful span.
+          endToolCallSpan(toolSpan, {
+            success: !declined && !result.startsWith("Tool error:"),
+            errorClass: result.startsWith("Tool error:") ? "ToolError" : undefined,
+          });
+        } catch (e) {
+          endToolCallSpan(toolSpan, {
+            success: false,
+            errorClass: e instanceof Error ? e.name : "UnknownError",
+          });
+          throw e;
+        }
+
+        citations.observeToolResult(toolName, result);
+        if (toolName === "get_email_body") {
+          citations.recordRead(args.item_id as string | undefined);
+        }
+
+        loopMessages.push({
+          role: "tool",
+          content: result,
+          tool_call_id: toolCall.id,
+          name: toolName,
+        });
+      }
     }
+
+    // The loop spent its whole tool-calling budget without the model ever
+    // producing a tool-free answer. Instead of a canned failure, make one last
+    // call with tools disabled (empty tool list → no `tools`/`tool_choice` sent),
+    // so the model must answer in natural language from everything it gathered
+    // across the previous turns. Only if that still yields no content do we fall
+    // back to the guidance message.
+    const finalResponse = onDelta
+      ? await sendChatStream(loopMessages, [], settings, onDelta, turnSpan)
+      : await sendChat(loopMessages, [], settings, turnSpan);
+    usage = addUsage(usage, finalResponse.usage);
+
+    endAgentTurnSpan(turnSpan, { toolCallCount, success: true });
+    return {
+      text:
+        finalResponse.content ??
+        "I wasn't able to complete that request within the allowed steps. Please try a more specific prompt.",
+      sources: citations.sources,
+      usage,
+      listedEmails: citations.listedEmails,
+    };
+  } catch (e) {
+    endAgentTurnSpan(turnSpan, {
+      toolCallCount,
+      success: false,
+      errorClass: e instanceof Error ? e.name : "UnknownError",
+    });
+    throw e;
   }
-
-  // The loop spent its whole tool-calling budget without the model ever
-  // producing a tool-free answer. Instead of a canned failure, make one last
-  // call with tools disabled (empty tool list → no `tools`/`tool_choice` sent),
-  // so the model must answer in natural language from everything it gathered
-  // across the previous turns. Only if that still yields no content do we fall
-  // back to the guidance message.
-  const finalResponse = onDelta
-    ? await sendChatStream(loopMessages, [], settings, onDelta)
-    : await sendChat(loopMessages, [], settings);
-  usage = addUsage(usage, finalResponse.usage);
-
-  return {
-    text:
-      finalResponse.content ??
-      "I wasn't able to complete that request within the allowed steps. Please try a more specific prompt.",
-    sources: citations.sources,
-    usage,
-    listedEmails: citations.listedEmails,
-  };
 }

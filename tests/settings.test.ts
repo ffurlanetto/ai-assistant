@@ -84,6 +84,36 @@ describe('loadSettings', () => {
     expect(loadSettings().redactionEnabled).toBe(false);
   });
 
+  it('LoadSettings_NoStoredValue_DefaultsTelemetryEnabledFalse', () => {
+    vi.mocked(Office.context.roamingSettings.get).mockReturnValue(undefined);
+    expect(loadSettings().telemetryEnabled).toBe(false);
+  });
+
+  it('LoadSettings_NoStoredValue_DefaultsTelemetryEndpointEmpty', () => {
+    vi.mocked(Office.context.roamingSettings.get).mockReturnValue(undefined);
+    expect(loadSettings().telemetryEndpoint).toBe('');
+  });
+
+  it('LoadSettings_NoStoredValue_DefaultsTelemetryTokenEmpty', () => {
+    vi.mocked(Office.context.roamingSettings.get).mockReturnValue(undefined);
+    expect(loadSettings().telemetryToken).toBe('');
+  });
+
+  it('LoadSettings_WithStoredTelemetryFields_ReturnsStoredValues', () => {
+    vi.mocked(Office.context.roamingSettings.get).mockImplementation((key: string) => {
+      const store: Record<string, unknown> = {
+        telemetryEnabled: true,
+        telemetryEndpoint: 'https://langfuse.internal/api/public/otel/v1/traces',
+        telemetryToken: 'Basic abc123',
+      };
+      return store[key];
+    });
+    const settings = loadSettings();
+    expect(settings.telemetryEnabled).toBe(true);
+    expect(settings.telemetryEndpoint).toBe('https://langfuse.internal/api/public/otel/v1/traces');
+    expect(settings.telemetryToken).toBe('Basic abc123');
+  });
+
   it('LoadSettings_WithStoredValues_ReturnsStoredValues', () => {
     vi.mocked(Office.context.roamingSettings.get).mockImplementation((key: string) => {
       const store: Record<string, string> = {
@@ -178,6 +208,28 @@ describe('saveSettings', () => {
       redactionEnabled: false,
     });
     expect(Office.context.roamingSettings.set).toHaveBeenCalledWith('redactionEnabled', false);
+  });
+
+  it('SaveSettings_PersistsTelemetryFields', async () => {
+    await saveSettings({
+      baseUrl: 'https://a/v1',
+      apiKey: 'k',
+      model: 'm',
+      graphClientId: '',
+      autoAnalyze: false,
+      purviewFilterEnabled: true,
+      themePreference: 'system',
+      redactionEnabled: true,
+      telemetryEnabled: true,
+      telemetryEndpoint: 'https://langfuse.internal/api/public/otel/v1/traces',
+      telemetryToken: 'Basic abc123',
+    });
+    expect(Office.context.roamingSettings.set).toHaveBeenCalledWith('telemetryEnabled', true);
+    expect(Office.context.roamingSettings.set).toHaveBeenCalledWith(
+      'telemetryEndpoint',
+      'https://langfuse.internal/api/public/otel/v1/traces'
+    );
+    expect(Office.context.roamingSettings.set).toHaveBeenCalledWith('telemetryToken', 'Basic abc123');
   });
 
   it('SaveSettings_WhenSaveAsyncFails_ThrowsError', async () => {

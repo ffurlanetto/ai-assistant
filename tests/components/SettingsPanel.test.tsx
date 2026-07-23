@@ -114,6 +114,76 @@ describe('SettingsPanel', () => {
     expect(saveSettings).toHaveBeenCalledWith(expect.objectContaining({ redactionEnabled: false }));
   });
 
+  it('SettingsPanel_ToggleTelemetryEnabled_UpdatesAndSaves', async () => {
+    vi.mocked(loadSettings).mockReturnValue({
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: '',
+      model: 'gpt-4o-mini',
+      graphClientId: '',
+      autoAnalyze: false,
+      purviewFilterEnabled: true,
+      themePreference: 'system',
+      redactionEnabled: true,
+      telemetryEnabled: false,
+      telemetryEndpoint: '',
+      telemetryToken: '',
+    });
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('tab', { name: /advanced/i }));
+    fireEvent.click(screen.getByRole('switch', { name: /send operational telemetry/i }));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(saveSettings).toHaveBeenCalled());
+    expect(saveSettings).toHaveBeenCalledWith(expect.objectContaining({ telemetryEnabled: true }));
+  });
+
+  it('SettingsPanel_EditTelemetryEndpointAndToken_UpdatesAndSaves', async () => {
+    vi.mocked(loadSettings).mockReturnValue({
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: '',
+      model: 'gpt-4o-mini',
+      graphClientId: '',
+      autoAnalyze: false,
+      purviewFilterEnabled: true,
+      themePreference: 'system',
+      redactionEnabled: true,
+      telemetryEnabled: false,
+      telemetryEndpoint: '',
+      telemetryToken: '',
+    });
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('tab', { name: /advanced/i }));
+    fireEvent.change(screen.getByLabelText(/telemetry endpoint/i), {
+      target: { value: 'https://langfuse.internal/api/public/otel/v1/traces' },
+    });
+    fireEvent.change(screen.getByLabelText(/telemetry token/i), {
+      target: { value: 'Basic abc123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(saveSettings).toHaveBeenCalled());
+    expect(saveSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        telemetryEndpoint: 'https://langfuse.internal/api/public/otel/v1/traces',
+        telemetryToken: 'Basic abc123',
+      })
+    );
+  });
+
+  it('SettingsPanel_TelemetryTokenFieldLockedByPolicy_InputIsDisabled', async () => {
+    vi.mocked(loadPolicy).mockResolvedValue({ locked: ['telemetryToken'] });
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('tab', { name: /advanced/i }));
+    await waitFor(() => expect(screen.getByLabelText(/telemetry token/i)).toBeDisabled());
+  });
+
+  it('SettingsPanel_TelemetryEnabledFieldHiddenByPolicy_SwitchNotRendered', async () => {
+    vi.mocked(loadPolicy).mockResolvedValue({ hidden: ['telemetryEnabled'] });
+    render(<SettingsPanel onSave={onSave} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('tab', { name: /advanced/i }));
+    await waitFor(() =>
+      expect(screen.queryByRole('switch', { name: /send operational telemetry/i })).toBeNull()
+    );
+  });
+
   it('SettingsPanel_PurviewFilterFieldLockedByPolicy_SwitchIsDisabled', async () => {
     vi.mocked(loadPolicy).mockResolvedValue({ purviewFilterEnabled: true, locked: ['purviewFilterEnabled'] });
     render(<SettingsPanel onSave={onSave} onClose={onClose} />);
