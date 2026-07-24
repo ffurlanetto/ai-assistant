@@ -5,6 +5,8 @@ on:
     branches: [main]
   push:
     branches: [main]
+  # Allow manual trigger from the GitHub UI on any branch (for testing).
+  workflow_dispatch:
 
 # ── GITHUB ACTIONS SECURITY ──────────────────────────────────────────────────
 # CORE RULE: never interpolate ${{ github.event.* }} directly inside a `run:`
