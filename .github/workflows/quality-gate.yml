@@ -63,6 +63,15 @@ jobs:
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The account's GitHub Actions artifact storage quota is exhausted
+          # ("Failed to CreateArtifact: Artifact storage quota has been hit"),
+          # which otherwise crashes this step even when the scan itself finds
+          # no leaks — gitleaks-action always tries to upload its SARIF report
+          # as an artifact unless told not to. This repo has no GitHub
+          # Advanced Security/code-scanning consumer for that SARIF anyway, so
+          # skip the upload: the pass/fail exit code and step logs are what
+          # this gate actually relies on.
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: false
 
       - name: Dependency audit (critical only)
         # --audit-level=critical: the repo currently carries 1 high + 11
