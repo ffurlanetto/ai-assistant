@@ -35,6 +35,13 @@ OpenAI-compatible API.
 
 ---
 
+## User guide
+
+End-user documentation — setup, a feature-by-feature walkthrough (with screenshots), a full settings
+reference, and a privacy/security overview — lives in [`docs/user-guide/`](docs/user-guide/README.md).
+
+---
+
 ## Prerequisites
 
 - Node.js `22.11.0` (pinned in `.tool-versions`; `asdf install` if you use asdf)
