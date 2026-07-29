@@ -36,7 +36,7 @@
         ]
       }
     },
-    "validDomains": ["localhost", "graph.microsoft.com", "login.microsoftonline.com"],
+    "validDomains": ["localhost", "graph.microsoft.com", "login.microsoftonline.com", "ai-assistant.ffurlanetto.dev"],
     "extensions": [
       {
         "requirements": {
@@ -55,7 +55,7 @@
             "id": "TaskPaneRuntime",
             "type": "general",
             "code": {
-              "page": "https://localhost:3000/taskpane.html"
+              "page": "https://ai-assistant.ffurlanetto.dev/taskpane.html"
             },
             "lifetime": "short",
             "actions": [
@@ -79,8 +79,8 @@
             "id": "CommandsRuntime",
             "type": "general",
             "code": {
-              "page": "https://localhost:3000/commands.html",
-              "script": "https://localhost:3000/commands.js"
+              "page": "https://ai-assistant.ffurlanetto.dev/commands.html",
+              "script": "https://ai-assistant.ffurlanetto.dev/commands.js"
             },
             "lifetime": "short",
             "actions": [
@@ -104,9 +104,9 @@
                     "id": "msgReadGroup",
                     "label": "AI Assistant",
                     "icons": [
-                      { "size": 16, "url": "https://localhost:3000/assets/icon-16.png" },
-                      { "size": 32, "url": "https://localhost:3000/assets/icon-32.png" },
-                      { "size": 80, "url": "https://localhost:3000/assets/icon-80.png" }
+                      { "size": 16, "url": "https://ai-assistant.ffurlanetto.dev/assets/icon-16.png" },
+                      { "size": 32, "url": "https://ai-assistant.ffurlanetto.dev/assets/icon-32.png" },
+                      { "size": 80, "url": "https://ai-assistant.ffurlanetto.dev/assets/icon-80.png" }
                     ],
                     "controls": [
                       {
@@ -114,9 +114,9 @@
                         "type": "button",
                         "label": "Open AI Assistant",
                         "icons": [
-                          { "size": 16, "url": "https://localhost:3000/assets/icon-16.png" },
-                          { "size": 32, "url": "https://localhost:3000/assets/icon-32.png" },
-                          { "size": 80, "url": "https://localhost:3000/assets/icon-80.png" }
+                          { "size": 16, "url": "https://ai-assistant.ffurlanetto.dev/assets/icon-16.png" },
+                          { "size": 32, "url": "https://ai-assistant.ffurlanetto.dev/assets/icon-32.png" },
+                          { "size": 80, "url": "https://ai-assistant.ffurlanetto.dev/assets/icon-80.png" }
                         ],
                         "supertip": {
                           "title": "Open AI Assistant",
@@ -142,9 +142,9 @@
                     "id": "msgComposeGroup",
                     "label": "AI Assistant",
                     "icons": [
-                      { "size": 16, "url": "https://localhost:3000/assets/icon-16.png" },
-                      { "size": 32, "url": "https://localhost:3000/assets/icon-32.png" },
-                      { "size": 80, "url": "https://localhost:3000/assets/icon-80.png" }
+                      { "size": 16, "url": "https://ai-assistant.ffurlanetto.dev/assets/icon-16.png" },
+                      { "size": 32, "url": "https://ai-assistant.ffurlanetto.dev/assets/icon-32.png" },
+                      { "size": 80, "url": "https://ai-assistant.ffurlanetto.dev/assets/icon-80.png" }
                     ],
                     "controls": [
                       {
@@ -152,9 +152,9 @@
                         "type": "button",
                         "label": "Open AI Assistant",
                         "icons": [
-                          { "size": 16, "url": "https://localhost:3000/assets/icon-16.png" },
-                          { "size": 32, "url": "https://localhost:3000/assets/icon-32.png" },
-                          { "size": 80, "url": "https://localhost:3000/assets/icon-80.png" }
+                          { "size": 16, "url": "https://ai-assistant.ffurlanetto.dev/assets/icon-16.png" },
+                          { "size": 32, "url": "https://ai-assistant.ffurlanetto.dev/assets/icon-32.png" },
+                          { "size": 80, "url": "https://ai-assistant.ffurlanetto.dev/assets/icon-80.png" }
                         ],
                         "supertip": {
                           "title": "Open AI Assistant",
