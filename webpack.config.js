@@ -49,7 +49,20 @@ module.exports = async (env, options) => {
         {
           test: /\.html$/,
           exclude: /node_modules/,
-          use: "html-loader",
+          use: {
+            loader: "html-loader",
+            options: {
+              sources: {
+                // Root-relative URLs point at files copied verbatim into dist/
+                // by CopyWebpackPlugin (public/*.js — the CSP-mandated external
+                // scripts). html-loader would otherwise try to resolve them
+                // relative to the template's directory and fail the build, and
+                // bundling them is exactly what must not happen: they have to
+                // stay plain ES5 with no webpack runtime wrapper.
+                urlFilter: (_attribute, value) => !value.startsWith("/"),
+              },
+            },
+          },
         },
         {
           test: /\.(png|jpg|jpeg|ttf|woff|woff2|gif|ico)$/,
@@ -89,6 +102,20 @@ module.exports = async (env, options) => {
             // config.json on their hosting to enable the org policy (gap-5).
             from: "public/config.json.example",
             to: "config.json.example",
+          },
+          {
+            // Unsupported-webview fallback referenced by taskpane.html. Copied
+            // verbatim, never bundled — see the header comment in the file for
+            // why (ES5 output + no inline script under the deployed CSP).
+            from: "public/legacy-webview-check.js",
+            to: "legacy-webview-check.js",
+          },
+          {
+            // Behaviour for triage-confirm-dialog.html — external for the same
+            // CSP reason, and copied because the dialog is a standalone page
+            // outside the bundle graph.
+            from: "public/triage-confirm-dialog.js",
+            to: "triage-confirm-dialog.js",
           },
         ],
       }),

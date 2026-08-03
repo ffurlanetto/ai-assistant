@@ -35,7 +35,7 @@ import {
 } from '../mailbox-adapter';
 import type { ReconnectIntent } from '../mailbox-adapter';
 import { StyleProfileEditor } from './StyleProfileEditor';
-import { listModels } from '../ai-client';
+import { listModels, isLoopbackFromHostedOrigin } from '../ai-client';
 import {
   OrgPolicy,
   PolicyField,
@@ -244,7 +244,20 @@ export function SettingsPanel({ onSave, onClose }: SettingsPanelProps) {
       {tab === 'ai' && (
         <div style={{ marginTop: '12px' }}>
           {!isHidden('baseUrl') && (
-            <Field label="Base URL">
+            <Field
+              label="Base URL"
+              // The default endpoint is a local Ollama, which only works when
+              // the add-in is itself served from localhost — from a hosted
+              // origin the browser blocks the call (CORS + Chromium's
+              // private-network gate) and the only symptom is a failed request.
+              // Say so at the point of configuration rather than at first use.
+              validationState={isLoopbackFromHostedOrigin(settings.baseUrl) ? 'warning' : 'none'}
+              validationMessage={
+                isLoopbackFromHostedOrigin(settings.baseUrl)
+                  ? 'This add-in is hosted, so it cannot reach a model server on your machine. Use an HTTPS-reachable endpoint.'
+                  : undefined
+              }
+            >
               <Input
                 value={settings.baseUrl}
                 disabled={isLocked('baseUrl')}

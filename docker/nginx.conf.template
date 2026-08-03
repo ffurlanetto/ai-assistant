@@ -72,6 +72,22 @@ server {
         return 200 "ok\n";
     }
 
+    # The org policy file is optional (policy.ts). Without this fallback an
+    # ordinary deployment — which ships config.json.example but no config.json —
+    # logs a 404 in the task pane console on every load, which reads as a real
+    # failure during support triage. Serving an empty policy is semantically
+    # identical to the 404 (loadPolicy() degrades to `{}` either way) and stays
+    # out of the way of an admin who does drop a config.json in: try_files
+    # prefers the real file whenever it exists.
+    location = /config.json {
+        try_files $uri @empty_policy;
+    }
+
+    location @empty_policy {
+        default_type application/json;
+        return 200 "{}";
+    }
+
     location / {
         try_files $uri $uri/ =404;
     }

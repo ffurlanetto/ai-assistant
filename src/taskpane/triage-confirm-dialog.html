@@ -20,18 +20,8 @@
       <button id="cancel" type="button">Cancel</button>
       <button id="confirm" type="button">Apply</button>
     </div>
-    <script type="text/javascript">
-      Office.onReady(function () {
-        var params = new URLSearchParams(window.location.search);
-        document.getElementById("message").textContent =
-          params.get("message") || "Apply this triage action?";
-        document.getElementById("confirm").addEventListener("click", function () {
-          Office.context.ui.messageParent(JSON.stringify({ confirmed: true }));
-        });
-        document.getElementById("cancel").addEventListener("click", function () {
-          Office.context.ui.messageParent(JSON.stringify({ confirmed: false }));
-        });
-      });
-    </script>
+    <!-- External by necessity: the deployed CSP sets `script-src 'self'`, which
+         blocks inline scripts. Keep the behaviour in the .js file. -->
+    <script type="text/javascript" src="/triage-confirm-dialog.js"></script>
   </body>
 </html>

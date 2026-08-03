@@ -1,11 +1,17 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('../src/taskpane/telemetry', () => ({
   startLlmCallSpan: vi.fn(() => 'FAKE_LLM_SPAN'),
   endLlmCallSpan: vi.fn(),
 }));
 
-import { sendChat, sendChatStream, listModels, AiError } from '../src/taskpane/ai-client';
+import {
+  sendChat,
+  sendChatStream,
+  listModels,
+  AiError,
+  isLoopbackFromHostedOrigin,
+} from '../src/taskpane/ai-client';
 import { startLlmCallSpan, endLlmCallSpan } from '../src/taskpane/telemetry';
 
 const SETTINGS = {
@@ -143,8 +149,14 @@ describe('sendChat', () => {
   });
 
   it('SendChat_WhenNetworkFails_ThrowsNetworkError', async () => {
-    global.fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
-    await expect(sendChat(MESSAGES as any, [], SETTINGS)).rejects.toThrow('Failed to fetch');
+    const cause = new TypeError('Failed to fetch');
+    global.fetch = vi.fn().mockRejectedValue(cause);
+    const error = await sendChat(MESSAGES as any, [], SETTINGS).catch((e) => e);
+    // The browser's bare "Failed to fetch" is wrapped, not propagated — see the
+    // `provider unreachable` suite below for the message contract.
+    expect(error).toBeInstanceOf(AiError);
+    expect(error.errorCode).toBe('NETWORK_UNREACHABLE');
+    expect(error.cause).toBe(cause);
   });
 
   it('SendChat_WithUsageBlock_ReturnsParsedUsage', async () => {
@@ -178,6 +190,55 @@ describe('sendChat', () => {
     });
     const result = await sendChat(MESSAGES as any, [], SETTINGS);
     expect(result.usage).toBeUndefined();
+  });
+});
+
+describe('provider unreachable', () => {
+  const LOOPBACK_SETTINGS = { ...SETTINGS, baseUrl: 'http://localhost:11434/v1', apiKey: '' };
+  const originalLocation = globalThis.location;
+
+  beforeEach(() => vi.clearAllMocks());
+  afterEach(() => vi.stubGlobal('location', originalLocation));
+
+  /** jsdom serves tests from localhost; a deployed add-in does not. */
+  function stubHostedOrigin(): void {
+    vi.stubGlobal('location', { hostname: 'ai-assistant.example.dev' });
+  }
+
+  it('SendChat_NetworkFailure_NamesTheEndpointThatCouldNotBeReached', async () => {
+    global.fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+    const error = await sendChat(MESSAGES as any, [], SETTINGS).catch((e) => e);
+    expect(error.message).toContain(SETTINGS.baseUrl);
+  });
+
+  it('SendChat_LoopbackUrlFromHostedOrigin_ExplainsTheBrowserBlocksLocalServers', async () => {
+    stubHostedOrigin();
+    global.fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+    const error = await sendChat(MESSAGES as any, [], LOOPBACK_SETTINGS).catch((e) => e);
+    expect(error).toBeInstanceOf(AiError);
+    expect(error.errorCode).toBe('NETWORK_UNREACHABLE');
+    expect(error.message).toContain('local model server');
+    expect(error.message).toContain('http://localhost:11434/v1');
+  });
+
+  it('SendChat_LoopbackUrlFromLoopbackOrigin_UsesTheGenericUnreachableMessage', async () => {
+    vi.stubGlobal('location', { hostname: 'localhost' });
+    global.fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+    const error = await sendChat(MESSAGES as any, [], LOOPBACK_SETTINGS).catch((e) => e);
+    expect(error.message).not.toContain('local model server');
+  });
+
+  it('SendChatStream_NetworkFailure_ThrowsAiErrorWithNetworkUnreachableCode', async () => {
+    global.fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+    const error = await sendChatStream(MESSAGES as any, [], SETTINGS, () => {}).catch((e) => e);
+    expect(error).toBeInstanceOf(AiError);
+    expect(error.errorCode).toBe('NETWORK_UNREACHABLE');
+  });
+
+  it('IsLoopbackFromHostedOrigin_HostedOriginWithHttpsEndpoint_ReturnsFalse', () => {
+    stubHostedOrigin();
+    expect(isLoopbackFromHostedOrigin('https://api.openai.com/v1')).toBe(false);
+    expect(isLoopbackFromHostedOrigin('http://127.0.0.1:1234/v1')).toBe(true);
   });
 });
 
@@ -392,7 +453,9 @@ describe('listModels', () => {
 
   it('ListModels_WhenNetworkFails_ThrowsError', async () => {
     global.fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
-    await expect(listModels(SETTINGS)).rejects.toThrow('Failed to fetch');
+    // Wrapped like the chat calls — the Settings "load models" button must not
+    // surface a bare "Failed to fetch".
+    await expect(listModels(SETTINGS)).rejects.toThrow(AiError);
   });
 });
 
