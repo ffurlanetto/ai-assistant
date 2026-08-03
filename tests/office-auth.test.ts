@@ -119,6 +119,24 @@ describe("office-auth token acquisition", () => {
     expect(createNestablePublicClientApplication).toHaveBeenCalledTimes(1);
   });
 
+  // The msal-browser module is loaded through a dynamic import() so its ~232 KiB
+  // stay out of the initial taskpane chunk (CLAUDE.md A10). That async boundary
+  // sits between the memoization check and the instance construction, so the
+  // cache key has to survive it — a stale instance would silently hand a token
+  // for the wrong tenant/app registration to the next caller.
+  it("GetGraphTokenSilent_WhenClientIdChanges_RebuildsMsalInstance", async () => {
+    mockPca({ silent: { accessToken: "token-a" } });
+    await getGraphTokenSilent("client-a");
+    expect(createNestablePublicClientApplication).toHaveBeenCalledTimes(1);
+
+    await getGraphTokenSilent("client-b");
+
+    expect(createNestablePublicClientApplication).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(createNestablePublicClientApplication).mock.calls[1][0]).toMatchObject({
+      auth: { clientId: "client-b" },
+    });
+  });
+
   it("IsNaaSupported_DelegatesToIsSetSupported", () => {
     vi.mocked(Office.context.requirements.isSetSupported).mockReturnValue(true);
     expect(isNaaSupported()).toBe(true);

@@ -77,6 +77,24 @@ An initial design considered routing browser-pushed telemetry through a new rela
 - [ ] `public/config.json.example` — document the new optional fields
 - [ ] Unit tests (`telemetry.test.ts` + extensions to `settings.test.ts`, `policy.test.ts`, `agent-loop.test.ts`, `ai-client.test.ts`, `SettingsPanel.test.tsx`), ≥80% coverage on the new boundary module
 
+## Implementation note (2026-08-03)
+
+`telemetry.ts` was later split into a facade + implementation pair, without changing this
+decision or the privacy contract above:
+
+- `telemetry.ts` — the public API described here (typed span helpers, no-op when disabled).
+  Holds **no `@opentelemetry/*` runtime import**; the `Span` type is `import type` only.
+- `telemetry-otel.ts` — the SDK setup, loaded via dynamic `import()` from `initTelemetry()`, and
+  only when telemetry is actually enabled.
+
+Reason: opt-in-and-off-by-default telemetry must not cost anything in the default case, and the
+SDK is ~52 KiB of the task pane bundle. The original single-module form was statically imported by
+`ai-client.ts` and `agent-loop.ts`, so the SDK shipped in the initial chunk for every user whether
+or not they had enabled telemetry. The facade makes "off" mean "not downloaded".
+
+Consequence: `initTelemetry()` is now `async`. Spans requested before it resolves are `null` and
+are dropped — acceptable for opt-in telemetry, and preferable to blocking first render.
+
 ## References
 
 - Related ADR: [ADR-005](ADR-005-ai-egress-sensitivity-classification.md) (established the `config.json`/`OrgPolicy` imposed-field pattern this decision reuses)
