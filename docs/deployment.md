@@ -114,6 +114,35 @@ https://your-domain.com/taskpane.html
 - `GRAPH_CLIENT_ID` (in the code) **does not change** — it's the same app.
 - Required delegated permissions: **`Mail.Read`**, **`User.Read`**.
 
+#### Per-host broker redirects (hosts outside `brk-multihub`)
+
+`brk-multihub://` covers the hosts Microsoft has put in the shared trusted-broker group (Word,
+Excel, PowerPoint, Outlook, Teams). A host **outside** that group brokers NAA under its own
+scheme, `brk-<host-app-id>://`, and Entra rejects the token request until that exact URI is
+registered too:
+
+```
+AADSTS700046: Invalid Reply Address. Reply Address must have scheme
+brk-<host-app-id>:// and be of Single Page Application type.
+```
+
+The fix is to add the scheme the error names, as an **SPA** redirect, alongside — never instead
+of — the `brk-multihub` one, with the same origin-only rule:
+
+```
+brk-5d661950-3475-41cd-a2c3-d671a3162bc1://your-domain.com    ← Outlook mobile (iOS/Android)
+brk-5d661950-3475-41cd-a2c3-d671a3162bc1://localhost:3000     ← same, for `npm run start`
+```
+
+The host app id is **taken verbatim from the error message**, not guessed: the trusted-broker
+groups are dynamic, so a host covered by `brk-multihub` today may surface its own id tomorrow (and
+vice versa). Registering a URI per host you actually support is harmless — extra SPA redirects
+have no effect on hosts that don't use them.
+
+> No code change is needed for this. `office-auth.ts` never sets `redirectUri` on the MSAL config,
+> which is correct: the host supplies its own broker scheme and the registration only has to
+> allow it.
+
 ---
 
 ## Step 4 — Distribution
@@ -257,8 +286,11 @@ AI calls through an enterprise backend (out of scope for this feature).
 | Symptom | Likely cause | Action |
 |---|---|---|
 | **Not connected** badge, "The operation attempt is invalid" | `brk-multihub://<domain>` redirect missing, or host without NAA support | Add the SPA redirect; check `Office.context.requirements.isSetSupported("NestedAppAuth","1.1")` |
+| `AADSTS700046: Invalid Reply Address … must have scheme brk-<guid>://` | The Outlook host brokering the request is outside the `brk-multihub` group and needs its own per-host redirect | Add `brk-<guid>://<origin>` (guid copied from the error) as an **SPA** redirect, keeping the `brk-multihub` one — see step 3b |
 | Consent popup then failure | Tenant without user consent | Provide the admin-consent URL (step 4) |
 | **Limited access** badge | `GRAPH_CLIENT_ID` empty in the build | Set `src/taskpane/config.ts` then rebuild |
+| `Connecting to 'http://localhost:…' violates … "connect-src 'self' https:"` | Container built before the loopback CSP exception — the AI base URL points at a local model server over plaintext HTTP | Rebuild **and redeploy the image**: the CSP is a response header baked into `docker/nginx.conf.template`, so republishing `dist/` alone does not update it |
+| Same CSP error, but the base URL is `http://[::1]:…` | `[::1]` is a valid base URL for the app but is not in the CSP — `host-source` doesn't reliably parse IPv6 literals | Use `http://localhost:…` or `http://127.0.0.1:…` instead |
 | Blank task pane | HTTPS certificate / CSP / wrong manifest URL | Check the HTTPS hosting and the manifest URLs |
 | Manifest validation fails on `builtInGroupId` | Ran `office-addin-manifest validate` directly — it validates its own round-tripped object, not the file | Run `npm run validate` instead (see Step 5) |
 

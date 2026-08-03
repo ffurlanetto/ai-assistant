@@ -34,12 +34,31 @@ server {
     #
     # connect-src allows any HTTPS origin because the AI endpoint
     # (Settings > Base URL) is user-configurable to any OpenAI-compatible API
-    # (OpenAI, Azure OpenAI, self-hosted Ollama, etc.) — CLAUDE.md B7.
+    # (OpenAI, Azure OpenAI, Anthropic, Google, self-hosted, etc.) — CLAUDE.md
+    # B7 — and the OTLP telemetry endpoint is likewise BYO (ADR-006).
+    #
+    # It additionally allows plaintext HTTP on loopback, which is *not* a
+    # general HTTP allowance: it mirrors isValidBaseUrl (settings.ts), which
+    # accepts http:// only for loopback hosts, and is required by the shipped
+    # default endpoint (DEFAULT_BASE_URL = http://localhost:11434/v1, a local
+    # Ollama). Without it the out-of-the-box configuration is blocked here
+    # while passing the app's own validation. Browsers treat loopback as a
+    # secure context, so this is not mixed content. The port is wildcarded
+    # because other local model servers use other ports (LM Studio 1234,
+    # llama.cpp 8080, vLLM 8000).
+    #
+    # The marginal risk is ~zero: `https:` above is already a blanket permit,
+    # so script execution already has an unrestricted egress channel; loopback
+    # only reaches a server on the user's own machine.
+    #
+    # `[::1]` is accepted by isValidBaseUrl but deliberately omitted here —
+    # CSP's host-source grammar does not reliably parse IPv6 literals, so the
+    # expression risks being silently dropped. Use `localhost` instead.
     #
     # style-src allows 'unsafe-inline' because Fluent UI v9 (Griffel) injects
     # styles at runtime via <style> tags; there is no practical nonce/hash
     # for CSS-in-JS in a static build. script-src has no such exception.
-    add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://appsforoffice.microsoft.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https:; frame-ancestors https://outlook.office.com https://outlook.office365.com https://outlook.live.com; base-uri 'none'; form-action 'none'" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://appsforoffice.microsoft.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; frame-ancestors https://outlook.office.com https://outlook.office365.com https://outlook.live.com; base-uri 'none'; form-action 'none'" always;
 
     # No dependencies to probe for a static file server — both checks are
     # equivalent "the process is up and serving" signals (A8).

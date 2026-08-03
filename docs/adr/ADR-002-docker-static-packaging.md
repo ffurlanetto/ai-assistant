@@ -34,9 +34,23 @@ a container image, not a static-host integration.
 4. **CSP tuned for this specific app type**, not a generic lockdown: `frame-ancestors` allowlists
    Outlook's web origins (Office Add-ins are *meant* to be iframed by Outlook — `X-Frame-Options`
    is omitted because it can't express an allowlist); `connect-src` allows any HTTPS origin because
-   the AI base URL is user-configurable to arbitrary OpenAI-compatible endpoints (B7); `style-src`
+   the AI base URL is user-configurable to arbitrary OpenAI-compatible endpoints (B7) and the OTLP
+   telemetry endpoint is likewise BYO (ADR-006), **plus plaintext HTTP on loopback**
+   (`http://localhost:*`, `http://127.0.0.1:*`) — see below; `style-src`
    allows `'unsafe-inline'` because Fluent UI v9 (Griffel) injects runtime `<style>` tags with no
    practical nonce/hash story in a static build. `script-src` has no such exception.
+
+   The loopback exception is not a general HTTP allowance. It mirrors `isValidBaseUrl`
+   (`settings.ts`), which accepts `http://` only for loopback hosts, and it is required by the
+   shipped default endpoint (`DEFAULT_BASE_URL = http://localhost:11434/v1`, a local Ollama):
+   without it, the out-of-the-box configuration passes the app's own validation and is then blocked
+   by the server it is deployed on. Browsers treat loopback as a secure context, so no mixed-content
+   rule applies. The port is wildcarded because other local model servers use other ports
+   (LM Studio 1234, llama.cpp 8080, vLLM 8000). Marginal risk is ~zero: `https:` is already a
+   blanket permit, so script execution already has an unrestricted egress channel — loopback only
+   adds reachability to a server on the user's own machine. `[::1]` is accepted by
+   `isValidBaseUrl` but omitted from the CSP: the `host-source` grammar does not reliably parse
+   IPv6 literals, so the expression risks being silently dropped.
 5. **Static `/health/live` and `/health/ready`** (A8) both return a bare `200` — there is no
    server-side dependency to probe for a container that only serves static files.
 
@@ -46,9 +60,10 @@ a container image, not a static-host integration.
   source, `node_modules`, or build-time secrets in the final artifact.
 - `nginx` (vs. a Node static-file server) is a smaller, well-understood, battle-tested option for
   "serve a directory of static files over HTTP" with no additional runtime dependency.
-- The CSP deviates from a maximally strict default in two places (`connect-src: https:`,
-  `style-src: 'unsafe-inline'`) — both are inherent to this product's design (BYO AI endpoint,
-  CSS-in-JS UI library), not oversights; tightening either would break a core feature.
+- The CSP deviates from a maximally strict default in three places (`connect-src: https:`,
+  `connect-src: http://localhost:*` / `http://127.0.0.1:*`, `style-src: 'unsafe-inline'`) — all
+  three are inherent to this product's design (BYO AI endpoint, local model servers over loopback,
+  CSS-in-JS UI library), not oversights; tightening any of them would break a core feature.
 
 ## Alternatives considered
 
