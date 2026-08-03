@@ -1,4 +1,4 @@
-import { sendChat } from "./ai-client";
+import { AiError, sendChat } from "./ai-client";
 import { stripCodeFence } from "./json-extract";
 import type { EmailContext } from "./office-mail";
 import type { AddinSettings } from "./settings";
@@ -28,6 +28,12 @@ export interface EmailInsight {
 
 export const MAX_ASKS = 5;
 export const MAX_INTENT_CHARS = 200;
+
+/** Shown when the model's reply isn't the JSON object `buildPrompt` asks for.
+ * Names the likely fix (a model that follows format instructions) rather than
+ * just reporting failure — B6 requires a clear error here, not a crash. */
+export const INVALID_JSON_MESSAGE =
+  "The model didn't return the expected format for this analysis. Try again, or pick a model that follows JSON instructions more reliably.";
 
 const URGENCIES: readonly Urgency[] = ["high", "normal", "low"];
 const ACTIONS: readonly SuggestedAction[] = [
@@ -117,14 +123,18 @@ export async function classifyEmail(
     settings
   );
   const raw = response.content ?? "";
+  // Both failures below mean the same thing to the user — the model ignored the
+  // JSON-only instruction in buildPrompt — so they share one code and one
+  // message. The raw reply is deliberately not included: it is model output
+  // derived from email content and must not reach the UI (A3/B3, ADR-005).
   let parsed: unknown;
   try {
     parsed = JSON.parse(stripCodeFence(raw));
   } catch {
-    throw new Error("Could not analyze this email.");
+    throw new AiError(INVALID_JSON_MESSAGE, undefined, "INSIGHT_INVALID_JSON");
   }
   if (!isObject(parsed)) {
-    throw new Error("Could not analyze this email.");
+    throw new AiError(INVALID_JSON_MESSAGE, undefined, "INSIGHT_INVALID_JSON");
   }
   const modelInsight = coerceInsight(parsed);
 

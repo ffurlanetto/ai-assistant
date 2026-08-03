@@ -66,6 +66,40 @@ describe("EmailInsightBanner", () => {
     expect(screen.getByText(/couldn't analyze/i)).not.toBeNull();
   });
 
+  it("EmailInsightBanner_ErrorWithMessage_ShowsItInsteadOfTheGenericText", () => {
+    wrap(
+      <EmailInsightBanner
+        {...props({
+          state: "error",
+          errorMessage: "Can't reach the local model server at http://localhost:11434/v1",
+        })}
+      />
+    );
+    expect(screen.getByText(/can't reach the local model server/i)).not.toBeNull();
+    expect(screen.queryByText(/couldn't analyze/i)).toBeNull();
+  });
+
+  it("EmailInsightBanner_ErrorWithCode_ShowsCodeAlongsideMessage", () => {
+    wrap(
+      <EmailInsightBanner
+        {...props({ state: "error", errorMessage: "Nope", errorCode: "NETWORK_UNREACHABLE" })}
+      />
+    );
+    expect(screen.getByText(/nope/i)).not.toBeNull();
+    expect(screen.getByText(/\(NETWORK_UNREACHABLE\)/)).not.toBeNull();
+  });
+
+  it("EmailInsightBanner_ErrorWithoutMessage_ShowsGenericFallback", () => {
+    wrap(<EmailInsightBanner {...props({ state: "error", errorMessage: null, errorCode: null })} />);
+    expect(screen.getByText(/couldn't analyze/i)).not.toBeNull();
+  });
+
+  it("EmailInsightBanner_ErrorWithCodeButNoMessage_ShowsFallbackAndCode", () => {
+    wrap(<EmailInsightBanner {...props({ state: "error", errorCode: "PROVIDER_HTTP_ERROR" })} />);
+    expect(screen.getByText(/couldn't analyze/i)).not.toBeNull();
+    expect(screen.getByText(/\(PROVIDER_HTTP_ERROR\)/)).not.toBeNull();
+  });
+
   it("EmailInsightBanner_ManualEntry_WhenIdleAndAutoOff_ShowsAnalyzeButton", () => {
     wrap(<EmailInsightBanner {...props()} />);
     expect(screen.getByRole("button", { name: /analyze this email/i })).not.toBeNull();

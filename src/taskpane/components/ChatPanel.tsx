@@ -242,6 +242,8 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
     insight: emailInsight,
     state: insightState,
     blockedMessage: insightBlockedMessage,
+    errorMessage: insightErrorMessage,
+    errorCode: insightErrorCode,
     analyze: analyzeEmail,
     refresh: refreshInsight,
   } = useEmailInsight(
@@ -1331,6 +1333,8 @@ export function ChatPanel({ onSettings, appName = DEFAULT_APP_NAME, policy = {} 
           insight={emailInsight}
           state={insightState}
           blockedMessage={insightBlockedMessage}
+          errorMessage={insightErrorMessage}
+          errorCode={insightErrorCode}
           autoAnalyze={insightSettings.autoAnalyze}
           onAnalyze={handleAnalyze}
           onRefresh={refreshInsight}

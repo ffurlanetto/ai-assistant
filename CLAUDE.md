@@ -180,7 +180,7 @@ Location: `docs/adr/ADR-NNN-short-title.md` — create via `/adr [decision]`
 
 > **Bundle budget (2026-08-03, supersedes the 2026-07-02 and 2026-07-23 exceptions):** this
 > project's bundle budget is **< 1 MB**, set in B6, not the generic < 500 KB above. Production
-> `taskpane.js` is **726 KiB** — within budget. No exception is outstanding.
+> `taskpane.js` is **729 KiB** — within budget. No exception is outstanding.
 >
 > The budget was set to 1 MB rather than 500 KB after measuring what the floor actually is: Fluent
 > UI v9 + React are ~700 KiB on their own, so 500 KB is unreachable without changing design system.
@@ -422,6 +422,23 @@ asdf plugin add nodejs && asdf install
 - [ ] No `innerHTML` with unsanitized input — use `innerText` or `toStaticHTML()`
 - [ ] Sensitive operations confirmed via `Office.context.ui.displayDialogAsync()` (outside the iframe)
 - [ ] CSP header set on your hosted server — no `unsafe-inline` if avoidable
+
+> **Accepted exception (2026-08-03) — `script-src 'unsafe-inline'`:** it is *not* avoidable here.
+> Office.js's bundled MicrosoftAjax injects script elements carrying `.text` rather than `src`
+> (`Sys._ScriptLoader._createScriptElement`). A strict `script-src` blocks them and Office.js
+> initialization dies with `Cannot read properties of undefined (reading
+> 'cannotDeserializeInvalidJson')` from `microsoftajax.js` — a stack with none of our code in it.
+> Rationale and the rejected alternatives (hash-pinning, nonce + `'strict-dynamic'`) are in
+> ADR-002 and in the comment above the `add_header` line in `docker/nginx.conf.template`.
+>
+> The exception is for Office.js only: every script **we** ship stays external, and
+> `tests/csp.test.ts` fails the build if an inline `<script>` appears in any of our HTML
+> templates. It also guards the directive in both directions — tightening `script-src` back, or
+> adding a nonce/hash (which per the CSP spec silently voids `'unsafe-inline'`), fails CI.
+>
+> Consequence to keep in mind when reviewing render code: this origin displays untrusted email
+> content, so `rehype-sanitize` in `MarkdownContent.tsx` is now the load-bearing XSS defense
+> rather than a second layer behind the CSP. Treat any new HTML sink as security-critical.
 - [ ] `Office.context.document.settings` not used for PII — stored server-side only
 
 **Cross-platform**
@@ -496,6 +513,7 @@ ai-assistant/
 │   │   ├── triage-rules.ts          CRUD for user-defined triage rules (roamingSettings)
 │   │   ├── triage.ts                Rule-based email classification + apply (move/categorize)
 │   │   ├── tasks.ts                 Follow-up task list types + helpers
+│   │   ├── error-codes.ts           Registry of user-facing error codes — kept in step with docs/error-codes.md by a test
 │   │   ├── json-extract.ts          stripCodeFence — strips a Markdown fence from a raw LLM response
 │   │   ├── debug.ts                 Opt-in console logger gated by a localStorage flag
 │   │   ├── telemetry.ts             Opt-in OTLP tracing facade (boundary module, ADR-006) — no OTel imports
@@ -530,7 +548,8 @@ ai-assistant/
 
 | Component | Responsibility |
 |-----------|---------------|
-| `ai-client.ts` | POST to OpenAI-compatible `/chat/completions` (streaming + non-streaming) — reads config from settings |
+| `ai-client.ts` | POST to OpenAI-compatible `/chat/completions` (streaming + non-streaming) — reads config from settings. `AiError` carries an `ErrorCode` that is both shown to the user and used as the telemetry `errorClass` |
+| `error-codes.ts` | The `ErrorCode` union + summaries. Every code must have a row in `docs/error-codes.md` and vice versa (`tests/error-codes.test.ts`). Codes are a compatibility surface: they get screenshotted into bug reports and grouped on in telemetry dashboards |
 | `agent-loop.ts` | Multi-turn tool-calling loop: sends chat + tool defs, executes requested tools via the mailbox adapter, repeats until a plain-text reply |
 | `mailbox-adapter.ts` | Mailbox access abstraction — `GraphAdapter` (Microsoft Graph via NAA) or `OfficeJsAdapter` (EWS fallback), selected by `detectAdapter()` |
 | `office-mail.ts` | Office.js calls scoped to the currently open item — read body/attachments, insert reply |
@@ -558,7 +577,7 @@ ai-assistant/
 - **Performance budgets** (A10): production `taskpane.js` **< 1 MB** · task pane initial load
   ≤ 500 ms (B3). The 1 MB figure replaces the generic < 500 KB default in A10: Fluent UI v9 +
   React alone are ~700 KiB and this add-in loads from an HTTPS host, not a cold mobile network.
-  Current: **726 KiB** — see the A10 measurement table before attempting further reduction.
+  Current: **729 KiB** — see the A10 measurement table before attempting further reduction.
 - HTTPS required — Office add-ins refuse to load from HTTP in production
 - Office.js must be served from `https://appsforoffice.microsoft.com/lib/1/hosted/office.js` (CDN) — never bundle it
 - API keys are never logged, never sent to any server other than the configured AI endpoint

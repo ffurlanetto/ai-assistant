@@ -2,6 +2,7 @@ import { isLoopbackBaseUrl, isLoopbackHost, type AddinSettings } from "./setting
 import { debugLog } from "./debug";
 import { redactSensitiveContent } from "./redaction";
 import { startLlmCallSpan, endLlmCallSpan, type TelemetrySpan } from "./telemetry";
+import type { ErrorCode } from "./error-codes";
 
 /** A single tool invocation requested by the model. Shared by `Message` (what we
  * send back) and `ChatResponse` (what a provider returns) — the one boundary
@@ -131,7 +132,10 @@ function applyRedaction(messages: Message[], settings: AddinSettings): Message[]
 }
 
 export class AiError extends Error {
-  readonly errorCode?: string;
+  /** Stable, documented identifier for this failure (error-codes.ts). Shown to
+   * the user next to the message and used as the `errorClass` telemetry
+   * attribute, so it is a compatibility surface — see that module. */
+  readonly errorCode?: ErrorCode;
   /** The underlying error this one wraps, when there is one (A3: never lose
    * the original). Declared here rather than relying on `Error.cause`, which
    * isn't in this project's `es5` lib. */
@@ -139,7 +143,7 @@ export class AiError extends Error {
   constructor(
     message: string,
     public readonly status?: number,
-    errorCode?: string,
+    errorCode?: ErrorCode,
     cause?: unknown
   ) {
     super(message);
@@ -255,7 +259,11 @@ export async function sendChat(
     });
 
     if (!response.ok) {
-      throw new AiError(`AI provider error: ${response.statusText}`, response.status);
+      throw new AiError(
+        `AI provider error: ${response.statusText}`,
+        response.status,
+        "PROVIDER_HTTP_ERROR"
+      );
     }
 
     const data = (await response.json()) as {
@@ -264,7 +272,11 @@ export async function sendChat(
     };
     const message = data.choices?.[0]?.message;
     if (!message) {
-      throw new AiError("AI provider returned an empty response");
+      throw new AiError(
+        "AI provider returned an empty response",
+        undefined,
+        "PROVIDER_EMPTY_RESPONSE"
+      );
     }
 
     const usage = parseUsage(data.usage);
@@ -368,11 +380,19 @@ async function sendChatStreamInner(
   });
 
   if (!response.ok) {
-    throw new AiError(`AI provider error: ${response.statusText}`, response.status);
+    throw new AiError(
+      `AI provider error: ${response.statusText}`,
+      response.status,
+      "PROVIDER_HTTP_ERROR"
+    );
   }
 
   if (!response.body) {
-    throw new AiError("AI provider did not return a streamable response body");
+    throw new AiError(
+      "AI provider did not return a streamable response body",
+      undefined,
+      "PROVIDER_NOT_STREAMABLE"
+    );
   }
 
   const reader = response.body.getReader();
@@ -498,7 +518,11 @@ export async function listModels(settings: AddinSettings): Promise<string[]> {
   const response = await fetchProvider(settings.baseUrl, `${settings.baseUrl}/models`, { headers });
 
   if (!response.ok) {
-    throw new AiError(`AI provider error: ${response.statusText}`, response.status);
+    throw new AiError(
+      `AI provider error: ${response.statusText}`,
+      response.status,
+      "PROVIDER_HTTP_ERROR"
+    );
   }
 
   const data = (await response.json()) as { data?: Array<{ id?: unknown }> };

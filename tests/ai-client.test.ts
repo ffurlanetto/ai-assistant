@@ -148,6 +148,29 @@ describe('sendChat', () => {
     await expect(sendChat(MESSAGES as any, [], SETTINGS)).rejects.toThrow('AI provider returned an empty response');
   });
 
+  // These codes are displayed in the task pane and documented in
+  // docs/error-codes.md, so they are contract rather than incidental.
+  it('SendChat_WhenProviderReturnsHttpError_CarriesProviderHttpErrorCode', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 500, statusText: 'Server Error' });
+    await expect(sendChat(MESSAGES as any, [], SETTINGS)).rejects.toMatchObject({
+      errorCode: 'PROVIDER_HTTP_ERROR',
+      status: 500,
+    });
+  });
+
+  it('SendChat_WhenResponseHasNoChoices_CarriesProviderEmptyResponseCode', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ choices: [] }) });
+    await expect(sendChat(MESSAGES as any, [], SETTINGS)).rejects.toMatchObject({
+      errorCode: 'PROVIDER_EMPTY_RESPONSE',
+    });
+  });
+
+  it('SendChat_WithoutApiKeyOnRemoteEndpoint_CarriesNoApiKeyCode', async () => {
+    await expect(
+      sendChat(MESSAGES as any, [], { ...SETTINGS, apiKey: '' })
+    ).rejects.toMatchObject({ errorCode: 'NO_API_KEY' });
+  });
+
   it('SendChat_WhenNetworkFails_ThrowsNetworkError', async () => {
     const cause = new TypeError('Failed to fetch');
     global.fetch = vi.fn().mockRejectedValue(cause);
@@ -493,7 +516,7 @@ describe('sendChat/sendChatStream telemetry integration (ADR-006)', () => {
     await expect(sendChat(MESSAGES as any, [], SETTINGS)).rejects.toThrow(AiError);
     expect(endLlmCallSpan).toHaveBeenCalledWith('FAKE_LLM_SPAN', {
       success: false,
-      errorClass: 'AiError',
+      errorClass: 'PROVIDER_HTTP_ERROR',
     });
   });
 
@@ -525,7 +548,7 @@ describe('sendChat/sendChatStream telemetry integration (ADR-006)', () => {
     await expect(sendChatStream(MESSAGES as any, [], SETTINGS, vi.fn())).rejects.toThrow(AiError);
     expect(endLlmCallSpan).toHaveBeenCalledWith('FAKE_LLM_SPAN', {
       success: false,
-      errorClass: 'AiError',
+      errorClass: 'PROVIDER_HTTP_ERROR',
     });
   });
 });
