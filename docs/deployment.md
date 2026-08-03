@@ -118,6 +118,39 @@ https://your-domain.com/taskpane.html
 
 ## Step 4 — Distribution
 
+### Which manifest to distribute
+
+The repo ships **two** manifests describing the same add-in. They must be kept in sync — a
+divergence between them is what once made the add-in appear only in message compose.
+
+| Manifest | Format | Distribute it when |
+|---|---|---|
+| `manifest.json` | Unified (Teams schema) | M365 admin center → Integrated apps, AppSource, `npm run start`. **Not supported on Outlook for Mac or mobile.** |
+| `manifest.xml` | Add-in only (XML) | Outlook classic on Windows, **Outlook for Mac**, Exchange admin center, older tenants |
+
+Both declare the same set of surfaces:
+
+| Surface | Ribbon context (`manifest.json`) | ExtensionPoint (`manifest.xml`) |
+|---|---|---|
+| Reading a message | `mailRead` | `MessageReadCommandSurface` |
+| Composing a message / reply | `mailCompose` | `MessageComposeCommandSurface` |
+| Meeting — organizer | `meetingDetailsOrganizer` | `AppointmentOrganizerCommandSurface` |
+| Meeting — attendee | `meetingDetailsAttendee` | `AppointmentAttendeeCommandSurface` |
+| No message selected / Reading Pane off | `supportsNoItemContext` | `<SupportsNoItemContext>` |
+
+> **Client caveat.** `supportsNoItemContext` needs **Mailbox 1.13** and works on Outlook **desktop
+> only**. On Outlook on the web and new Outlook on Windows, ribbon commands don't appear in the
+> read surface at all — the user selects a message and opens the add-in from the message action
+> bar. That is expected Microsoft behavior, not a manifest bug.
+>
+> The requirement gate is set to Mailbox **1.3** (not 1.13) so the ribbon buttons still surface on
+> older clients; the 1.13-only features degrade silently there.
+
+> **Any manifest change must be redistributed** — republishing `dist/` is not enough. Bump
+> `version` in *both* manifests and re-upload / re-sideload.
+
+### Channels
+
 | Channel | When to use | How |
 |---|---|---|
 | **M365 admin center → Integrated apps** (Centralized Deployment) | Your organization / internal use | The admin uploads `manifest.json` and assigns it to users/groups |
@@ -141,8 +174,14 @@ https://login.microsoftonline.com/organizations/v2.0/adminconsent?client_id=4d32
 ## Step 5 — Final validation
 
 ```bash
-npx office-addin-manifest validate manifest.json   # must pass
+npm run validate   # both manifests — must pass
 ```
+
+> Runs `scripts/validate-manifest.mjs` rather than `office-addin-manifest validate` directly. That
+> command validates its own round-tripped object instead of the file, so it reports phantom
+> `builtInGroupId` errors on any manifest; the script calls the same schema check on the parsed
+> file. The XML manifest still goes to Microsoft's validation gateway as usual. See the script
+> header for the full explanation. This step is a **blocking** gate in `quality-gate.yml`.
 
 Test on the target surfaces (CLAUDE.md B6):
 
@@ -221,7 +260,7 @@ AI calls through an enterprise backend (out of scope for this feature).
 | Consent popup then failure | Tenant without user consent | Provide the admin-consent URL (step 4) |
 | **Limited access** badge | `GRAPH_CLIENT_ID` empty in the build | Set `src/taskpane/config.ts` then rebuild |
 | Blank task pane | HTTPS certificate / CSP / wrong manifest URL | Check the HTTPS hosting and the manifest URLs |
-| Manifest validation fails | Invalid `builtInGroupId` property | Fix the ribbon group in `manifest.json` |
+| Manifest validation fails on `builtInGroupId` | Ran `office-addin-manifest validate` directly — it validates its own round-tripped object, not the file | Run `npm run validate` instead (see Step 5) |
 
 For fine-grained auth-side diagnostics: enable logs in the task pane console —
 

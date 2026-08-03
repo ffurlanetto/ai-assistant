@@ -3,10 +3,9 @@
 // getCallbackTokenAsync / EWS callback-token path on Exchange Online.
 // See docs/adr/ADR-001-naa-graph-replaces-ews-callback-tokens.md.
 
-import {
-  createNestablePublicClientApplication,
-  type IPublicClientApplication,
-} from "@azure/msal-browser";
+// Type-only: erased at compile time, so it costs nothing in the bundle. The
+// runtime module is pulled in lazily by getMsalInstance() below.
+import { type IPublicClientApplication } from "@azure/msal-browser";
 import { debugLog } from "./debug";
 
 // Baseline delegated scopes requested by the connect flow (detectAdapter's
@@ -110,7 +109,25 @@ export class GraphConsentRequiredError extends Error {
 let msalInstance: IPublicClientApplication | null = null;
 let cachedClientId: string | null = null;
 
+/**
+ * Builds (and memoizes) the NAA client for `clientId`.
+ *
+ * `@azure/msal-browser` is ~232 KiB of the task pane bundle and is only needed
+ * on the Graph path — a mailbox using the EWS fallback adapter never touches
+ * it. Loading it through a dynamic `import()` keeps it in its own chunk,
+ * fetched on the first token request rather than at task pane load (CLAUDE.md
+ * A10). Callers are already async, so this adds no new await to the API.
+ *
+ * The clientId check is re-evaluated *after* the await: the module load is an
+ * async gap during which a different clientId could have been requested, and
+ * handing back an instance built for another app registration would acquire
+ * tokens against the wrong tenant.
+ */
 async function getMsalInstance(clientId: string): Promise<IPublicClientApplication> {
+  if (msalInstance && cachedClientId === clientId) {
+    return msalInstance;
+  }
+  const { createNestablePublicClientApplication } = await import("@azure/msal-browser");
   if (msalInstance && cachedClientId === clientId) {
     return msalInstance;
   }

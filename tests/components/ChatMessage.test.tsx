@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { FluentProvider } from '@fluentui/react-components';
 import {
   ChatMessage,
@@ -11,6 +11,17 @@ import { bnpLightTheme } from '../../src/taskpane/theme';
 
 function wrap(ui: React.ReactElement) {
   return render(<FluentProvider theme={bnpLightTheme}>{ui}</FluentProvider>);
+}
+
+/**
+ * Renders and waits for the lazily-loaded Markdown chunk to mount. Without
+ * this the assertions would run against the plain-text Suspense fallback —
+ * which would quietly turn the XSS guards below into no-ops.
+ */
+async function wrapMarkdown(ui: React.ReactElement) {
+  const result = wrap(ui);
+  await waitFor(() => expect(screen.queryByTestId('markdown-content')).not.toBeNull());
+  return result;
 }
 
 describe('ChatMessage', () => {
@@ -37,56 +48,69 @@ describe('ChatMessage', () => {
   });
 
   describe('Markdown rendering (assistant answers)', () => {
-    it('ChatMessage_WithGfmTable_RendersHtmlTable', () => {
-      const content = '| A | B |\n| --- | --- |\n| 1 | 2 |\n';
+    it('ChatMessage_WhileMarkdownChunkLoading_RendersEscapedPlainText', () => {
+      // Synchronous assertion, before any await: this is the first paint, while
+      // the Markdown chunk is still in flight. The fallback must show the text
+      // as text — never as interpreted HTML (CLAUDE.md B3, XSS).
+      const content = 'Hello <img src=x onerror="window.__pwned = true"> **world**';
       const { container } = wrap(<ChatMessage role="assistant" content={content} />);
+
+      expect(screen.queryByTestId('markdown-content')).toBeNull();
+      expect(container.textContent).toContain(content);
+      expect(container.querySelector('img')).toBeNull();
+      expect((window as unknown as { __pwned?: boolean }).__pwned).toBeUndefined();
+    });
+
+    it('ChatMessage_WithGfmTable_RendersHtmlTable', async () => {
+      const content = '| A | B |\n| --- | --- |\n| 1 | 2 |\n';
+      const { container } = await wrapMarkdown(<ChatMessage role="assistant" content={content} />);
       expect(container.querySelector('table')).not.toBeNull();
       expect(screen.queryByText('A')).not.toBeNull();
       expect(screen.queryByText('1')).not.toBeNull();
     });
 
-    it('ChatMessage_WithHttpsImage_RendersImgElement', () => {
+    it('ChatMessage_WithHttpsImage_RendersImgElement', async () => {
       const content = '![a chart](https://example.com/chart.png)';
-      const { container } = wrap(<ChatMessage role="assistant" content={content} />);
+      const { container } = await wrapMarkdown(<ChatMessage role="assistant" content={content} />);
       const img = container.querySelector('img');
       expect(img).not.toBeNull();
       expect(img?.getAttribute('src')).toBe('https://example.com/chart.png');
     });
 
-    it('ChatMessage_WithAllowedDataImage_RendersImgElement', () => {
+    it('ChatMessage_WithAllowedDataImage_RendersImgElement', async () => {
       const content = '![tiny](data:image/png;base64,iVBORw0KGgo=)';
-      const { container } = wrap(<ChatMessage role="assistant" content={content} />);
+      const { container } = await wrapMarkdown(<ChatMessage role="assistant" content={content} />);
       const img = container.querySelector('img');
       expect(img).not.toBeNull();
     });
 
-    it('ChatMessage_WithHttpImage_DoesNotRenderImgElement', () => {
+    it('ChatMessage_WithHttpImage_DoesNotRenderImgElement', async () => {
       const content = '![insecure](http://example.com/chart.png)';
-      const { container } = wrap(<ChatMessage role="assistant" content={content} />);
+      const { container } = await wrapMarkdown(<ChatMessage role="assistant" content={content} />);
       expect(container.querySelector('img')).toBeNull();
     });
 
-    it('ChatMessage_WithJavascriptLink_StripsHrefAndDoesNotExecute', () => {
+    it('ChatMessage_WithJavascriptLink_StripsHrefAndDoesNotExecute', async () => {
       const content = '[click me](javascript:alert(1))';
-      const { container } = wrap(<ChatMessage role="assistant" content={content} />);
+      const { container } = await wrapMarkdown(<ChatMessage role="assistant" content={content} />);
       const link = container.querySelector('a');
       expect(link).not.toBeNull();
       expect(link?.getAttribute('href')).toBeNull();
       expect(container.innerHTML).not.toContain('javascript:');
     });
 
-    it('ChatMessage_WithHttpsLink_AddsTargetBlankAndNoopener', () => {
+    it('ChatMessage_WithHttpsLink_AddsTargetBlankAndNoopener', async () => {
       const content = '[docs](https://example.com/docs)';
-      const { container } = wrap(<ChatMessage role="assistant" content={content} />);
+      const { container } = await wrapMarkdown(<ChatMessage role="assistant" content={content} />);
       const link = container.querySelector('a');
       expect(link?.getAttribute('href')).toBe('https://example.com/docs');
       expect(link?.getAttribute('target')).toBe('_blank');
       expect(link?.getAttribute('rel')).toContain('noopener');
     });
 
-    it('ChatMessage_WithRawScriptTag_DoesNotRenderScriptElement', () => {
+    it('ChatMessage_WithRawScriptTag_DoesNotRenderScriptElement', async () => {
       const content = 'Hello <script>window.__pwned = true;</script> world';
-      const { container } = wrap(<ChatMessage role="assistant" content={content} />);
+      const { container } = await wrapMarkdown(<ChatMessage role="assistant" content={content} />);
       expect(container.querySelector('script')).toBeNull();
       expect((window as unknown as { __pwned?: boolean }).__pwned).toBeUndefined();
     });

@@ -85,14 +85,12 @@ jobs:
         run: npx tsc --noEmit
 
       - name: Validate manifest
-        # Non-blocking: office-addin-manifest@2.1.5 reports a false positive
-        # ("must NOT have additional properties … builtInGroupId") on the
-        # documented unified-manifest ribbon markup we use in manifest.json
-        # (custom group id/label/icons/controls under builtInTabId:
-        # "TabDefault"). This is pre-existing on main and not a regression —
-        # tracked as an upstream validator bug, not a manifest defect.
-        # Revert to blocking once the validator is fixed upstream.
-        run: npm run validate || true
+        # Blocking. Validates BOTH manifests. The former false positive
+        # ("must NOT have additional properties … builtInGroupId") came from
+        # office-addin-manifest validating its own round-tripped object rather
+        # than the file; scripts/validate-manifest.mjs calls the same schema
+        # check on the parsed file instead. See that script's header.
+        run: npm run validate
 
       - name: Build
         run: npm run build

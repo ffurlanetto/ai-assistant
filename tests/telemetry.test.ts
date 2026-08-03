@@ -74,22 +74,22 @@ beforeEach(() => {
 });
 
 describe('initTelemetry', () => {
-  it('InitTelemetry_WithTelemetryDisabled_DoesNotInitialize', () => {
-    initTelemetry(
+  it('InitTelemetry_WithTelemetryDisabled_DoesNotInitialize', async () => {
+    await initTelemetry(
       settings({ telemetryEnabled: false, telemetryEndpoint: 'https://otel.example.com/v1/traces' })
     );
     expect(isTelemetryInitialized()).toBe(false);
     expect(exporterInstances).toHaveLength(0);
   });
 
-  it('InitTelemetry_WithNoEndpoint_DoesNotInitialize', () => {
-    initTelemetry(settings({ telemetryEnabled: true, telemetryEndpoint: '' }));
+  it('InitTelemetry_WithNoEndpoint_DoesNotInitialize', async () => {
+    await initTelemetry(settings({ telemetryEnabled: true, telemetryEndpoint: '' }));
     expect(isTelemetryInitialized()).toBe(false);
     expect(exporterInstances).toHaveLength(0);
   });
 
-  it('InitTelemetry_WithEnabledAndEndpoint_Initializes', () => {
-    initTelemetry(
+  it('InitTelemetry_WithEnabledAndEndpoint_Initializes', async () => {
+    await initTelemetry(
       settings({ telemetryEnabled: true, telemetryEndpoint: 'https://otel.example.com/v1/traces' })
     );
     expect(isTelemetryInitialized()).toBe(true);
@@ -97,8 +97,8 @@ describe('initTelemetry', () => {
     expect(exporterInstances[0].url).toBe('https://otel.example.com/v1/traces');
   });
 
-  it('InitTelemetry_WithToken_SetsAuthorizationHeaderVerbatim', () => {
-    initTelemetry(
+  it('InitTelemetry_WithToken_SetsAuthorizationHeaderVerbatim', async () => {
+    await initTelemetry(
       settings({
         telemetryEnabled: true,
         telemetryEndpoint: 'https://otel.example.com/v1/traces',
@@ -108,20 +108,64 @@ describe('initTelemetry', () => {
     expect(exporterInstances[0].headers.Authorization).toBe('Basic abc123');
   });
 
-  it('InitTelemetry_WithNoToken_OmitsAuthorizationHeader', () => {
-    initTelemetry(
+  it('InitTelemetry_WithNoToken_OmitsAuthorizationHeader', async () => {
+    await initTelemetry(
       settings({ telemetryEnabled: true, telemetryEndpoint: 'https://otel.example.com/v1/traces' })
     );
     expect(exporterInstances[0].headers.Authorization).toBeUndefined();
   });
 
-  it('InitTelemetry_CalledTwice_IsIdempotent', () => {
+  // The whole point of the facade (see telemetry.ts header): with telemetry
+  // off — the default — the ~52 KiB OTel implementation chunk must never be
+  // fetched. A static import creeping back into telemetry.ts would still pass
+  // the "does not initialize" assertions above, so assert the load itself.
+  it('InitTelemetry_WithTelemetryDisabled_NeverLoadsOtelImplementation', async () => {
+    const loadOtelImpl = vi.fn();
+    vi.doMock('../src/taskpane/telemetry-otel', async (importOriginal) => {
+      loadOtelImpl();
+      return importOriginal();
+    });
+
+    await initTelemetry(settings({ telemetryEnabled: false, telemetryEndpoint: 'https://o.example' }));
+
+    expect(loadOtelImpl).not.toHaveBeenCalled();
+    vi.doUnmock('../src/taskpane/telemetry-otel');
+  });
+
+  it('StartAgentTurnSpan_BeforeInitResolves_ReturnsNullWithoutThrowing', () => {
+    // Spans requested during the async gap between mount and the chunk
+    // resolving are dropped, not fatal — agent-loop.ts/ai-client.ts call these
+    // synchronously mid-turn and must never branch on telemetry readiness.
+    expect(startAgentTurnSpan()).toBeNull();
+    expect(startToolCallSpan(null, 'list_emails')).toBeNull();
+    expect(startLlmCallSpan(null, { model: 'gpt-4o-mini', streaming: false })).toBeNull();
+  });
+
+  it('InitTelemetry_WhenImplementationFailsToLoad_LeavesTelemetryOff', async () => {
+    vi.doMock('../src/taskpane/telemetry-otel', () => {
+      throw new Error('chunk load failed');
+    });
+    vi.resetModules();
+    const { initTelemetry: freshInit, isTelemetryInitialized: freshCheck } = await import(
+      '../src/taskpane/telemetry'
+    );
+
+    await expect(
+      freshInit(settings({ telemetryEnabled: true, telemetryEndpoint: 'https://o.example' }))
+    ).resolves.toBeUndefined();
+    expect(freshCheck()).toBe(false);
+
+    vi.doUnmock('../src/taskpane/telemetry-otel');
+    vi.resetModules();
+  });
+
+  it('InitTelemetry_CalledTwice_IsIdempotent', async () => {
     const s = settings({
       telemetryEnabled: true,
       telemetryEndpoint: 'https://otel.example.com/v1/traces',
     });
-    initTelemetry(s);
-    initTelemetry(s);
+    await initTelemetry(s);
+    await initTelemetry(s);
     expect(exporterInstances).toHaveLength(1);
   });
 });
@@ -153,8 +197,8 @@ describe('span helpers when telemetry is not initialized', () => {
 });
 
 describe('exported span attributes (allowlist enforcement)', () => {
-  beforeEach(() => {
-    initTelemetry(
+  beforeEach(async () => {
+    await initTelemetry(
       settings({ telemetryEnabled: true, telemetryEndpoint: 'https://otel.example.com/v1/traces' })
     );
   });

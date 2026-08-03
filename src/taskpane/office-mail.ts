@@ -268,15 +268,39 @@ export function isComposeMode(): boolean {
   return typeof item.subject !== "string";
 }
 
-/** Register a handler fired when the selected/opened mail item changes. */
+/**
+ * Register a handler fired when the selected/opened mail item changes.
+ *
+ * ItemChanged requires Mailbox 1.5 and is not available on every surface the
+ * add-in activates on (compose, appointments, and the older clients admitted
+ * by the 1.3 requirement gate in the manifests). Failure is non-fatal — the
+ * task pane simply won't auto-refresh its item context there — so it is
+ * swallowed rather than propagated: an unhandled throw would abort the caller's
+ * mount effect and leave the cleanup unregistered.
+ */
 export function addItemChangedHandler(handler: () => void): void {
-  Office.context.mailbox.addHandlerAsync(Office.EventType.ItemChanged, handler);
+  try {
+    Office.context.mailbox.addHandlerAsync(Office.EventType.ItemChanged, handler);
+  } catch (error) {
+    debugLog(
+      "office-mail:item-changed-register-failed",
+      error instanceof Error ? error.name : "unknown"
+    );
+  }
 }
 
 /**
  * Remove all ItemChanged handlers. The Mailbox API does not support removing a
  * single handler; since the add-in registers only one, this is equivalent.
+ * Tolerates the same unsupported-surface failure as {@link addItemChangedHandler}.
  */
 export function removeItemChangedHandler(): void {
-  Office.context.mailbox.removeHandlerAsync(Office.EventType.ItemChanged);
+  try {
+    Office.context.mailbox.removeHandlerAsync(Office.EventType.ItemChanged);
+  } catch (error) {
+    debugLog(
+      "office-mail:item-changed-unregister-failed",
+      error instanceof Error ? error.name : "unknown"
+    );
+  }
 }
