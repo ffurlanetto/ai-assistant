@@ -285,6 +285,10 @@ AI calls through an enterprise backend (out of scope for this feature).
 
 ## Troubleshooting
 
+> If the task pane showed you a code in brackets — e.g. `(NETWORK_UNREACHABLE)` — look it up in
+> [error-codes.md](error-codes.md) first. That page covers provider, key, and connectivity
+> failures; the table below covers installation, manifest, and hosting ones.
+
 | Symptom | Likely cause | Action |
 |---|---|---|
 | **Not connected** badge, "The operation attempt is invalid" | `brk-multihub://<domain>` redirect missing, or host without NAA support | Add the SPA redirect; check `Office.context.requirements.isSetSupported("NestedAppAuth","1.1")` |

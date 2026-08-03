@@ -5,6 +5,8 @@ import type { AddinSettings } from "./settings";
 import type { MailboxAdapter } from "./mailbox-adapter";
 import type { OrgPolicy } from "./policy";
 import { BlockedByClassificationError, classificationBlockMessage } from "./data-classification";
+import { AiError } from "./ai-client";
+import { isErrorCode, type ErrorCode } from "./error-codes";
 import { debugLog } from "./debug";
 
 // Used while the mailbox adapter hasn't finished loading yet — the classification
@@ -27,6 +29,18 @@ export interface UseEmailInsight {
   state: InsightState;
   /** Generic, non-leaking message set only when `state === "blocked"` (ADR-005). */
   blockedMessage: string | null;
+  /**
+   * User-facing explanation set only when `state === "error"`, and only when the
+   * failure was an {@link AiError} — those messages are authored for display
+   * (e.g. `providerUnreachableMessage`). Any other rejection leaves this `null`
+   * so the UI falls back to a generic string: per CLAUDE.md A3/B3 a raw internal
+   * error must never reach the user.
+   */
+  errorMessage: string | null;
+  /** Stable, documented code for the same failure (error-codes.ts), for the
+   * user to quote or look up. `null` under the same conditions as
+   * {@link errorMessage}. */
+  errorCode: ErrorCode | null;
   analyze: () => void;
   refresh: () => void;
 }
@@ -54,6 +68,8 @@ export function useEmailInsight(
   const [insight, setInsight] = useState<EmailInsight | null>(null);
   const [state, setState] = useState<InsightState>("idle");
   const [blockedMessage, setBlockedMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<ErrorCode | null>(null);
 
   const run = useCallback(
     async (ctx: EmailContext, force: boolean) => {
@@ -65,6 +81,8 @@ export function useEmailInsight(
       }
       setState("loading");
       setBlockedMessage(null);
+      setErrorMessage(null);
+      setErrorCode(null);
       try {
         const result = await classifyEmail(ctx, settings, adapter ?? NO_ADAPTER, policy);
         cache.current.set(key, result);
@@ -75,6 +93,13 @@ export function useEmailInsight(
           setBlockedMessage(classificationBlockMessage(error));
           setState("blocked");
           return;
+        }
+        // Only an AiError carries a message written to be read by a user;
+        // anything else (a TypeError from a bug, say) stays internal and the
+        // banner shows its generic fallback instead.
+        if (error instanceof AiError) {
+          setErrorMessage(error.message);
+          setErrorCode(isErrorCode(error.errorCode) ? error.errorCode : null);
         }
         // Never log the body/PII — only that classification failed.
         debugLog("insight:classify-failed", { error: String(error) });
@@ -107,5 +132,5 @@ export function useEmailInsight(
     }
   }, [context, run]);
 
-  return { insight, state, blockedMessage, analyze, refresh };
+  return { insight, state, blockedMessage, errorMessage, errorCode, analyze, refresh };
 }

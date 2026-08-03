@@ -1,12 +1,22 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { classifyEmail, MAX_ASKS, MAX_INTENT_CHARS } from "../src/taskpane/insights";
+import {
+  classifyEmail,
+  INVALID_JSON_MESSAGE,
+  MAX_ASKS,
+  MAX_INTENT_CHARS,
+} from "../src/taskpane/insights";
 import { BlockedByClassificationError } from "../src/taskpane/data-classification";
 import type { EmailContext } from "../src/taskpane/office-mail";
 import type { AddinSettings } from "../src/taskpane/settings";
 import type { MailboxAdapter } from "../src/taskpane/mailbox-adapter";
 
-vi.mock("../src/taskpane/ai-client", () => ({ sendChat: vi.fn() }));
-import { sendChat } from "../src/taskpane/ai-client";
+// Only `sendChat` is stubbed. `AiError` must stay the real class — insights.ts
+// throws it, and the assertions below check `instanceof` against it.
+vi.mock("../src/taskpane/ai-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/taskpane/ai-client")>()),
+  sendChat: vi.fn(),
+}));
+import { AiError, sendChat } from "../src/taskpane/ai-client";
 
 const settings: AddinSettings = {
   baseUrl: "https://api.x.com/v1",
@@ -69,12 +79,31 @@ describe("classifyEmail", () => {
 
   it("classifyEmail_UnparseableResponse_ThrowsClearError", async () => {
     reply("not json at all");
-    await expect(classifyEmail(ctx, settings)).rejects.toThrow("Could not analyze this email.");
+    await expect(classifyEmail(ctx, settings)).rejects.toThrow(INVALID_JSON_MESSAGE);
   });
 
   it("classifyEmail_NonObjectShape_ThrowsClearError", async () => {
     reply(JSON.stringify(["array", "not", "object"]));
-    await expect(classifyEmail(ctx, settings)).rejects.toThrow("Could not analyze this email.");
+    await expect(classifyEmail(ctx, settings)).rejects.toThrow(INVALID_JSON_MESSAGE);
+  });
+
+  // The code is what the banner shows and what docs/error-codes.md documents,
+  // so it's part of the contract, not an implementation detail.
+  it("classifyEmail_UnparseableResponse_ThrowsAiErrorWithInvalidJsonCode", async () => {
+    reply("not json at all");
+    await expect(classifyEmail(ctx, settings)).rejects.toMatchObject({
+      name: "AiError",
+      errorCode: "INSIGHT_INVALID_JSON",
+    });
+  });
+
+  // The model's raw reply is derived from email content; it must not ride out
+  // on an error that the UI displays (A3/B3, ADR-005).
+  it("classifyEmail_UnparseableResponse_DoesNotLeakTheModelReply", async () => {
+    reply("SECRET-MERGER-PROJECT-ATLAS");
+    await expect(classifyEmail(ctx, settings)).rejects.toSatisfy(
+      (e: unknown) => e instanceof AiError && !e.message.includes("SECRET-MERGER-PROJECT-ATLAS")
+    );
   });
 
   it("classifyEmail_MissingOrNonArrayFields_CoerceToDefaults", async () => {

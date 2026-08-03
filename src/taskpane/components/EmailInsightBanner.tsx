@@ -22,6 +22,13 @@ interface EmailInsightBannerProps {
   state: InsightState;
   /** Generic, non-leaking message when `state === "blocked"` (ADR-005). */
   blockedMessage?: string | null;
+  /** Authored, user-facing explanation when `state === "error"`; falls back to
+   * a generic string when absent. The hook supplies this only for `AiError`,
+   * never for a raw internal error (A3/B3) — see `useEmailInsight`. */
+  errorMessage?: string | null;
+  /** Documented code for the same failure, shown so the user can quote or look
+   * it up in `docs/error-codes.md`. */
+  errorCode?: string | null;
   autoAnalyze: boolean;
   onAnalyze: () => void;
   onRefresh: () => void;
@@ -55,6 +62,8 @@ export function EmailInsightBanner({
   insight,
   state,
   blockedMessage,
+  errorMessage,
+  errorCode,
   autoAnalyze,
   onAnalyze,
   onRefresh,
@@ -82,7 +91,21 @@ export function EmailInsightBanner({
     return (
       <div style={containerStyle}>
         <MessageBar intent="error">
-          <MessageBarBody>Couldn't analyze this email.</MessageBarBody>
+          <MessageBarBody>
+            {errorMessage ?? "Couldn't analyze this email."}
+            {errorCode && (
+              <>
+                {" "}
+                <Text
+                  size={200}
+                  font="monospace"
+                  style={{ color: tokens.colorNeutralForeground3 }}
+                >
+                  ({errorCode})
+                </Text>
+              </>
+            )}
+          </MessageBarBody>
         </MessageBar>
         <Button
           size="small"
