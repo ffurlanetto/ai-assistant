@@ -1,4 +1,4 @@
-import { isLoopbackBaseUrl, type AddinSettings } from "./settings";
+import { isLoopbackBaseUrl, isLoopbackHost, type AddinSettings } from "./settings";
 import { debugLog } from "./debug";
 import { redactSensitiveContent } from "./redaction";
 import { startLlmCallSpan, endLlmCallSpan, type TelemetrySpan } from "./telemetry";
@@ -132,10 +132,15 @@ function applyRedaction(messages: Message[], settings: AddinSettings): Message[]
 
 export class AiError extends Error {
   readonly errorCode?: string;
+  /** The underlying error this one wraps, when there is one (A3: never lose
+   * the original). Declared here rather than relying on `Error.cause`, which
+   * isn't in this project's `es5` lib. */
+  readonly cause?: unknown;
   constructor(
     message: string,
     public readonly status?: number,
-    errorCode?: string
+    errorCode?: string,
+    cause?: unknown
   ) {
     super(message);
     // Restores the prototype chain lost when TS downlevels classes extending
@@ -144,6 +149,65 @@ export class AiError extends Error {
     Object.setPrototypeOf(this, AiError.prototype);
     this.name = "AiError";
     this.errorCode = errorCode;
+    this.cause = cause;
+  }
+}
+
+/** Hostname the task pane itself is served from; `""` outside a browser.
+ * Read through a helper so {@link isLoopbackFromHostedOrigin} stays testable. */
+function pageHostname(): string {
+  return typeof location !== "undefined" && typeof location.hostname === "string"
+    ? location.hostname
+    : "";
+}
+
+/**
+ * True when the configured endpoint is on the user's own machine but the
+ * add-in is served from a public origin. Browsers block that combination twice
+ * over: the local server has to opt into CORS for the hosted origin, and
+ * Chromium additionally gates public→private requests behind a private-network
+ * preflight that local model servers don't answer. Both surface identically as
+ * a bare `TypeError: Failed to fetch`, so the distinction has to be made here.
+ */
+export function isLoopbackFromHostedOrigin(baseUrl: string): boolean {
+  return isLoopbackBaseUrl(baseUrl) && !isLoopbackHost(pageHostname());
+}
+
+/** User-facing explanation for a request that never reached the provider. */
+export function providerUnreachableMessage(baseUrl: string): string {
+  if (isLoopbackFromHostedOrigin(baseUrl)) {
+    return (
+      `Can't reach the local model server at ${baseUrl} from a hosted add-in — ` +
+      `the browser blocks requests from a public site to your machine. ` +
+      `Point Base URL at an HTTPS-reachable endpoint, or run the add-in from localhost.`
+    );
+  }
+  return (
+    `Can't reach the AI provider at ${baseUrl}. Check the base URL and your network ` +
+    `connection, and that the endpoint allows cross-origin requests from this add-in.`
+  );
+}
+
+/**
+ * `fetch` for provider calls. A network-level failure (CORS rejection, blocked
+ * private-network request, DNS, refused connection) rejects with a bare
+ * `TypeError: Failed to fetch` that tells the user nothing — this maps it to an
+ * `AiError` carrying an actionable message and the `NETWORK_UNREACHABLE` code,
+ * keeping the original as `cause`. HTTP error *responses* are not touched here;
+ * each caller maps those from the status.
+ */
+async function fetchProvider(
+  baseUrl: string,
+  url: string,
+  // `Parameters<typeof fetch>[1]` rather than `RequestInit`: the DOM *type* is
+  // not one of the browser globals eslint knows about, so naming it directly
+  // trips no-undef.
+  init?: Parameters<typeof fetch>[1]
+): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch (e) {
+    throw new AiError(providerUnreachableMessage(baseUrl), undefined, "NETWORK_UNREACHABLE", e);
   }
 }
 
@@ -184,7 +248,7 @@ export async function sendChat(
       headers.Authorization = `Bearer ${settings.apiKey}`;
     }
 
-    const response = await fetch(`${settings.baseUrl}/chat/completions`, {
+    const response = await fetchProvider(settings.baseUrl, `${settings.baseUrl}/chat/completions`, {
       method: "POST",
       headers,
       body: JSON.stringify(body),
@@ -297,7 +361,7 @@ async function sendChatStreamInner(
     headers.Authorization = `Bearer ${settings.apiKey}`;
   }
 
-  const response = await fetch(`${settings.baseUrl}/chat/completions`, {
+  const response = await fetchProvider(settings.baseUrl, `${settings.baseUrl}/chat/completions`, {
     method: "POST",
     headers,
     body: JSON.stringify(body),
@@ -431,7 +495,7 @@ export async function listModels(settings: AddinSettings): Promise<string[]> {
     headers.Authorization = `Bearer ${settings.apiKey}`;
   }
 
-  const response = await fetch(`${settings.baseUrl}/models`, { headers });
+  const response = await fetchProvider(settings.baseUrl, `${settings.baseUrl}/models`, { headers });
 
   if (!response.ok) {
     throw new AiError(`AI provider error: ${response.statusText}`, response.status);
