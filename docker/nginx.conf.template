@@ -57,8 +57,40 @@ server {
     #
     # style-src allows 'unsafe-inline' because Fluent UI v9 (Griffel) injects
     # styles at runtime via <style> tags; there is no practical nonce/hash
-    # for CSS-in-JS in a static build. script-src has no such exception.
-    add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://appsforoffice.microsoft.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; frame-ancestors https://outlook.office.com https://outlook.office365.com https://outlook.live.com; base-uri 'none'; form-action 'none'" always;
+    # for CSS-in-JS in a static build.
+    #
+    # script-src allows 'unsafe-inline' because **Office.js requires it** — not
+    # because any page we serve has an inline script (none do; tests/csp.test.ts
+    # enforces that, and legacy-webview-check.js is external for this reason).
+    # Office.js's bundled MicrosoftAjax constructs script elements carrying
+    # `.text` instead of `src` (Sys._ScriptLoader._createScriptElement, then
+    # appendChild onto <head>). Under a strict script-src those are blocked,
+    # Sys.Res is never populated, and Office.js initialization dies with
+    # `Cannot read properties of undefined (reading
+    # 'cannotDeserializeInvalidJson')` thrown from microsoftajax.js — a stack
+    # with none of our code in it, which makes this expensive to diagnose from
+    # the symptom. Hence the comment.
+    #
+    # Rejected alternatives:
+    #   - Hash-pinning the injected block: its content is Microsoft's, served
+    #     from the deliberately unversioned /lib/1/ "always latest" CDN path
+    #     (CLAUDE.md B6), so any change on their side breaks the add-in in
+    #     production with nothing able to catch it beforehand.
+    #   - nonce + 'strict-dynamic': correct in principle and it would keep
+    #     inline XSS blocked, but it voids the host allowlist and needs a
+    #     per-request nonce substituted into the HTML (sub_filter on
+    #     $request_id), which forces taskpane.html to be non-cacheable and adds
+    #     a deploy-time failure mode to what is otherwise a plain static server.
+    #
+    # Do NOT add a nonce or a hash to script-src alongside this: per the CSP
+    # spec, browsers ignore 'unsafe-inline' whenever a nonce or hash is present,
+    # which silently restores the breakage.
+    #
+    # The containment cost is real and worth stating: this origin renders
+    # untrusted email content, so sanitization at the render boundary
+    # (rehype-sanitize in MarkdownContent.tsx) is now the load-bearing XSS
+    # defense rather than a second layer behind the CSP.
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' https://appsforoffice.microsoft.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; frame-ancestors https://outlook.office.com https://outlook.office365.com https://outlook.live.com; base-uri 'none'; form-action 'none'" always;
 
     # No dependencies to probe for a static file server — both checks are
     # equivalent "the process is up and serving" signals (A8).

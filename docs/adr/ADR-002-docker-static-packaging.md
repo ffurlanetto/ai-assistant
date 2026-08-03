@@ -38,7 +38,27 @@ a container image, not a static-host integration.
    telemetry endpoint is likewise BYO (ADR-006), **plus plaintext HTTP on loopback**
    (`http://localhost:*`, `http://127.0.0.1:*`) — see below; `style-src`
    allows `'unsafe-inline'` because Fluent UI v9 (Griffel) injects runtime `<style>` tags with no
-   practical nonce/hash story in a static build. `script-src` has no such exception.
+   practical nonce/hash story in a static build; `script-src` allows `'unsafe-inline'` because
+   Office.js requires it — see below.
+
+   The `script-src` exception exists for Office.js alone, not for any page we serve (all of ours
+   ship zero inline scripts, enforced by `tests/csp.test.ts`). Office.js's bundled MicrosoftAjax
+   builds script elements carrying `.text` rather than `src`
+   (`Sys._ScriptLoader._createScriptElement`, appended to `<head>`); a strict `script-src` blocks
+   them, `Sys.Res` is never populated, and Office.js initialization throws
+   `Cannot read properties of undefined (reading 'cannotDeserializeInvalidJson')` from
+   `microsoftajax.js` — a stack containing none of our code. Hash-pinning the block was rejected
+   because its content is Microsoft's, served from the deliberately unversioned `/lib/1/` CDN path
+   (B6), so a change on their side would break production with no prior signal. A nonce plus
+   `'strict-dynamic'` was rejected because it voids the host allowlist and requires substituting a
+   per-request nonce into the HTML (`sub_filter` on `$request_id`), forcing `taskpane.html` to be
+   non-cacheable and adding a deploy-time failure mode to an otherwise plain static server. Note
+   that adding a nonce or hash later would *silently* void `'unsafe-inline'` per the CSP spec and
+   restore the breakage.
+
+   The containment cost is accepted knowingly: this origin renders untrusted email content, so
+   sanitization at the render boundary (`rehype-sanitize` in `MarkdownContent.tsx`) becomes the
+   load-bearing XSS defense rather than a second layer behind the CSP.
 
    The loopback exception is not a general HTTP allowance. It mirrors `isValidBaseUrl`
    (`settings.ts`), which accepts `http://` only for loopback hosts, and it is required by the
@@ -60,10 +80,12 @@ a container image, not a static-host integration.
   source, `node_modules`, or build-time secrets in the final artifact.
 - `nginx` (vs. a Node static-file server) is a smaller, well-understood, battle-tested option for
   "serve a directory of static files over HTTP" with no additional runtime dependency.
-- The CSP deviates from a maximally strict default in three places (`connect-src: https:`,
-  `connect-src: http://localhost:*` / `http://127.0.0.1:*`, `style-src: 'unsafe-inline'`) — all
-  three are inherent to this product's design (BYO AI endpoint, local model servers over loopback,
-  CSS-in-JS UI library), not oversights; tightening any of them would break a core feature.
+- The CSP deviates from a maximally strict default in four places (`connect-src: https:`,
+  `connect-src: http://localhost:*` / `http://127.0.0.1:*`, `style-src: 'unsafe-inline'`,
+  `script-src: 'unsafe-inline'`) — all four are inherent to this product's design or its platform
+  (BYO AI endpoint, local model servers over loopback, CSS-in-JS UI library, Office.js's own
+  inline script injection), not oversights; tightening any of them would break a core feature or
+  the add-in outright.
 
 ## Alternatives considered
 

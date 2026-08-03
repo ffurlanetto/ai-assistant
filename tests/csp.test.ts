@@ -47,8 +47,30 @@ describe('Content-Security-Policy compliance', () => {
     expect(inline).toEqual([]);
   });
 
-  it('NginxCsp_ScriptSrc_DoesNotAllowUnsafeInline', () => {
-    expect(deployedScriptSrc()).not.toContain('unsafe-inline');
+  /**
+   * Office.js requires inline script execution and we cannot change that.
+   * Its bundled MicrosoftAjax builds script elements carrying `.text` rather
+   * than `src` (`Sys._ScriptLoader._createScriptElement`, then `appendChild`
+   * onto <head>). Under `script-src 'self'` those are blocked, `Sys.Res` never
+   * gets populated, and Office.js init dies with an opaque
+   * `Cannot read properties of undefined (reading 'cannotDeserializeInvalidJson')`
+   * in microsoftajax.js — nothing in our own code appears in the stack.
+   *
+   * So this asserts the *presence* of 'unsafe-inline', inverting the guard
+   * this test originally carried. Tightening the directive back looks like a
+   * security improvement and silently breaks the add-in in production, which
+   * is exactly the regression worth a test.
+   *
+   * Note this must stay the only exception in the directive: adding a nonce or
+   * a hash to `script-src` makes browsers ignore 'unsafe-inline' entirely
+   * (CSP spec), re-breaking Office.js.
+   */
+  it('NginxCsp_ScriptSrc_AllowsUnsafeInline_ForOfficeJsInjectedScripts', () => {
+    const scriptSrc = deployedScriptSrc();
+    expect(scriptSrc).toContain("'unsafe-inline'");
+    expect(scriptSrc, "a nonce/hash in script-src voids 'unsafe-inline'").not.toMatch(
+      /'nonce-|'sha(256|384|512)-/
+    );
   });
 
   it('ExternalScriptSources_AreServedByUsOrAllowlisted_NotBlockedByScriptSrc', () => {

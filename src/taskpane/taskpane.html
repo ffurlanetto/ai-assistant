@@ -23,8 +23,13 @@
         work in Office versions that use these webviews. legacy-webview-check.js
         makes the following div display when an unsupported webview is in use, and
         hides the React container div. It is an external file, not an inline
-        script: the deployed CSP sets `script-src 'self'`, which blocks inline
-        scripts outright. Keep it that way.
+        script — keep it that way.
+
+        The deployed CSP does set `script-src 'unsafe-inline'`, but only because
+        Office.js's bundled MicrosoftAjax injects inline scripts we don't control
+        (see docker/nginx.conf.template). That exception is for Office.js, not a
+        licence for our own pages: every script we ship stays external, and
+        tests/csp.test.ts fails the build if an inline one appears here.
     -->
     <div id="tridentmessage" style="display: none; padding: 10;">
         This add-in will not run in your version of Office. Please upgrade either to perpetual Office 2021 (or later)

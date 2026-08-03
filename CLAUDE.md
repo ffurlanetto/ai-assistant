@@ -422,6 +422,23 @@ asdf plugin add nodejs && asdf install
 - [ ] No `innerHTML` with unsanitized input — use `innerText` or `toStaticHTML()`
 - [ ] Sensitive operations confirmed via `Office.context.ui.displayDialogAsync()` (outside the iframe)
 - [ ] CSP header set on your hosted server — no `unsafe-inline` if avoidable
+
+> **Accepted exception (2026-08-03) — `script-src 'unsafe-inline'`:** it is *not* avoidable here.
+> Office.js's bundled MicrosoftAjax injects script elements carrying `.text` rather than `src`
+> (`Sys._ScriptLoader._createScriptElement`). A strict `script-src` blocks them and Office.js
+> initialization dies with `Cannot read properties of undefined (reading
+> 'cannotDeserializeInvalidJson')` from `microsoftajax.js` — a stack with none of our code in it.
+> Rationale and the rejected alternatives (hash-pinning, nonce + `'strict-dynamic'`) are in
+> ADR-002 and in the comment above the `add_header` line in `docker/nginx.conf.template`.
+>
+> The exception is for Office.js only: every script **we** ship stays external, and
+> `tests/csp.test.ts` fails the build if an inline `<script>` appears in any of our HTML
+> templates. It also guards the directive in both directions — tightening `script-src` back, or
+> adding a nonce/hash (which per the CSP spec silently voids `'unsafe-inline'`), fails CI.
+>
+> Consequence to keep in mind when reviewing render code: this origin displays untrusted email
+> content, so `rehype-sanitize` in `MarkdownContent.tsx` is now the load-bearing XSS defense
+> rather than a second layer behind the CSP. Treat any new HTML sink as security-critical.
 - [ ] `Office.context.document.settings` not used for PII — stored server-side only
 
 **Cross-platform**

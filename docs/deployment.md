@@ -83,7 +83,9 @@ Constraints:
 
 - **HTTPS is mandatory** — Office refuses to load an add-in over HTTP.
 - **`office.js` must stay served from the Microsoft CDN** (`https://appsforoffice.microsoft.com/lib/1/hosted/office.js`) — never bundle it (CLAUDE.md B6).
-- Define a **CSP** header server-side (avoid `unsafe-inline` if possible, see B3).
+- Define a **CSP** header server-side (see B3). Keep `unsafe-inline` out of every directive you
+  can, but note `script-src` **must** allow it: Office.js injects inline scripts of its own
+  (ADR-002). Serving the add-in under a stricter `script-src` breaks Office.js initialization.
 
 ---
 
@@ -291,6 +293,7 @@ AI calls through an enterprise backend (out of scope for this feature).
 | **Limited access** badge | `GRAPH_CLIENT_ID` empty in the build | Set `src/taskpane/config.ts` then rebuild |
 | `Connecting to 'http://localhost:…' violates … "connect-src 'self' https:"` | Container built before the loopback CSP exception — the AI base URL points at a local model server over plaintext HTTP | Rebuild **and redeploy the image**: the CSP is a response header baked into `docker/nginx.conf.template`, so republishing `dist/` alone does not update it |
 | Same CSP error, but the base URL is `http://[::1]:…` | `[::1]` is a valid base URL for the app but is not in the CSP — `host-source` doesn't reliably parse IPv6 literals | Use `http://localhost:…` or `http://127.0.0.1:…` instead |
+| `Executing inline script violates … "script-src 'self' https://appsforoffice.microsoft.com"`, followed by `Cannot read properties of undefined (reading 'cannotDeserializeInvalidJson')` in `microsoftajax.js` | Container built before the Office.js inline-script CSP exception. The blocked script is Office.js's own (bundled MicrosoftAjax injects `<script>` elements carrying `.text`), not one of ours — no page we serve has an inline script | Rebuild **and redeploy the image** so `script-src 'unsafe-inline'` (ADR-002) takes effect. As with the loopback exception below, the CSP is a response header in `docker/nginx.conf.template`, so republishing `dist/` alone changes nothing |
 | Blank task pane | HTTPS certificate / CSP / wrong manifest URL | Check the HTTPS hosting and the manifest URLs |
 | Manifest validation fails on `builtInGroupId` | Ran `office-addin-manifest validate` directly — it validates its own round-tripped object, not the file | Run `npm run validate` instead (see Step 5) |
 
