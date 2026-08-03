@@ -2,7 +2,7 @@
     "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.17/MicrosoftTeams.schema.json",
     "id": "f2b103f1-1ab1-4e1b-8f0b-072aa3d4e19d",
     "manifestVersion": "1.17",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "name": {
       "short": "AI Assistant",
       "full": "AI Assistant for Outlook"
@@ -42,14 +42,14 @@
         "requirements": {
           "scopes": ["mail"],
           "capabilities": [
-            { "name": "Mailbox", "minVersion": "1.3" }
+            { "name": "Mailbox", "minVersion": "1.5" }
           ]
         },
         "runtimes": [
           {
             "requirements": {
               "capabilities": [
-                { "name": "Mailbox", "minVersion": "1.13" }
+                { "name": "Mailbox", "minVersion": "1.5" }
               ]
             },
             "id": "TaskPaneRuntime",
@@ -93,6 +93,9 @@
         ],
         "ribbons": [
           {
+            "requirements": {
+              "formFactors": ["desktop"]
+            },
             "contexts": [
               "mailRead"
             ],
@@ -131,6 +134,9 @@
             ]
           },
           {
+            "requirements": {
+              "formFactors": ["desktop"]
+            },
             "contexts": [
               "mailCompose"
             ],
@@ -149,6 +155,48 @@
                     "controls": [
                       {
                         "id": "msgComposeOpenPaneButton",
+                        "type": "button",
+                        "label": "Open AI Assistant",
+                        "icons": [
+                          { "size": 16, "url": "https://localhost:3000/assets/icon-16.png" },
+                          { "size": 32, "url": "https://localhost:3000/assets/icon-32.png" },
+                          { "size": 80, "url": "https://localhost:3000/assets/icon-80.png" }
+                        ],
+                        "supertip": {
+                          "title": "Open AI Assistant",
+                          "description": "Opens the AI Assistant chat panel."
+                        },
+                        "actionId": "TaskPaneRuntimeShowCompose"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "requirements": {
+              "formFactors": ["desktop"]
+            },
+            "contexts": [
+              "meetingDetailsOrganizer",
+              "meetingDetailsAttendee"
+            ],
+            "tabs": [
+              {
+                "builtInTabId": "TabDefault",
+                "groups": [
+                  {
+                    "id": "apptGroup",
+                    "label": "AI Assistant",
+                    "icons": [
+                      { "size": 16, "url": "https://localhost:3000/assets/icon-16.png" },
+                      { "size": 32, "url": "https://localhost:3000/assets/icon-32.png" },
+                      { "size": 80, "url": "https://localhost:3000/assets/icon-80.png" }
+                    ],
+                    "controls": [
+                      {
+                        "id": "apptOpenPaneButton",
                         "type": "button",
                         "label": "Open AI Assistant",
                         "icons": [

@@ -478,4 +478,24 @@ describe('office-mail ItemChanged handlers', () => {
     expect(removeMock.mock.calls[0][0]).toBe(Office.EventType.ItemChanged);
     expect(removeMock.mock.calls[0]).toHaveLength(1);
   });
+
+  // ItemChanged needs Mailbox 1.5 and isn't available on every surface the
+  // add-in now activates on (compose, appointments, older clients admitted by
+  // the 1.3 manifest gate). A throw here used to abort ChatPanel's mount
+  // effect, which also meant the cleanup never registered.
+  it('addItemChangedHandler_WhenApiUnsupported_DoesNotThrow', () => {
+    vi.mocked(Office.context.mailbox.addHandlerAsync).mockImplementationOnce(() => {
+      throw new Error('The method is not supported for the current item type');
+    });
+
+    expect(() => addItemChangedHandler(vi.fn())).not.toThrow();
+  });
+
+  it('removeItemChangedHandler_WhenApiUnsupported_DoesNotThrow', () => {
+    vi.mocked(Office.context.mailbox.removeHandlerAsync).mockImplementationOnce(() => {
+      throw new Error('The method is not supported for the current item type');
+    });
+
+    expect(() => removeItemChangedHandler()).not.toThrow();
+  });
 });
