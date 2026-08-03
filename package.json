@@ -1,6 +1,6 @@
 {
   "name": "ai-assistant",
-  "version": "0.0.1",
+  "version": "1.1.0",
   "license": "MIT",
   "config": {
     "app_to_debug": "outlook",
@@ -22,7 +22,7 @@
     "signout": "office-addin-dev-settings m365-account logout",
     "start": "office-addin-debugging start manifest.json",
     "stop": "office-addin-debugging stop manifest.json",
-    "validate": "office-addin-manifest validate manifest.json",
+    "validate": "node scripts/validate-manifest.mjs",
     "watch": "webpack --mode development --watch"
   },
   "dependencies": {
@@ -88,7 +88,10 @@
     "webpack-dev-server": "5.1.0"
   },
   "overrides": {
-    "strip-bom": "4.0.0"
+    "strip-bom": "4.0.0",
+    "office-addin-manifest": {
+      "uuid": "^9.0.1"
+    }
   },
   "prettier": "office-addin-prettier-config",
   "browserslist": [
