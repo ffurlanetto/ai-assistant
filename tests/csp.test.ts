@@ -1,6 +1,6 @@
-import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 /**
  * The deployed CSP (docker/nginx.conf.template) sets `script-src 'self'
@@ -12,27 +12,32 @@ import { resolve } from 'node:path';
  * else would catch it, so guard the templates directly.
  */
 
-const ROOT = resolve(__dirname, '..');
+const ROOT = resolve(__dirname, "..");
 
 const HTML_TEMPLATES = [
-  'src/taskpane/taskpane.html',
-  'src/commands/commands.html',
-  'src/taskpane/triage-confirm-dialog.html',
+  "src/taskpane/taskpane.html",
+  "src/commands/commands.html",
+  "src/taskpane/triage-confirm-dialog.html",
 ];
 
-/** The `script-src` directive from the deployed CSP header. Read from the
- * `add_header` line specifically — the surrounding comments discuss the
- * directives by name, so a naive whole-file match picks up prose. */
-function deployedScriptSrc(): string {
-  const conf = readFileSync(resolve(ROOT, 'docker/nginx.conf.template'), 'utf8');
+/** The full deployed CSP header value. Read from the `add_header` line
+ * specifically — the surrounding comments discuss the directives by name, so a
+ * naive whole-file match picks up prose. */
+function deployedCsp(): string {
+  const conf = readFileSync(resolve(ROOT, "docker/nginx.conf.template"), "utf8");
   const header = /add_header Content-Security-Policy "([^"]+)"/.exec(conf)?.[1];
-  expect(header, 'no Content-Security-Policy add_header found').toBeDefined();
-  const directive = (header ?? '')
-    .split(';')
+  expect(header, "no Content-Security-Policy add_header found").toBeDefined();
+  return header ?? "";
+}
+
+/** The `script-src` directive from the deployed CSP header. */
+function deployedScriptSrc(): string {
+  const directive = deployedCsp()
+    .split(";")
     .map((part) => part.trim())
-    .find((part) => part.startsWith('script-src '));
-  expect(directive, 'no script-src directive in the CSP').toBeDefined();
-  return directive ?? '';
+    .find((part) => part.startsWith("script-src "));
+  expect(directive, "no script-src directive in the CSP").toBeDefined();
+  return directive ?? "";
 }
 
 /** Every <script ...> opening tag in the given HTML. */
@@ -40,9 +45,9 @@ function scriptTags(html: string): string[] {
   return html.match(/<script\b[^>]*>/gi) ?? [];
 }
 
-describe('Content-Security-Policy compliance', () => {
-  it.each(HTML_TEMPLATES)('%s_HasNoInlineScript_SatisfiesScriptSrcSelf', (template) => {
-    const html = readFileSync(resolve(ROOT, template), 'utf8');
+describe("Content-Security-Policy compliance", () => {
+  it.each(HTML_TEMPLATES)("%s_HasNoInlineScript_SatisfiesScriptSrcSelf", (template) => {
+    const html = readFileSync(resolve(ROOT, template), "utf8");
     const inline = scriptTags(html).filter((tag) => !/\ssrc\s*=/i.test(tag));
     expect(inline).toEqual([]);
   });
@@ -65,7 +70,7 @@ describe('Content-Security-Policy compliance', () => {
    * a hash to `script-src` makes browsers ignore 'unsafe-inline' entirely
    * (CSP spec), re-breaking Office.js.
    */
-  it('NginxCsp_ScriptSrc_AllowsUnsafeInline_ForOfficeJsInjectedScripts', () => {
+  it("NginxCsp_ScriptSrc_AllowsUnsafeInline_ForOfficeJsInjectedScripts", () => {
     const scriptSrc = deployedScriptSrc();
     expect(scriptSrc).toContain("'unsafe-inline'");
     expect(scriptSrc, "a nonce/hash in script-src voids 'unsafe-inline'").not.toMatch(
@@ -73,11 +78,42 @@ describe('Content-Security-Policy compliance', () => {
     );
   });
 
-  it('ExternalScriptSources_AreServedByUsOrAllowlisted_NotBlockedByScriptSrc', () => {
+  /**
+   * Outlook on the web frames the task pane from `https://outlook.cloud.microsoft`
+   * since Microsoft's consolidation onto `*.cloud.microsoft`. A frame-ancestors
+   * list without it produces `Refused to load … because it does not appear in
+   * the frame-ancestors directive` and a blank task pane — nothing renders, and
+   * no add-in code runs to report it.
+   *
+   * Microsoft's guidance is to add `*.cloud.microsoft` while retaining the
+   * legacy origins for backward compatibility during the migration, so this
+   * asserts both. The `-sdf` origins are the preview rings, which fail the
+   * same way when missing.
+   */
+  const REQUIRED_FRAME_ANCESTORS = [
+    "https://*.cloud.microsoft",
+    "https://outlook.office.com",
+    "https://outlook.office365.com",
+    "https://outlook-sdf.office.com",
+    "https://outlook-sdf.office365.com",
+    "https://outlook.live.com",
+  ];
+
+  it.each(REQUIRED_FRAME_ANCESTORS)("NginxCsp_FrameAncestors_Allows_%s", (origin) => {
+    const header = deployedCsp();
+    const directive = header
+      .split(";")
+      .map((p) => p.trim())
+      .find((p) => p.startsWith("frame-ancestors "));
+    expect(directive, "no frame-ancestors directive in the CSP").toBeDefined();
+    expect(directive).toContain(origin);
+  });
+
+  it("ExternalScriptSources_AreServedByUsOrAllowlisted_NotBlockedByScriptSrc", () => {
     const scriptSrc = deployedScriptSrc();
 
     for (const template of HTML_TEMPLATES) {
-      const html = readFileSync(resolve(ROOT, template), 'utf8');
+      const html = readFileSync(resolve(ROOT, template), "utf8");
       for (const tag of scriptTags(html)) {
         const src = /\ssrc\s*=\s*"([^"]+)"/i.exec(tag)?.[1];
         if (!src || !/^https?:\/\//i.test(src)) {

@@ -159,6 +159,12 @@ divergence between them is what once made the add-in appear only in message comp
 | `manifest.json` | Unified (Teams schema) | M365 admin center → Integrated apps, AppSource, `npm run start`. **Not supported on Outlook for Mac or mobile.** |
 | `manifest.xml` | Add-in only (XML) | Outlook classic on Windows, **Outlook for Mac**, Exchange admin center, older tenants |
 
+> **Always distribute the copies from `dist/`, never the repo-root originals.** The repo copies
+> point at `https://localhost:3000` — the dev server — and `npm run build` rewrites them to the
+> production host on the way into `dist/`. Uploading a repo-root manifest gives every user a blank
+> task pane, because the iframe loads a URL that exists only on a developer's machine.
+> `tests/manifest-packaging.test.ts` fails the build if a `localhost` URL survives into `dist/`.
+
 Both declare the same set of surfaces:
 
 | Surface | Ribbon context (`manifest.json`) | ExtensionPoint (`manifest.xml`) |
@@ -298,6 +304,8 @@ AI calls through an enterprise backend (out of scope for this feature).
 | `Connecting to 'http://localhost:…' violates … "connect-src 'self' https:"` | Container built before the loopback CSP exception — the AI base URL points at a local model server over plaintext HTTP | Rebuild **and redeploy the image**: the CSP is a response header baked into `docker/nginx.conf.template`, so republishing `dist/` alone does not update it |
 | Same CSP error, but the base URL is `http://[::1]:…` | `[::1]` is a valid base URL for the app but is not in the CSP — `host-source` doesn't reliably parse IPv6 literals | Use `http://localhost:…` or `http://127.0.0.1:…` instead |
 | `Executing inline script violates … "script-src 'self' https://appsforoffice.microsoft.com"`, followed by `Cannot read properties of undefined (reading 'cannotDeserializeInvalidJson')` in `microsoftajax.js` | Container built before the Office.js inline-script CSP exception. The blocked script is Office.js's own (bundled MicrosoftAjax injects `<script>` elements carrying `.text`), not one of ours — no page we serve has an inline script | Rebuild **and redeploy the image** so `script-src 'unsafe-inline'` (ADR-002) takes effect. As with the loopback exception below, the CSP is a response header in `docker/nginx.conf.template`, so republishing `dist/` alone changes nothing |
+| `Refused to load … because it does not appear in the frame-ancestors directive`, blank task pane | Container built before `https://*.cloud.microsoft` was added to `frame-ancestors`. Outlook on the web now frames add-ins from `https://outlook.cloud.microsoft` | Rebuild **and redeploy the image** — the CSP is a response header in `docker/nginx.conf.template`, so republishing `dist/` alone changes nothing. Nothing appears in the add-in's own logs: the frame is refused before any of its code runs |
+| Blank task pane, and the manifest's task pane URL is `https://localhost:3000/…` | A manifest taken from the repo root rather than `dist/`. Only the built copies carry production URLs | Distribute `dist/manifest.json` or `dist/manifest.xml`, never the repo-root originals |
 | Blank task pane | HTTPS certificate / CSP / wrong manifest URL | Check the HTTPS hosting and the manifest URLs |
 | Manifest validation fails on `builtInGroupId` | Ran `office-addin-manifest validate` directly — it validates its own round-tripped object, not the file | Run `npm run validate` instead (see Step 5) |
 
