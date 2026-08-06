@@ -32,8 +32,8 @@ a container image, not a static-host integration.
    Scaleway's, don't support binding `[::]` inside the container) via the image's built-in
    `envsubst`-on-templates entrypoint mechanism, rather than hand-rolling one.
 4. **CSP tuned for this specific app type**, not a generic lockdown: `frame-ancestors` allowlists
-   Outlook's web origins (Office Add-ins are *meant* to be iframed by Outlook — `X-Frame-Options`
-   is omitted because it can't express an allowlist); `connect-src` allows any HTTPS origin because
+   Outlook's web origins, including `https://*.cloud.microsoft` (Office Add-ins are *meant* to be
+   iframed by Outlook — `X-Frame-Options` is omitted because it can't express an allowlist); `connect-src` allows any HTTPS origin because
    the AI base URL is user-configurable to arbitrary OpenAI-compatible endpoints (B7) and the OTLP
    telemetry endpoint is likewise BYO (ADR-006), **plus plaintext HTTP on loopback**
    (`http://localhost:*`, `http://127.0.0.1:*`) — see below; `style-src`
@@ -71,6 +71,15 @@ a container image, not a static-host integration.
    adds reachability to a server on the user's own machine. `[::1]` is accepted by
    `isValidBaseUrl` but omitted from the CSP: the `host-source` grammar does not reliably parse
    IPv6 literals, so the expression risks being silently dropped.
+   The `https://*.cloud.microsoft` entry is a wildcard, which the manifest checklist in CLAUDE.md
+   B3 tells us to avoid — that rule governs `validDomains`, and the trade-off differs here.
+   Microsoft is consolidating its web clients onto that domain and adds subdomains without notice;
+   Outlook on the web already frames the task pane from `https://outlook.cloud.microsoft`. An
+   enumerated list is what broke the add-in — the browser refuses the frame and the user sees a
+   blank pane with nothing in the add-in's own logs, because no add-in code runs at all. Microsoft's
+   documented guidance is to add the wildcard and retain the legacy origins during the migration.
+   The wildcard covers one Microsoft-controlled domain, not an open framing permit.
+
 5. **Static `/health/live` and `/health/ready`** (A8) both return a bare `200` — there is no
    server-side dependency to probe for a container that only serves static files.
 

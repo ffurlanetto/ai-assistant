@@ -36,7 +36,12 @@
         ]
       }
     },
-    "validDomains": ["localhost", "graph.microsoft.com", "login.microsoftonline.com"],
+    "validDomains": [
+    "localhost",
+    "ai-assistant.ffurlanetto.dev",
+    "graph.microsoft.com",
+    "login.microsoftonline.com"
+  ],
     "extensions": [
       {
         "requirements": {

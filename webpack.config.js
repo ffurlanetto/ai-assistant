@@ -86,7 +86,15 @@ module.exports = async (env, options) => {
             to: "assets/[name][ext][query]",
           },
           {
-            from: "manifest*.xml",
+            // Both manifests, not just the XML one. `manifest.json` is the
+            // unified manifest this project actually distributes (CLAUDE.md B3,
+            // docs/deployment.md "Which manifest to distribute"), and it used to
+            // match no copy pattern at all: it never reached dist/ and never had
+            // its URLs rewritten, so an admin following the deploy guide uploaded
+            // a manifest pointing at https://localhost:3000 and got a blank task
+            // pane. tests/manifest-packaging.test.ts fails the build if a
+            // localhost URL survives into either built manifest.
+            from: "manifest*.{xml,json}",
             to: "[name]" + "[ext]",
             transform(content) {
               if (dev) {

@@ -32,6 +32,23 @@ server {
     # allowlist the way frame-ancestors can). Add tenant-specific Outlook
     # domains here if your organization uses a sovereign cloud endpoint.
     #
+    # `https://*.cloud.microsoft` is required, not optional: Microsoft is
+    # consolidating its web clients onto that domain, and Outlook on the web now
+    # frames the task pane from `https://outlook.cloud.microsoft`. Without it the
+    # browser refuses the frame outright — the user gets a blank task pane, and
+    # no add-in code runs to report why. Microsoft's guidance is to add the
+    # wildcard while KEEPING the legacy origins for the duration of the
+    # migration, which is why both are listed:
+    # https://learn.microsoft.com/microsoftteams/platform/m365-apps/extend-m365-teams-personal-tab#configure-content-security-policy-headers
+    #
+    # The wildcard is a deliberate exception to the "no wildcards" rule in
+    # CLAUDE.md B3 — that rule governs `validDomains` in the manifest, and here
+    # the wildcard covers a single Microsoft-controlled domain whose subdomains
+    # Microsoft adds without notice. Enumerating them is what broke this.
+    #
+    # The `-sdf` origins are Microsoft's preview/insider rings. They fail exactly
+    # like the missing cloud.microsoft origin did, and cost nothing to allow.
+    #
     # connect-src allows any HTTPS origin because the AI endpoint
     # (Settings > Base URL) is user-configurable to any OpenAI-compatible API
     # (OpenAI, Azure OpenAI, Anthropic, Google, self-hosted, etc.) — CLAUDE.md
@@ -90,7 +107,7 @@ server {
     # untrusted email content, so sanitization at the render boundary
     # (rehype-sanitize in MarkdownContent.tsx) is now the load-bearing XSS
     # defense rather than a second layer behind the CSP.
-    add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' https://appsforoffice.microsoft.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; frame-ancestors https://outlook.office.com https://outlook.office365.com https://outlook.live.com; base-uri 'none'; form-action 'none'" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' https://appsforoffice.microsoft.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; frame-ancestors https://*.cloud.microsoft https://outlook.office.com https://outlook.office365.com https://outlook-sdf.office.com https://outlook-sdf.office365.com https://outlook.live.com; base-uri 'none'; form-action 'none'" always;
 
     # No dependencies to probe for a static file server — both checks are
     # equivalent "the process is up and serving" signals (A8).
